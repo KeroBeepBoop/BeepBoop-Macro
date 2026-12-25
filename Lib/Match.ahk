@@ -1,0 +1,1333 @@
+; CREDIT NOTICE: BeepBoop Macro by @kero.exe. Using, copying or rewriting this
+; code (by a person or an AI) requires crediting @kero.exe. See Macro.ahk.
+
+; ==============================================================================
+; Lib/Match.ahk - Lobby cycle, match start, spawn setups, end of match,
+;                 reconnect & captcha
+; ==============================================================================
+
+#Requires AutoHotkey v2.0
+
+global InDungeon := false
+global hasReconnect := false
+
+; Replay / Find Match at the end of a match of the main activity (08/12/2026)
+global playingMain    := false  ; the match was started by StartActivity (not a challenge / quest / keys task)
+global lastStartSolo  := ""     ; set by PlaySolo(): true = solo (Replay), false = matchmaking (Find Match)
+global lobbyHour      := -1     ; hour when the main activity was started from the lobby (Misty Village)
+global lastLobbyTick  := A_TickCount   ; last lobby visit (quests are checked there)
+global afterMatch     := "lobby"       ; what EndMatchIfOver() does next: lobby / replay (dungeon) / again
+global REPLAY_WAIT     := 60000    ; ms: Replay clicked, longest wait for the next match
+global FIND_MATCH_WAIT := 180000   ; ms: Find Match clicked (queue + teleport)
+global QUESTS_LOBBY_EVERY := 3600000   ; ms: with quests ON, back to the lobby at least this often
+; After Replay the loading screen only shows for a moment (11/12/2026): it is
+; looked for every PLAY_AGAIN_POLL ms, the other checks every PLAY_AGAIN_SLOW ms.
+; Not seen: the map is the one of the last match (lastMapKey, same setup).
+global PLAY_AGAIN_POLL := 100
+global SURVIVAL_REPLAY_STUCK := 4000   ; ms: Survival's Replay button still there this long after the click
+global PLAY_AGAIN_SLOW := 500
+global lastMapKey      := ""     ; map found at the start of the last match (PlayMatch)
+; Back in the lobby during the start of a match (failed teleport, kicked out...):
+; "Areas" seen twice LOBBY_CONFIRM_MS apart (BackInLobbyCheck, 11/12/2026)
+global LOBBY_CONFIRM_MS := 1000
+
+; The map name shows at the same time as the loading screen text: a few passes
+; are enough (was 10 until 11/12/2026, then 3)
+global MAP_FIND_TRIES   := 2    ; passes over MAP_INTROS before "Normal"
+global MAP_ROBUST_EVERY := 2    ; pass 2 uses Robust detection (when ON), pass 1 is exact
+
+; Map intro text -> spawn setup key. Order matters (same order as v1.7).
+global MAP_INTROS := [
+    { key: "AntKingdom",      pattern: AntKingdom,      region: [50, 100, 400, 160] },
+    { key: "MagicHills",      pattern: MagicHills,      region: [50, 100, 500, 180] },
+    { key: "SnowyTown",       pattern: SnowyTown,       region: [50, 100, 500, 180] },
+    { key: "MountainTemple",  pattern: MountainTemple,  region: [50, 100, 400, 160] },
+    { key: "SandVillage",     pattern: SandVillage,     region: [50, 100, 400, 160] },
+    ; "Haunted Academy (Summer)": before HauntedAcademy, whose picture also
+    ; matches this title. Its spawn is the other way round (MIRRORED_MAPS).
+    { key: "HauntedAcademySummer", pattern: HauntedAcademySummer, region: [50, 105, 760, 180] },
+    { key: "HauntedAcademy",  pattern: HauntedAcademy,  region: [50, 100, 500, 160] },
+    { key: "MagicTown",       pattern: MagicTown,       region: [50, 90, 500, 180] },
+    { key: "SpaceCenter",     pattern: SpaceCenter,     region: [50, 100, 500, 180] },
+    { key: "ShibuyaDistrict", pattern: ShibuyaDistrict, region: [50, 100, 250, 160] },
+    { key: "CursedFestival",  pattern: CursedFestival,  region: [50, 100, 500, 160] },
+    { key: "HellishCity",     pattern: HellishCity,     region: [50, 100, 400, 160] },
+    { key: "SkyIsland",       pattern: SkyIsland,       region: R_MAP_NAME },
+    { key: "SkyAircraft",     pattern: SkyAircraft,     region: R_MAP_NAME },
+    { key: "NightmareTrain",  pattern: NightmareTrain,  region: R_MAP_NAME },
+    ; v2.0a: "Travelling to..." names of the infinite maps. No entry in
+    ; SPAWN_SETUPS: they use NormalSpawnSetup(); found early, MapFinder stops
+    ; instead of trying 15 times.
+    { key: "PlanetGreenie",   pattern: PlanetGreenie,   region: R_MAP_INTRO },
+    { key: "WalledCity",      pattern: WalledCity,      region: R_MAP_INTRO },
+    { key: "NavyBay",         pattern: NavyBay,         region: R_MAP_INTRO },
+    { key: "FiendCity",       pattern: FiendCity,       region: R_MAP_INTRO },
+    { key: "SpiritWorld",     pattern: SpiritWorld,     region: R_MAP_INTRO },
+    { key: "AlienSpaceship",  pattern: AlienSpaceship,  region: R_MAP_INTRO },
+    { key: "FabledKingdom",   pattern: FabledKingdom,   region: R_MAP_INTRO },
+    { key: "RuinedCity",      pattern: RuinedCity,      region: R_MAP_INTRO },
+    { key: "VirtualDungeon",  pattern: VirtualDungeon,  region: R_MAP_INTRO },
+    { key: "SnowyKingdom",    pattern: SnowyKingdom,    region: R_MAP_INTRO },
+    { key: "DungeonThrone",   pattern: DungeonThrone,   region: R_MAP_INTRO },
+    { key: "RainVillage",     pattern: RainVillage,     region: R_MAP_INTRO },
+    { key: "PuppetIsland",    pattern: PuppetIsland,    region: R_MAP_INTRO },
+    { key: "HauntedMansion",  pattern: HauntedMansion,  region: R_MAP_INTRO },
+    { key: "StrangeTown",     pattern: StrangeTown,     region: R_MAP_INTRO },
+    { key: "StormHideout",    pattern: StormHideout,    region: R_MAP_INTRO },
+    { key: "OtherwordlyPlane", pattern: OtherwordlyPlane, region: R_MAP_INTRO },
+    { key: "SacredPlanet",    pattern: SacredPlanet,    region: R_MAP_INTRO },
+    { key: "AssassinPark",    pattern: AssassinPark,    region: R_MAP_INTRO },
+    { key: "AdventurerTown",  pattern: AdventurerTown,  region: R_MAP_INTRO },
+    { key: "FutureCity",      pattern: FutureCity,      region: R_MAP_INTRO },
+    { key: "SpiritTown",      pattern: SpiritTown,      region: R_MAP_INTRO },
+    ; Heaven's Stadium (13/12/2026): units around the star where the player
+    ; spawns (Lib/Stadium.ahk); setup: a step onto the star (SPAWN_SETUPS)
+    { key: "HeavensStadium",  pattern: HeavensStadium,  region: R_MAP_INTRO },
+    ; Same title for Day and Night: the setup is chosen with the activity
+    ; (MISTY_SETUP_KEYS, SetupKeyFor)
+    { key: "MistyVillage",    pattern: MistyVillage,    region: R_MAP_INTRO }
+]
+
+; Misty: one setup per stage, chosen with the activity started in the lobby
+; (currentActivity, Navigation.ahk), whatever map was found on the loading
+; screen. These keys replace "MistyVillage" in the Maps tab (MapKeys).
+global MISTY_SETUP_KEYS := ["MistyVillageDay", "MistyVillageNight", "MistyVillageBloodMoon", "MistyTower"]
+
+SetupKeyFor(mapKey) {
+    for key in MISTY_SETUP_KEYS {
+        if (currentActivity = key)
+            return key
+    }
+    return mapKey
+}
+
+; Walk of the v1.7 Misty Night / Misty Tower (was played after the normal spawn
+; setup): default setup of Misty Blood Moon and Misty Tower (author's maps.ini)
+global MISTY_SPAWN_KEYS := ["shift up", "d up", "w up", "shift down", 100, "d down", 1200,
+                            "w down", 1800, "d up", "w up", "shift up"]
+
+; Default spawn setups, changed per map in the Maps tab (Lib/MapSetups.ahk).
+; Since 08/12/2026: the setups of the author's maps.ini (camera turned with the
+; minimap arrow, then the keys), instead of the v1.7 color setups. Updated
+; 09/12/2026 (Spirit Town, Misty stages: Blood Moon and Tower = MISTY_SPAWN_KEYS,
+; Day and Night = normal spawn setup).
+; camera: { arrow: "top" } = Left / Right until the minimap arrow points up
+; (Lib/MinimapArrow.ahk); { region, colors, variation } = Left arrow until a
+; color is seen. keys: see PlayKeys() in Core.ahk.
+global SPAWN_SETUPS := Map(
+    "AntKingdom", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", 7, "a down", 180, "s down", 1209, "a up", 520, "a down", 1620, "s up", 195,
+               "w down", 2188, "a up", 561, "a down", 507, "w up", 801, "lshift up", 5, "a up"]
+    },
+    "MagicHills", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", "a down", 601, "w down", 773, "w up", 277, "w down", 173, "w up", 691, "s down",
+               568, "s up", 133, "s down", 153, "s up", 127, "s down", 787, "s up", 1908, "w down", 320,
+               "a up", 87, "a down", 67, "a up", 627, "a down", 707, "w up", 589, "w down", 1239, "w up", 514,
+               "s down", 3431, "lshift up", 26, "a up", 14, "lshift down", 39, "lshift up", 134, "s up"]
+    },
+    "SnowyTown", {
+        camera: { arrow: "top" },
+        keys: ["d down", 19, "lshift down", 300, "space down", 280, "space up", 2168, "space down", 321,
+               "space up", 1321, "w down", 594, "w up", 6, "d up", 8, "lshift up"]
+    },
+    "MountainTemple", {
+        camera: { arrow: "top" },
+        keys: ["s down", 1500, "s up"]
+    },
+    "SandVillage", {
+        camera: { arrow: "top" },
+        keys: ["s down", 50, "space down", 4000, "s up", 50, "space up", 300, "d down", 600, "d up"]
+    },
+    "HauntedAcademy", {
+        camera: { arrow: "top" },
+        keys: ["d up", 100, "d down", 4000, "d up"]
+    },
+    "MagicTown", {
+        camera: { arrow: "top" },
+        keys: ["d up", 50, "s up", 50, "d down", 2500, "d up", 100, "s down", 1200, "s up", 150, "d down",
+               5000, "d up", 100]
+    },
+    "SpaceCenter", {
+        camera: { arrow: "top" },
+        keys: ["s down", 48, "lshift down", 833, "a down", 1296, "a up", 66, "lshift up", 101, "s up"]
+    },
+    "ShibuyaDistrict", {
+        camera: { arrow: "top" },
+        keys: ["a down", 50, "lshift down", 375, "w down", 850, "w up", 225, "a up", 12, "lshift up"]
+    },
+    "CursedFestival", {
+        camera: { arrow: "top" },
+        keys: ["a up", 50, "a down", 1300, "a up", 50]
+    },
+    "HellishCity", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", 17, "a down", 468, "s down", 1221, "a up", 288, "a down", 154, "s up", 653,
+               "w down", 535, "w up", 414, "a up", 18, "lshift up"]
+    },
+    "SkyIsland", {
+        camera: { arrow: "top" },
+        keys: ["w up", 50, "a up", 100, "w down", 7500, "w up", 100, "a down", 6500, "a up", 50]
+    },
+    "SkyAircraft", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", "s down", 93, "d down", 766, "d up", 14, "s up", 13, "lshift up"]
+    },
+    "NightmareTrain", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", "a down", 3038, "space down", 386, "space up", 1487, "s down", 750, "s up", 200,
+               "a up", 11, "lshift up"]
+    },
+    "PlanetGreenie", {
+        camera: { arrow: "top" },
+        keys: []
+    },
+    "WalledCity", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", 353, "s down", 702, "s up", 12, "a down", 1195, "w down", 12, "a up", 250,
+               "w up", 313, "lshift up"]
+    },
+    "NavyBay", {                           ; 13/12/2026: keys of the user's preset 1 (before: camera only)
+        camera: { arrow: "top" },
+        keys: ["lshift down", 20, "w down", 22, "d down", 250, "d up", 6, "w up", 47, "lshift up"]
+    },
+    "FiendCity", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", 6, "s down", 715, "d down", 59, "d up", 1183, "a down", 520, "s up", 299,
+               "a up", 267, "lshift up"]
+    },
+    "SpiritWorld", {
+        camera: { arrow: "top" },
+        keys: ["w down", 50, "lshift down", 100, "d down", 1862, "w up", 938, "w down", 612, "d up", 552,
+               "a down", 1986, "a up", 400, "w up", 12, "lshift up"]
+    },
+    "AlienSpaceship", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", "a down", 348, "w down", 554, "w up", 313, "w down", 88, "a up", 560, "a down",
+               14, "w up", 200, "a up", 50, "lshift up"]
+    },
+    "FabledKingdom", {
+        camera: { arrow: "top" },
+        keys: ["s down", 19, "lshift down", 607, "space down", 270, "space up", 345, "space down", 213,
+               "space up", 913, "space down", 226, "space up", 503, "a down", 4, "s up", 349, "a up", 50,
+               "lshift up"]
+    },
+    "RuinedCity", {
+        camera: { arrow: "top" },
+        keys: ["w down", 15, "lshift down", 92, "d down", 307, "w up", 2055, "w down", 150, "w up", 100,
+               "d up", 168, "lshift up"]
+    },
+    "VirtualDungeon", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", 38, "d down", 762, "w down", 165, "w up", 87, "lshift up", 2, "d up"]
+    },
+    "SnowyKingdom", {
+        camera: { arrow: "top" },
+        keys: ["w down", 40, "lshift down", 155, "d down", 362, "d up", 692, "d down", 2175, "d up", 387,
+               "w up", 13, "lshift up"]
+    },
+    "DungeonThrone", {
+        camera: { arrow: "top" },
+        keys: ["s down", 40, "lshift down", 2302, "d down", 27, "s up", 299, "d up", 307, "lshift up"]
+    },
+    "RainVillage", {
+        camera: { arrow: "top" },
+        keys: []
+    },
+    "PuppetIsland", {
+        camera: { arrow: "top" },
+        keys: ["w down", 25, "lshift down", 1250, "a down", 537, "lshift up", 1, "w up", 13, "a up"]
+    },
+    "HauntedMansion", {
+        camera: { arrow: "top" },
+        keys: ["d down", 5, "lshift down", 630, "s down", 73, "d up", 1960, "a down", 140, "s up", 46, "a up",
+               34, "lshift up"]
+    },
+    "StrangeTown", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", 347, "d down", 940, "s down", 48, "d up", 240, "s up", 414, "lshift up"]
+    },
+    "StormHideout", {
+        camera: { arrow: "top" },
+        keys: ["w down", 46, "lshift down", 968, "a down", 513, "w up", 214, "w down", 440, "a up", 288,
+               "d down", 527, "w up", 501, "w down", 313, "d up", 66, "d down", 315, "w up", 240, "d up", 46,
+               "s down", 107, "s up", 328, "lshift up"]
+    },
+    "OtherwordlyPlane", {
+        camera: { arrow: "top" },
+        keys: ["s down", 40, "lshift down", 233, "a down", 315, "a up", 600, "a down", 213, "s up", 1282,
+               "s down", 133, "a up", 2015, "a down", 433, "s up", 114, "s down", 527, "a up", 555, "d down",
+               259, "s up", 854, "s down", 734, "d up", 635, "a down", 639, "s up", 348, "s down", 334,
+               "a up", "s up", 13, "lshift up"]
+    },
+    "SacredPlanet", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", 8, "w down", 580, "a down", 661, "a up", 467, "a down", 540, "w up", 100,
+               "a up", 22, "lshift up"]
+    },
+    "AssassinPark", {
+        camera: { arrow: "top" },
+        keys: ["w down", 19, "lshift down", 533, "a down", 21, "w up", 1000, "lshift up", "a up"]
+    },
+    "AdventurerTown", {
+        camera: { arrow: "top" },
+        keys: ["d down", 63, "lshift down", 12, "w down", 839, "d up", 1150, "d down", 174, "w up", 862,
+               "w down", 200, "d up", 500, "d down", 264, "d up", 499, "lshift up", 12, "w up"]
+    },
+    "FutureCity", {
+        camera: { arrow: "top" },
+        keys: ["w down", 50, "lshift down", 4136, "lshift up", 14, "w up"]
+    },
+    "SpiritTown", {
+        camera: { arrow: "top" },
+        keys: ["s down", 62, "lshift down", 762, "a down", 925, "s up", 1464, "s down", 350, "s up", 11,
+               "a up", 25, "lshift up"]
+    },
+    "MistyVillageBloodMoon", {
+        camera: "",
+        keys: MISTY_SPAWN_KEYS
+    },
+    "MistyTower", {
+        camera: "",
+        keys: MISTY_SPAWN_KEYS
+    },
+    ; 14/12/2026 (user): the player in the very middle of the star, no picture
+    ; search. After "Teleport back to Spawn" he is a bit up-right of it (capture
+    ; 13/12 14:28: star ~23 px left and ~23 px under him, 12 px under him when in
+    ; the middle on the user's captures of 14/12): a short step down-left.
+    ; The camera follows him: the star moves on screen. After the TP he is
+    ; ~20 px right of the star and ~12 px too high (user's capture 12:16: in
+    ; the middle). 14/12, 3 matches: S moved him down (~0.11 px/ms after
+    ; ~50 ms) but A never moved him left: the macro's A was not the A key for
+    ; Roblox (keyboard layout, see GameKey in Core.ahk; the user's own A moves
+    ; him). 14/12 16:30: the user's own setup (recorded in the Maps tab of his
+    ; preset 5, it works) is now the default: Shift held, A and S together.
+    "HeavensStadium", {
+        camera: "",
+        keys: ["lshift down", 63, "a down", "s down", 150, "a up", 37, "s up", 50, "lshift up"]
+    }
+)
+
+; Maps whose spawn is the other way round from another map: without a setup of
+; their own (Maps tab), they use the setup of that map (its Maps tab setup if
+; changed there) with the movement keys swapped: a <-> d, w <-> s
+; (MirroredSetup(), Lib/MapSetups.ahk). Same camera step.
+global MIRRORED_MAPS := Map(
+    "HauntedAcademySummer", "HauntedAcademy"
+)
+global MIRROR_KEYS := Map("a", "d", "d", "a", "w", "s", "s", "w")
+
+; ==============================================================================
+; Lobby cycle (v1.7 GoToRaids)
+; ==============================================================================
+LobbyCycle() {
+    global lastLobbyTick, playingMain, lastStartSolo, lobbyHour
+    CheckDamageTab()
+    CheckChatBox()
+    CloseInfiniteDisconnectPopup()
+    CloseHolidayCalendar()
+    PassClickToContinue()
+    CheckScheduledTasks()
+    PlaylistAdvance()                     ; playlist: the next preset when this one is done (Lib/Playlist.ahk)
+    ; Heaven's Stadium lobby: back to the main lobby when another activity,
+    ; a task or the quests need it (Elevator > Leave Stadium, Lib/Stadium.ahk)
+    if (InStadium() && StadiumNeedsMainLobby())
+        LeaveStadium()
+    EquipPresetTeam()                     ; the preset's in-game team (Lib/Teams.ahk)
+    stadium := InStadium()
+    if !stadium
+        lastLobbyTick := A_TickCount      ; main lobby visit (quests checked here)
+    if (AppConfig.DoQuests && !stadium)
+        CheckQuests()
+
+    task := ""
+    loop {
+        if IsLoadingScreen()
+            break
+        if Seen(LoadingScreen, R_WAITING_ROOM) || Seen(LoadingScreen2) {
+            AddToLog("Found Waiting Room, stopping loop")
+            break
+        }
+        CloseInfiniteDisconnectPopup()
+        if Seen(MatchmakingQueue) {
+            AddToLog("Entered queue, stopping loop")
+            break
+        }
+        if IsVoteStartVisible() {
+            AddToLog("Found VoteStart, stopping loop")
+            break
+        }
+        if PlaylistDue()                         ; its minutes passed without a match to play
+            throw MatchOver("start")
+        if Seen(ClaimText) {                     ; daily reward
+            ClickWait(400, 390, 300)
+            PassClickToContinue(2000)
+        }
+        CloseHolidayCalendar()
+        PassClickToContinue()                    ; an item screen left over (17/12: stuck on a Star Remnant)
+        if Seen(ChatOpenCheck, R_CHAT_OPEN) {
+            AddToLog("Turned Chat off.")
+            BetterClick(137, 32)
+        }
+
+        ; A pending task (challenge / buy keys / infinite quest) has priority.
+        ; The same task is retried until we load in; "buykeys" runs only once.
+        ; Still in Heaven's Stadium (Leave Stadium failed): the Stadium mode
+        ; chosen (Climb when another activity is chosen)
+        if (stadium := InStadium()) {
+            if StadiumNeedsMainLobby()
+                AddToLog("Still in Heaven's Stadium: Stadium Climb for now")
+            playingMain := true, lastStartSolo := "", lobbyHour := Integer(A_Hour)
+            StartActivity(IsStadiumMode(CurrentMode()) ? CurrentMode() : STADIUM_CLIMB)
+        } else if (toDoList.Length > 0 || (task != "" && task != "buykeys")) {
+            if (task = "" || task = "buykeys")
+                task := toDoList.Pop()
+            playingMain := false
+            RunTask(task)
+        } else {
+            playingMain := true, lastStartSolo := "", lobbyHour := Integer(A_Hour)
+            StartActivity(CurrentMode())
+        }
+        ; not for the Stadium: its teleport to the Stadium lobby has a loading
+        ; screen too, and the Stadium start waits by itself (Lib/Stadium.ahk)
+        if !(stadium || (playingMain && IsStadiumMode(CurrentMode()))) && WaitMatchStart()
+            break
+        Reconnect()
+    }
+    PlayMatch()
+}
+
+; After a start from the lobby (user 21/12/2026): the loading screen is
+; short and came while the loop started the activity again (Legend Stage,
+; Summer Event, Dungeon). Watched without a pause for START_WAIT_MS: loading
+; screen, vote, waiting room or matchmaking queue = the match is starting.
+global START_WAIT_MS   := 12000
+global START_WAIT_POLL := 100
+WaitMatchStart() {
+    end := A_TickCount + START_WAIT_MS
+    loop {
+        if IsLoadingScreen() || IsVoteStartVisible() {
+            AddToLog("Loading screen / vote seen after the start")
+            return true
+        }
+        if Seen(MatchmakingQueue) {
+            AddToLog("Entered queue")
+            return true
+        }
+        if Seen(LoadingScreen, R_WAITING_ROOM) || Seen(LoadingScreen2) {
+            AddToLog("Found Waiting Room")
+            return true
+        }
+        if (A_TickCount >= end)
+            return false
+        Sleep(START_WAIT_POLL)
+    }
+}
+
+CloseInfiniteDisconnectPopup() {
+    if Seen(InfiniteDisconnect) {
+        ClickWait(405, 350, 300)
+    }
+}
+
+; Holiday Calendar (event of 12/2026): pops up in the lobby when its daily
+; reward is ready (after a reconnect too) and covers the middle of the screen.
+; Claim, then wait for it to close; still open: one click outside the panel,
+; and if that is not enough a capture in Debug (to see how it closes) and the
+; macro goes on. Handled at most once per HOLIDAY_RETRY_MS (no Claim spam).
+global HOLIDAY_CLOSE_WAIT := 3000          ; ms for the panel to close after Claim
+global HOLIDAY_RETRY_MS   := 60000
+global PT_OUTSIDE_POPUP   := [400, 80]     ; client: sky above the panel, nothing to click there
+global HOLIDAY_ITEM_WAIT  := 6000          ; ms for the item received to come up after Claim (a Mythic shows late)
+
+; "(Click anywhere to continue)" under an item received (calendar, daily
+; reward, chests): one click on a neutral spot until it is gone. Waits up to
+; waitMs for it to come up; 0 = only if it is there now. Returns the items passed.
+; pt: the neutral spot; next: how long another item is waited for (-1: waitMs)
+PassClickToContinue(waitMs := 0, pt := PT_REWARD_SKIP, next := -1) {
+    passed := 0, t0 := A_TickCount
+    loop {
+        if Seen(ClickToContinueText) {
+            if !passed
+                AddToLog("Item received: click to continue")
+            ClickWait(pt[1], pt[2], 400)
+            passed++, t0 := A_TickCount          ; another item may follow
+            if (passed >= 15)
+                break
+            continue
+        }
+        if (A_TickCount - t0 >= (passed && next >= 0 ? next : waitMs))
+            break
+        Sleep(150)
+    }
+    return passed
+}
+
+CloseHolidayCalendar() {
+    static lastTry := -HOLIDAY_RETRY_MS
+    if (A_TickCount - lastTry < HOLIDAY_RETRY_MS) || !Seen(HolidayCalendar, R_HOLIDAY_TITLE)
+        return false
+    lastTry := A_TickCount
+    CalendarOpen() => Seen(HolidayCalendar, R_HOLIDAY_TITLE)
+    if Seen(HolidayClaim, R_HOLIDAY_CLAIM, &x, &y) {
+        AddToLog("Holiday Calendar: claiming the reward")
+        ClickFound(x, y)
+        ; the item received comes up: "(Click anywhere to continue)" (user
+        ; 17/12: a Star Remnant stayed there, the macro was stuck)
+        PassClickToContinue(HOLIDAY_ITEM_WAIT)
+        if WaitUntil(() => !CalendarOpen(), HOLIDAY_CLOSE_WAIT, 200) {
+            PassClickToContinue(1500)
+            return true
+        }
+    }
+    ClickWait(PT_OUTSIDE_POPUP[1], PT_OUTSIDE_POPUP[2], 500)
+    if !CalendarOpen() {
+        AddToLog("Holiday Calendar closed")
+        return true
+    }
+    path := SaveDebugCapture("HolidayCalendar")
+    AddToLog("Holiday Calendar still open" (path != "" ? " (capture: " path ")" : ""))
+    return false
+}
+
+; Waits to load in, detects the map, runs the spawn setup, then places units.
+; replayMap: map of the last match (after Replay: same map), used when no
+; loading screen was seen (loadingSeen) or its map name was not found.
+PlayMatch(waitMs := 100000, replayMap := "", loadingSeen := false) {
+    global lastMapKey, spotRun
+    if (replayMap = "")
+        spotRun++                           ; maybe another map (SpotMemory.ahk)
+    SurvivalWaveReset()
+    if loadingSeen
+        AddToLog("Found Loading Screen")
+    else if WaitUntil(() => IsLoadingScreen() || IsVoteStartVisible(), waitMs)
+        AddToLog("Found Loading Screen / Vote Start")
+    if (replayMap != "" && !loadingSeen) {
+        mapKey := replayMap
+        AddToLog("No loading screen after Replay: same setup as last match (" mapKey ")")
+    } else {
+        mapKey := MapFinder()
+        if (mapKey = "Normal" && replayMap != "" && replayMap != "Normal") {
+            AddToLog("Map name not seen after Replay: same setup as last match (" replayMap ")")
+            mapKey := replayMap
+        }
+    }
+    lastMapKey := mapKey
+    BackInLobbyCheck("before loading in")
+    LoadedLoop()
+    StartedLoop(mapKey)
+    TryPlacingUnits()
+}
+
+; v1.7 ReplayDungeon: re-open the dungeon menu from inside the dungeon
+ReplayDungeon() {
+    loop {
+        if IsLoadingScreen() || IsVoteStartVisible()
+            break
+        if IsInLobby()
+            throw MatchOver("lobby")
+        if PixelSeen(COLOR_UPGRADE_MENU, 20, 350, 85, 380, 3)
+            ClickPoint(PT_CLOSE_UPGRADE)
+        AddToLog("Replaying Dungeon")
+        ClickWait(520, 120, 500)   ; dungeon (in game)
+        DungeonMenu(true)
+        Sleep(1000)
+        Reconnect()
+    }
+    Sleep(1000)
+    PlayMatch()
+}
+
+; v1.7 LobbyLoop (without the recursive call): wait until we are back in the lobby
+WaitForLobby() {
+    loop {
+        CheckScheduledTasks()
+        Sleep(1000)
+        ClickLobbyButton()
+        if IsInLobby()
+            break
+        Reconnect()
+    }
+    AddToLog("Returned to lobby, going back to raids")
+}
+
+; ==============================================================================
+; Match start
+; ==============================================================================
+; 14 maps x 15 tries: Robust detection on every try was very slow, never using
+; it missed maps whose picture changed a bit (Ant Kingdom). So: exact search
+; on every try, Robust detection (when ON) on 1 try out of MAP_ROBUST_EVERY.
+MapFinder() {
+    loop MAP_FIND_TRIES {
+        exact := Mod(A_Index, MAP_ROBUST_EVERY) != 0
+        for intro in MAP_INTROS {
+            ; Heaven's Stadium only when the Stadium was started (InStadiumMatch):
+            ; read on another map's loading screen, it put the Stadium setup there
+            ; Macro started during a match ("none"): exact picture only (the
+            ; Robust pass could read it on another map)
+            if (intro.key = "HeavensStadium" && (!StadiumMapAllowed() || (!exact && currentActivity != "StadiumFight")))
+                continue
+            if Seen(intro.pattern, intro.region, , , exact) {
+                AddToLog(intro.key " found!")
+                return intro.key
+            }
+        }
+        Sleep(100)
+    }
+    return "Normal"
+}
+
+; Start of a match: "Areas" (lobby) seen = the match did not start or we were
+; sent back. Seen again LOBBY_CONFIRM_MS later (not a moment of the teleport):
+; back to the lobby routine (the activity is started again) instead of doing
+; the spawn setup in the lobby. EndMatchIfOver() does this once units are placed.
+BackInLobbyCheck(where) {
+    ; loading screen up: the teleport is still going on
+    if !IsInLobby() || IsLoadingScreen()
+        return
+    Sleep(LOBBY_CONFIRM_MS)
+    if !IsInLobby() || IsLoadingScreen()
+        return
+    AddToLog("Lobby seen " where ": the match did not start, back to the lobby routine")
+    throw MatchOver("start")
+}
+
+LoadedLoop() {
+    global StageStartTime, hasReconnect, matchLive
+    AddToLog("Waiting to load in")
+    loop 200 {
+        CheckScheduledTasks()
+        loop 4 {                                ; the icon 4 times a second (user 19/12/2026), the rest once
+            Sleep(250)
+            if IsPlayerLoaded()
+                break
+        }
+        BackInLobbyCheck("while loading in")    ; before IsPlayerLoaded: the lobby may show the same icon
+        if IsPlayerLoaded() {
+            StageStartTime := A_TickCount
+            matchLive := true                   ; Remote.ahk: longer stuck limit in a match
+            AddToLog("Loaded in")
+            if hasReconnect
+                SendReconnectWebhook()
+            hasReconnect := false
+            break
+        }
+        Reconnect()
+    }
+    if (AppConfig.SendChatEnabled && StrLen(AppConfig.SendChatText) > 0) {
+        AddToLog("Sending chat")
+        SendChat()
+    }
+}
+
+StartedLoop(mapKey := "Normal") {
+    global InDungeon
+    AddToLog("Spawn setup starting")
+    CheckScheduledTasks()
+    Sleep(100)
+    BackInLobbyCheck("before the spawn setup")
+    if IsPlayerLoaded() {
+        Sleep(100)
+        CheckDamageTab()
+        CheckChatBox()
+        LookDown()
+        Sleep(100)
+        TPtoSpawn()
+        Sleep(200)
+        RunSpawnSetup(SetupKeyFor(mapKey))
+        if InStadiumMatch() {           ; walls before the vote (Lib/StadiumWalls.ahk)
+            WallLog("Stadium match (" StadiumMatchReason() ")")
+            StadiumFloorCheck()         ; floor number of the panel: a lost Fight not seen? (Lib/Stadium.ahk)
+            HealStadiumBase()           ; Fight: HP at 75 % or less -> Heal before the match (Lib/Stadium.ahk)
+            Sleep(300)
+            PlaceStadiumWalls()         ; walls and statues first, during the vote (user 17/12: "place everything before")
+            StadiumVoteNow()            ; then Yes at once, no waiting for the countdown (Lib/Stadium.ahk)
+        }
+    }
+
+    AddToLog("Spawn setup done, waiting for vote start")
+    BetterClick(350, 103) ; vote yes (3 slightly different spots)
+    BetterClick(350, 100)
+    BetterClick(350, 97)
+    Sleep(100)
+    loop {
+        CheckScheduledTasks()
+        Sleep(1000)
+        BackInLobbyCheck("while waiting for the vote")
+        ConfirmStartWithoutDefense()     ; "Are you sure you want to Start?" (Heaven's Stadium)
+        if !IsVoteStartVisible()
+            break
+    }
+
+    ; No more 6 s wait for income here (removed 05/12/2026: units are placed
+    ; as soon as the game starts)
+    InDungeon := false
+    AddToLog("Game started")
+}
+
+; Setup of the Maps tab if changed there (maps.ini), else SPAWN_SETUPS
+RunSpawnSetup(mapKey) {
+    if !(setup := MapSetup(mapKey)) {
+        NormalSpawnSetup()
+        return
+    }
+    AddToLog(mapKey " Spawn Setup" (IsCustomSetup(mapKey) ? " (Maps tab)."
+        : MIRRORED_MAPS.Has(mapKey) ? " (" MIRRORED_MAPS[mapKey] " keys swapped)." : "."))
+    if IsObject(setup.camera) && !AlignCamera(setup.camera)
+        return
+    PlayKeys(setup.keys)
+}
+
+NormalSpawnSetup() {
+    AddToLog("Normal Spawn Setup.")
+    if (CurrentMode() = "Summer Event")
+        searchForPath()
+}
+
+; Turns the camera left until a reference color is visible (8 tries), or until
+; the minimap arrow points to the top (arrow setups, Maps tab, see
+; Lib/MinimapArrow.ahk). Returns false if it fell back to searchForPath().
+AlignCamera(camera) {
+    if (CameraMode(camera) = "arrow") {
+        if AlignCameraToTop()
+            return true
+        AddToLog("Camera not turned with the minimap arrow: following the path instead")
+        searchForPath()
+        return false
+    }
+    r := camera.region
+    loop 8 {
+        for color in camera.colors {
+            if PixelSeen(color, r[1], r[2], r[3], r[4], camera.variation) {
+                AddToLog("Correct Angle")
+                return true
+            }
+        }
+        if (A_Index = 8) {
+            searchForPath()
+            return false
+        }
+        AddToLog("Incorrect Angle. Turning again.")
+        PlayKeys(["Left up", 200, "Left down", 750, "Left up"])
+        KeyWait("Left")
+    }
+}
+
+; Moves towards the highlighted path (Summer Event / camera fallback)
+searchForPath() {
+    if cardSelectorOpened()
+        cardSelector()
+    ClickWait(640, 35, 2000) ; show path
+    minX := 370, maxX := 430, minY := 270, maxY := 330
+    colors := [0xECFF42, 0x58FF27, 0x8DFF00]
+    loop 8 {
+        loop 4 {
+            for color in colors {
+                if FindAndMoveToColor(color, minX, minY, maxX, maxY, 30) {
+                    ClickWait(640, 35, 500)
+                    return
+                }
+            }
+        }
+        minX -= 40, maxX += 40
+        minY -= 30, maxY += 30
+    }
+    ClickWait(640, 35, 500) ; hide path
+}
+
+FindAndMoveToColor(color, minX, minY, maxX, maxY, variation := 30) {
+    if !SafePixelSearch(&px, &py, minX, minY, maxX, maxY, color, variation)
+        return false
+    for key in ["w", "a", "s", "d", "space"] {
+        Sleep(50)
+        SendGameKey(key " up")
+    }
+    Sleep(50)
+    MouseMove(px, py)
+    dx := px - 400
+    dy := py - 300
+    SendInput("{space down}")
+    Sleep(50)
+    HoldDirection(dx > 0 ? "d" : "a", Abs(dx) * 6)
+    Sleep(50)
+    HoldDirection(dy > 0 ? "s" : "w", Abs(dy) * 6)
+    SendInput("{space up}")
+    KeyWait("space")
+    Sleep(50)
+    return true
+}
+
+HoldDirection(key, ms) {
+    SendGameKey(key " down")
+    Sleep(ms)
+    SendGameKey(key " up")
+}
+
+; ==============================================================================
+; In-game settings & camera
+; ==============================================================================
+CheckDamageTab() {
+    if Seen(DamageTab, R_DAMAGE_TAB) {
+        SendInput("{Tab}")
+        Sleep(100)
+        KeyWait("Tab")
+    }
+}
+
+CheckChatBox() {
+    if Seen(ChatBox, R_CHAT_BOX, &x, &y) {
+        ClickFound(x, y)
+        Sleep(100)
+    }
+}
+
+CloseProfileIfOpen(region := "") {
+    if Seen(closeProfile, region, &x, &y) {
+        ClickFound(x, y)
+        Sleep(200)
+    }
+}
+
+LookDown() {
+    loop {
+        if cardSelectorOpened() {
+            cardSelector()
+            continue
+        }
+        BetterClick(400, 300)
+        MouseGetPos(&mouseX, &mouseY)
+        Sleep(100)
+        Click("Up Right")
+        Sleep(100)
+        Click("Down Right")
+        Sleep(200)
+        SendInput(Format("{Click {} {} Left}", mouseX, mouseY + 200))
+        Click("Up Right")
+        KeyWait("RButton")
+        Sleep(200)
+        CloseProfileIfOpen(R_CLOSE_PROFILE)
+        MouseMove(400, 300)
+        Sleep(100)
+        loop 20 {
+            SendInput("{WheelDown}")
+            Sleep(30)
+        }
+        if !cardSelectorOpened()
+            return
+    }
+}
+
+; Opens the in-game settings and teleports to the spawn. "Upgrade UI on Left"
+; and "Auto open upgrade UI" are checked too, until both were seen right once
+; since the macro started: the game keeps them from one match to the next
+; (user 19/12/2026: "faster in the settings menu").
+global settingsOk      := false
+global SETTINGS_OPEN_WAIT := 250       ; ms after the click on the settings button (+ 100 of the click)
+global SETTINGS_ROW_WAIT  := 700       ; ms at most for a row to show and stop moving
+
+TPtoSpawn() {
+    global settingsOk
+    CheckScheduledTasks()
+    AddToLog(settingsOk ? "Teleporting to the spawn (settings)..." : "Checking settings...")
+    ClickWait(PT_SETTINGS[1], PT_SETTINGS[2], SETTINGS_OPEN_WAIT)
+    wrong := false
+    if !settingsOk {
+        MouseMove(PT_SETTINGS_LIST[1], PT_SETTINGS_LIST[2])
+        Sleep(250)
+        if Seen(ShowUpgradeUILeftCheck, R_SETTINGS_LIST, &x, &y) {
+            AddToLog("Wrong setting detected. Turning Upgrade UI on Left ON")
+            ClickSettingsRow(y)        ; toggle of the found row
+            wrong := true
+            Sleep(300)
+        }
+    }
+    ; Heaven's Stadium has 2 more rows on top (Auto-Send / Never Send Hordes):
+    ; "Teleport back to Spawn" only shows after one scroll (13/12/2026): there
+    ; scrolled at once, no look before
+    found := !InStadiumMatch() && SettingsRowStill(&y, settingsOk ? SETTINGS_ROW_WAIT : 200)
+    loop 2 {
+        if found
+            break
+        MouseMove(PT_SETTINGS_LIST[1], PT_SETTINGS_LIST[2], 0)
+        Sleep(60)
+        MouseMove(1, 0, 0, "R")
+        Sleep(40)
+        SendInput("{WheelDown}")
+        found := SettingsRowStill(&y, SETTINGS_ROW_WAIT) || Seen(TP_SPAWN_ROW, R_SETTINGS_LIST, &x, &y)
+    }
+    if found {
+        ClickSettingsRow(y)
+        Sleep(100)
+    } else {
+        AddToLog("Settings: 'Teleport back to Spawn' row not found")
+    }
+    if !settingsOk {
+        ClickWait(PT_PROFILE_TAB[1], PT_PROFILE_TAB[2], 200)
+        CloseProfileIfOpen()
+        if Seen(DisableAutoOpenUpgradeUICheck, R_AUTO_OPEN_UPGRADE, &x, &y) {
+            AddToLog("Wrong setting detected. Turning Auto Open Upgrade OFF")
+            ClickFound(x, y)
+            wrong := true
+            Sleep(200)
+        }
+        settingsOk := found && !wrong      ; menu really open, nothing to change
+    }
+    ClickPoint(PT_EXIT_SETTINGS)
+}
+
+; "Teleport back to Spawn" seen at the same height twice in a row (the list no
+; longer moves): true as soon as it is, y = its screen y
+SettingsRowStill(&y, timeoutMs) {
+    start := A_TickCount, last := ""
+    loop {
+        if Seen(TP_SPAWN_ROW, R_SETTINGS_LIST, &x, &y, true) {
+            if (y = last)
+                return true
+            last := y
+        } else
+            last := ""
+        if (A_TickCount - start >= timeoutMs)
+            return false
+        Sleep(50)
+    }
+}
+; Used when leaving at wave 40/50: in the settings list, scroll once so that
+; "Teleport back to Spawn" and "Return to Lobby" (the row just under it) show,
+; find "Teleport back to Spawn" and click the button of the row below.
+TPtoLobby() {
+    CheckScheduledTasks()
+    AddToLog("Going back to the lobby (settings > Return to Lobby)")
+    ClickWait(PT_SETTINGS[1], PT_SETTINGS[2], 1000)
+    ScrollSettingsList()
+    loop SETTINGS_FIND_TRIES {
+        if Seen(TP_SPAWN_ROW, R_SETTINGS_LIST, &x, &y) {
+            ; Heaven's Stadium: the row is the last one shown, Return to Lobby
+            ; under it is hidden: one more scroll
+            if (y + SETTINGS_ROW_HEIGHT > R_SETTINGS_LIST[4] - 10) {
+                ScrollSettingsList()
+                continue
+            }
+            ClickSettingsRow(y, 1)                           ; Return to Lobby
+            Sleep(600)
+            return true
+        }
+        Sleep(300)
+    }
+    AddToLog("Return to Lobby: 'Teleport back to Spawn' row not found in the settings")
+    ClickPoint(PT_EXIT_SETTINGS)
+    return false
+}
+
+; "Spawn" of "Teleport back to Spawn": old font, new font (Roblox update of 10/12/2026)
+global TP_SPAWN_ROW := TPtoSpawnCheck TPtoSpawnCheck2
+
+; One wheel step on the settings list (the wheel scrolls what is under the mouse)
+ScrollSettingsList() {
+    MouseMove(PT_SETTINGS_LIST[1], PT_SETTINGS_LIST[2], 0)
+    Sleep(200)
+    SendInput("{WheelDown}")
+    Sleep(SETTINGS_SCROLL_WAIT)
+}
+
+; Clicks the button of a settings row: y = screen y of a found row text,
+; rowsBelow = 0 for that row, 1 for the row under it...
+ClickSettingsRow(y, rowsBelow := 0) {
+    BetterClick(SETTINGS_BUTTON_X, y - SCREEN_TO_CLIENT_Y + 1 + rowsBelow * SETTINGS_ROW_HEIGHT)
+}
+
+SendChat() {
+    SendInput("/")
+    Sleep(250)
+    for char in StrSplit(AppConfig.SendChatText) {
+        Send(InStr("!+^#{}", char) ? "{" char "}" : char)      ; alone, these are Alt / Shift / Ctrl / Win, not text
+        Sleep(Random(100, 200))
+    }
+    Sleep(1200)
+    SendInput("{Enter}")
+    Sleep(250)
+    BetterClick(130, 43)
+}
+
+; ==============================================================================
+; End of match
+; ==============================================================================
+LobbyButtonVisible(&x := 0, &y := 0) {
+    return Seen(LobbyText, R_LOBBY_BUTTON, &x, &y)
+}
+
+; Clicks "Return to lobby" where its text is. The buttons moved when the game
+; added "Find Match" (Return to lobby / Replay / Find Match): the old fixed
+; point (376, 117) is now Replay. fallback: click that old point when the text
+; is not seen (dungeon, which kept the old buttons).
+ClickLobbyButton(fallback := false) {
+    if LobbyButtonVisible(&x, &y) {
+        ClickFound(x, y)
+        return true
+    }
+    if fallback
+        ClickPoint(PT_BACK_TO_LOBBY)
+    return false
+}
+
+; Replay the dungeon instead of going back to the lobby?
+ShouldReplayDungeon() {
+    return toDoList.Length < 1 && AppConfig.ReplayDungeon && !PlaylistDue() && Seen(OpenDungeonText, R_OPEN_DUNGEON)
+}
+
+; End of a match of the main activity: "Replay" (started solo) or "FindMatch"
+; (started with matchmaking), "" = back to the lobby: the match was a task
+; (challenge / quest / keys), a task is waiting, Dungeon (Replay Dungeon /
+; Open Dungeon already), Misty Village after the start of a new hour, or quests
+; ON and no lobby visit for QUESTS_LOBBY_EVERY (quests are checked there).
+PlayAgainChoice() {
+    if (!playingMain || toDoList.Length > 0)
+        return ""
+    if PlaylistDue() {
+        AddToLog("Back to the lobby for the next preset")
+        return ""
+    }
+    mode := CurrentMode()
+    if (mode = "Dungeon")
+        return ""
+    if (InStr(mode, "Misty Village") && Integer(A_Hour) != lobbyHour) {
+        AddToLog("Misty Village: new hour, back to the lobby")
+        return ""
+    }
+    if (AppConfig.DoQuests && A_TickCount - lastLobbyTick > QUESTS_LOBBY_EVERY) {
+        AddToLog("Quests: back to the lobby to check them")
+        return ""
+    }
+    ; Heaven's Stadium: the mode changes (floor 200 reached, Fight lost, floor
+    ; won back): from the Stadium lobby. Climb (or a lost floor climbed back):
+    ; the next floor / Retry.
+    StadiumKeysBack()                          ; Survival played as Fight: new Host Keys (sets stadiumToLobby)
+    if (IsStadiumMode(mode) && stadiumToLobby)
+        return ""
+    ; Join or host: the choice of the Activity tab changed during the match
+    ; (no Host Key left, or "Own Host Keys")
+    if (mode = STADIUM_SURVIVAL && stadiumJoins != StadiumShouldJoin())
+        return ""
+    ; Survival: Replay (user 17/12: the end screen of a lost Survival has a
+    ; Replay button; it was back to the Stadium lobby and Host Lobby before)
+    ; In a player's Survival (no Host Key left): no Replay, another lobby
+    ; "Wait for a full lobby": no Replay either, a new lobby (Stadium.ahk)
+    if StadiumPlaysSurvival()
+        return (stadiumJoins || SurvivalWaitsFull()) ? "" : "Replay"
+    if (IsStadiumMode(mode) && !StadiumPlaysFight())
+        return "NextFloor"
+    ; Play options (Activity tab, 21/12/2026): Replay off for this stage, or
+    ; Legend Stage 1-2-3 (the next stage is chosen in the lobby)
+    if InStr(mode, "Legend Stage 1-2-3") {
+        AddToLog("Legend Stage 1-2-3: back to the lobby for the next stage")
+        return ""
+    }
+    if (playItem != "" && !PlayReplay(playItem)) {
+        AddToLog("Replay off for " playItem ": back to the lobby")
+        return ""
+    }
+    ; Stadium Fight: Replay if the end screen has one (not seen yet, 14/12/2026);
+    ; else a capture "NoReplay" and back to the Stadium lobby, then Play > last
+    ; floor > Fight again. Never "Next Floor" (it would climb).
+    return (lastStartSolo != "" && !lastStartSolo) ? "FindMatch" : "Replay"
+}
+
+; Clicks Replay / Find Match where its text is (row of "Return to lobby")
+ClickPlayAgain(choice) {
+    ; ...Text2: the new font (Roblox update of 10/12/2026). Next Floor: Heaven's
+    ; Stadium, "Retry" at the same place after a lost floor (floor and HP kept).
+    pattern := (choice = "FindMatch") ? (FindMatchText FindMatchText2)
+        : (choice = "NextFloor") ? (NextFloorText RetryText) : (ReplayText ReplayText2 ReplayKeysText)   ; ...KeysText: "Replay (N/56 Keys)" of the Survival
+    name := (choice = "FindMatch") ? "Find Match" : (choice = "NextFloor") ? "Next Floor / Retry" : "Replay"
+    loop 3 {
+        ; Survival: its yellow "Replay (N/56 keys)" button, fixed click (the
+        ; text pictures miss it: it moves with the key count)
+        if (choice = "Replay" && StadiumPlaysSurvival() && SurvivalReplaySeen()) {
+            ClickPoint(PT_SURVIVAL_REPLAY)
+            AddToLog("Replay (Survival)")
+            return true
+        }
+        if Seen(pattern, R_LOBBY_BUTTON, &x, &y) {
+            retry := (choice = "NextFloor") && Seen(RetryText, R_LOBBY_BUTTON)
+            ClickFound(x, y)
+            AddToLog(choice = "FindMatch" ? "Find Match (matchmaking)" : choice = "Replay" ? "Replay (solo)"
+                : retry ? "Retry (floor lost)" : "Next Floor")
+            return true
+        }
+        Sleep(300)
+    }
+    ; picture of the end screen: the buttons may differ in some activities
+    path := SaveDebugCapture("No" choice, , IsStadiumMode(CurrentMode()))   ; Stadium: always kept (Survival's end screen: no capture of it yet)
+    AddToLog(name " button not seen, back to the lobby" (path != "" ? " (capture: " path ")" : ""))
+    return false
+}
+
+; After Replay / Find Match: waits for the next match (loading screen / vote
+; start; Replay: or the end buttons gone), then plays it. Nothing after
+; REPLAY_WAIT / FIND_MATCH_WAIT: back to the lobby.
+; The loading screen after Replay is almost instant: looked for every
+; PLAY_AGAIN_POLL ms; the slower checks only every PLAY_AGAIN_SLOW ms.
+PlayAgain() {
+    findMatch := (lastStartSolo != "" && !lastStartSolo)
+    waitMs := findMatch ? FIND_MATCH_WAIT : REPLAY_WAIT
+    endTick := A_TickCount + waitMs
+    gone := 0, loading := false, nextSlow := 0
+    ; Survival with no Host Key left: Replay does nothing (19/12 20:00: 60 s
+    ; lost). Its button still there: clicked once more, then the lobby.
+    stuckAt := !findMatch && StadiumPlaysSurvival() ? A_TickCount + SURVIVAL_REPLAY_STUCK : 0, again := false
+    loop {
+        if (loading := IsLoadingScreen()) || IsVoteStartVisible()
+            break
+        if (A_TickCount >= nextSlow) {
+            nextSlow := A_TickCount + PLAY_AGAIN_SLOW
+            if (stuckAt && A_TickCount >= stuckAt) {
+                if !SurvivalReplaySeen()
+                    stuckAt := 0
+                else if !again
+                    again := true, stuckAt := A_TickCount + SURVIVAL_REPLAY_STUCK, ClickPoint(PT_SURVIVAL_REPLAY)
+                else {
+                    AddToLog("Survival: Replay did nothing (no Host Key left?), back to the lobby")
+                    ClickLobbyButton()
+                    throw MatchOver("lobby")
+                }
+            }
+            if IsInLobby()
+                throw MatchOver("start")
+            ; Replay restarts in the same server: maybe no loading screen
+            gone := (!findMatch && !LobbyButtonVisible() && IsPlayerLoaded()) ? gone + 1 : 0
+            if (gone >= 4)
+                break
+            if (A_TickCount > endTick) {
+                AddToLog("No new match after " waitMs // 1000 " s, back to the lobby")
+                ClickLobbyButton()
+                throw MatchOver("lobby")
+            }
+            CheckScheduledTasks()
+            Reconnect()
+        }
+        Sleep(PLAY_AGAIN_POLL)
+    }
+    AddToLog("New match")
+    ; Replay: same map as the last match (Find Match may give another one)
+    PlayMatch(gone >= 4 ? 15000 : 100000, findMatch ? "" : lastMapKey, loading)
+}
+
+; Leave the match at wave 40/50/51 or after one hour (not in Summer Event,
+; not in the Stadium Survival: endless waves, played until the loss, user
+; 17/12/2026). The "Wave NN" counter at the top left (always shown during the
+; wave) is searched only there (R_WAVE_COUNTER), exact, at most every
+; WAVE_CHECK_EVERY ms.
+ShouldLeaveNow() {
+    static lastWaveCheck := 0
+    if (CurrentMode() = "Summer Event" || StadiumPlaysSurvival())
+        return false
+    if MoreThanOneHourSince(StageStartTime)
+        return true
+    if (A_TickCount - lastWaveCheck < WAVE_CHECK_EVERY)
+        return false
+    lastWaveCheck := A_TickCount
+    return WaveSeen()
+}
+
+; The counter is found as pieces put side by side (FindText JoinText): the word
+; "Wave", then one picture per digit (imageForCS.ahk), up to WAVE_JOIN_GAP px
+; apart. The old whole "Wave 40/50/51" pictures only matched with 10-20 %
+; tolerance, and at 10 % "Wave 51" already matched other waves (09/12/2026).
+global WAVE_LEAVE_AT := ["WaveWord|WaveDigit5|WaveDigit0", "WaveWord|WaveDigit5|WaveDigit1"
+    , "WaveWord|WaveDigit4|WaveDigit0"]
+global WAVE_JOIN_GAP := 6
+
+WaveSeen(screenshot := 1) {
+    r := R_WAVE_COUNTER, m := FIND_MARGIN
+    pieces := WaveWord "|" WaveWord2 "|" WaveDigit0 "|" WaveDigit0_2 "|" WaveDigit1 "|" WaveDigit4
+        . "|" WaveDigit5 "|" WaveDigit5_2
+    return FindText(&x, &y, r[1] - m, r[2] - m, r[3] + m, r[4] + m, 0, 0, pieces
+        , screenshot, 0, WAVE_LEAVE_AT, WAVE_JOIN_GAP, 2)
+}
+
+; True when the match is over (and handles the end screen: webhook, lobby click)
+ShouldStopUpgrading(sleepMs := 0) {
+    global afterMatch := "lobby"
+    Sleep(sleepMs)
+    if IsInLobby() {
+        ForgetStadiumWalls()
+        return true
+    }
+    if PixelSeen(COLOR_UPGRADE_MENU, 20, 350, 85, 380, 3)
+        ClickPoint(PT_CLOSE_UPGRADE)
+
+    if ShouldLeaveNow() {
+        SendInput("{Tab}")
+        Sleep(100)
+        RecordMatchResult("left")
+        TPtoLobby()
+        return true
+    }
+
+    ; Heaven's Stadium end screen: "Don't Use" of the "Extra Rewards!" panel
+    ; before Next (user 14/12/2026: Don't Use, Next, rewards, heal, Replay;
+    ; Lib/Stadium.ahk)
+    if IsStadiumMode(CurrentMode())
+        StadiumDontUse()
+
+    ; 14/12/2026 (user): the "Next" text is sometimes covered by the "Not
+    ; enough money!" messages; the "XP Progress" title of the same screen
+    ; never is: seen (and no lobby button yet) = click the middle of Next
+    xpEnd := false
+    if (Seen(NextText, R_NEXT_BUTTON) || Seen(NextText2, R_NEXT_BUTTON)
+        || (xpEnd := (Seen(XPProgressText, R_XP_PROGRESS) && !LobbyButtonVisible()))) {
+        ForgetStadiumWalls()             ; end screen: no wall click over it
+        if xpEnd
+            AddToLog("End screen (XP Progress): Next")
+        ClickPoint(xpEnd ? PT_NEXT_END : PT_NEXT)
+        loop 30 {
+            ClickPoint(PT_REWARDS_NEXT)  ; passes the rewards one by one
+            if LobbyButtonVisible()
+                break
+            Sleep(300)
+        }
+    }
+
+    if !LobbyButtonVisible()
+        return false
+    ForgetStadiumWalls()
+
+    ; base HP bar at "0.0/..." = loss (DeathText_v2: new font, 12/12/2026)
+    result := SeenAny([DeathText_v2, DeathText], R_DEATH_TEXT) ? "loss" : "win"
+    if DiscordPrefs().results {
+        SendInput("{Tab}")      ; damage board on the screenshot
+        Sleep(150)
+        RecordMatchResult(result)
+        SendInput("{Tab}")
+        Sleep(100)
+    } else {
+        RecordMatchResult(result)
+    }
+
+    StadiumAfterMatch(result)   ; Stadium: floor 200 reached / Fight lost / floor won back (Lib/Stadium.ahk)
+    HealStadiumBase()           ; Stadium Fight: player HP at 75 % or less -> Heal (Lib/Stadium.ahk)
+    StadiumBuyGums()            ; Stadium Fight: Texture Gums bought again every 5 games
+
+    if ShouldReplayDungeon() {
+        afterMatch := "replay"
+        if UpgradeTabOpened()
+            ClickPoint(PT_CLOSE_UPGRADE)
+    } else if ((choice := PlayAgainChoice()) != "" && ClickPlayAgain(choice)) {
+        afterMatch := "again"
+    } else {
+        ClickLobbyButton()      ; the text was seen just above: no fixed-point fallback (it would be Replay)
+    }
+    return true
+}
+
+; The end screen is up: "Next", "XP Progress", "Extra Rewards!" or "Return to
+; lobby". Only looks, no click (EndMatchIfOver() does the rest).
+MatchEndSeen() {
+    return StadiumEndScreen() || LobbyButtonVisible()
+}
+
+; Ends the current run (jumps back to the main loop) if the match is over
+EndMatchIfOver(sleepMs := 0) {
+    if ShouldStopUpgrading(sleepMs)
+        throw MatchOver(afterMatch)
+}
+
+; ==============================================================================
+; Reconnect & captcha
+; ==============================================================================
+IsGameAlive() {
+    return IsPlayerLoaded() || IsLoadingScreen()
+}
+
+; Roblox relaunched: time to load up to the lobby (as RejoinGame in Remote.ahk;
+; it was 30 s: a slow PC was closed again before the end, audit 22/12/2026)
+global RECONNECT_LOBBY_WAIT := 120000
+global RECONNECT_GONE_WAIT  := 20000    ; ms without a Roblox window: it closed, launched again at once
+global RECONNECT_MATCH_WAIT := 30000    ; ms with the match UI and no lobby: back in a match
+
+; true: in the lobby. The new Roblox window can move / resize itself while it
+; loads: put back each check (detection follows it anyway).
+WaitForRejoin() {
+    start := A_TickCount, gone := 0, playing := 0
+    loop {
+        KeepRobloxPlaced()
+        if IsInLobby()
+            return true
+        now := A_TickCount
+        gone := RobloxHwnd() ? 0 : gone ? gone : now
+        playing := !IsPlayerLoaded() ? 0 : playing ? playing : now
+        if (gone && now - gone >= RECONNECT_GONE_WAIT) || (playing && now - playing >= RECONNECT_MATCH_WAIT)
+            return false
+        if (now - start >= RECONNECT_LOBBY_WAIT)
+            return false
+        Sleep(1000)
+    }
+}
+
+Reconnect() {
+    global hasReconnect
+    if IsGameAlive()
+        return
+    if WaitUntil(IsGameAlive, 15000, 300)
+        return
+
+    SendDisconnectWebhook()              ; once per disconnection, not at each try
+    loop {
+        AddToLog("Disconnected! Attempting to reconnect...")
+
+        loop 2 {
+            if RobloxHwnd()
+                SafeWinClose(RobloxWin())
+        }
+        Sleep(2000)
+        LaunchRoblox()
+        if WaitUntil(RobloxHwnd, 45000, 1000)
+            AlignRoblox()
+
+        CheckScheduledTasks()
+        AddToLog("Reconnecting to Roblox...")
+        Sleep(1000)
+        if WaitForRejoin() {
+            AddToLog("Reconnected Succesfully!")
+            hasReconnect := true
+            KeepRobloxPlaced()
+            SafeWinActivate(RobloxWin())
+            SnapGuiToRoblox()           ; the new window may have moved since AlignRoblox
+            SyncZOrder(DllCall("GetForegroundWindow", "Ptr"))
+            throw MatchOver("start")
+        }
+        if IsGameAlive()
+            throw MatchOver("lobby")
+    }
+}
+
+AntiCaptcha() {
+    x := 266, y := 309
+    MacroToRealScreen(&x, &y)           ; OCR reads the real screen: where Roblox is
+    ocrResult := OCR.FromRect(x, y, 603 - 266, 352 - 309, , 2)
+    if IsLoadingScreen()
+        return
+    Reconnect()
+    if ocrResult {
+        BetterClick(414, 342)
+        AddToLog("Captcha Detected: " ocrResult.Text)
+        captcha := StrReplace(ocrResult.Text, " ")
+        if (StrLen(captcha) <= 1 || RegExMatch(captcha, "[A-Za-z]")) {
+            SendAlert("Invalid captcha, retrying.")
+            BetterClick(584, 192) ; close captcha
+            return
+        }
+        Send(RegExReplace(captcha, "[/.\-_,]"))
+    } else {
+        AddToLog("NO CAPTCHA FOUND.")
+    }
+
+    ClickWait(309, 386, 1500) ; select
+    ClickWait(383, 221, 500)
+
+    if WaitUntil(() => Seen(MatchmakingQueue) || IsLoadingScreen(), 10000)
+        return
+    if Seen(LoadingScreen, R_WAITING_ROOM) || IsVoteStartVisible()
+        return
+    Reconnect()
+}

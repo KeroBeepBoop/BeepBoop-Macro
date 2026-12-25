@@ -1,0 +1,1809 @@
+; CREDIT NOTICE: BeepBoop Macro by @kero.exe. Using, copying or rewriting this
+; code (by a person or an AI) requires crediting @kero.exe. See Macro.ahk.
+
+; ==============================================================================
+; Lib/Gui.ahk - Overlay window around Roblox (5 tabs, auto-save)
+; ==============================================================================
+; Every control is created with a Bind*() helper: it shows the current value,
+; writes changes into AppConfig (then QueueSave) and registers itself so
+; SyncGui() can refresh it after a preset change. No per-setting code anywhere
+; else.
+; ==============================================================================
+
+#Requires AutoHotkey v2.0
+
+global GUI_W := 1266, GUI_H := 692
+global GUI_HOLE := [6, 30, 806, 630]          ; transparent area over Roblox
+global PRESET_LIST_DROP_W := 230       ; px: open preset list (names up to PRESET_NAME_MAX)
+
+global DISCORD_INVITE := "https://discord.gg/9Qub28VHY3"   ; invite link opened by the logo
+
+; Window messages watched by the overlay: [message, handler]
+global GUI_MESSAGES := [
+    [0x0006, OnGuiActivate],    ; WM_ACTIVATE
+    [0x0200, OnGuiMouseMove],   ; WM_MOUSEMOVE (close / minimize hover)
+    [0x0201, OnCardListDown],   ; WM_LBUTTONDOWN (drag a card in the Cards tab)
+    [0x00A3, BlockTitleDrag],   ; WM_NCLBUTTONDBLCLK (no maximize)
+    [0x0112, BlockSysMove],     ; WM_SYSCOMMAND
+    [0x0231, OnGuiEnterMove],   ; WM_ENTERSIZEMOVE (title bar drag starts: Roblox moves with it)
+    [0x0216, OnGuiMoving],      ; WM_MOVING
+    [0x0232, OnGuiExitMove],    ; WM_EXITSIZEMOVE
+    [0x0020, OnGuiSetCursor]    ; WM_SETCURSOR (hand over the logo)
+]
+
+global ui := {
+    win: 0, tab: 0, status: 0, log: 0, cardList: 0, btnMin: 0, btnClose: 0,
+    cardDrag: 0, cardDragMoved: false,   ; Cards tab: card being dragged (index)
+    winDrag: 0,                ; macro window dragged by its title bar: where it and Roblox started
+    buttons: Map(),            ; "Align" / "Start" / "Stop" / "Pause" -> button
+    hotkeys: Map(),            ; same keys -> Hotkey control
+    syncers: [],               ; functions refreshing a control from AppConfig
+    pickers: [],               ; activity pickers (category / activity / stage)
+    dungeonViews: Map("General", [], "Shop", [], "Shrine", []    ; Activity tab: the Dungeon views,
+        , "Buttons", [], "Stadium", [], "Survival", [], "Other", []),   ; their buttons, the Stadium, the other activities
+    dungeonView: "General",    ; view shown in the Activity tab
+    dungeonPage: "General",    ; last Dungeon view opened
+    systemViews: Map("General", [], "Webhook", [], "Bot", [], "Images", []),   ; System tab: its 2 views (Webhook / Bot: parts of General)
+    noOptions: 0,              ; Activity tab: "No options" text
+    syncingWin: false, winEventCb: 0, winEventHook: 0,
+    hoverClose: false, hoverMin: false,
+    logo: 0, logoColor: "",    ; title bar logo (Picture) and its color (LOGO_COLORS)
+    discordBtn: 0,             ; "Join Discord" button of the bottom bar
+    recaptureName: 0,          ; picture name box of the Recapture section (System tab)
+    presetList: 0,             ; preset dropdown, and the preset number of each line
+    presetNumbers: [],
+    playTitle: 0, playRows: [] ; Activity tab, Play options: title, rows {label, mm, replay, item}
+}
+
+; ==============================================================================
+; Build
+; ==============================================================================
+BuildGui() {
+    ; window icon first: the GUI windows and dialogs take the tray icon
+    ui.logoColor := LOGO_COLORS[Random(1, LOGO_COLORS.Length)]
+    if FileExist(ico := LogoFile("ico"))
+        try TraySetIcon(ico)
+    g := Gui("-Caption", "BeepBoop Macro")
+    g.BackColor := COLOR_BG
+    g.SetFont("s9 cE6E8EE", FONT)
+    ui.win := g
+    g.OnEvent("Size", OnGuiSize)
+    g.OnEvent("Close", (*) => ExitApp())
+    for entry in GUI_MESSAGES
+        OnMessage(entry[1], entry[2])
+    OnExit(OnMacroExit)
+
+    BuildTitleBar(g)
+    BuildBottomBar(g)
+
+    ; --- Right panel header & preset switcher ---
+    SetFont(g, "s11 Bold c7AA2F7")
+    g.Add("Text", "x822 y40 w185 h24 BackgroundTrans", "BeepBoop Macro")
+    SetFont(g)
+    g.Add("Text", "x1078 y44 w42 h20 BackgroundTrans", "Preset:")
+    ; as many presets as wanted, with names (21/12/2026): the "•••" button opens
+    ; the preset menu (New, Duplicate, Rename, Delete, Export, Import). The box
+    ; keeps its old size (user); its open list is wider: whole names there
+    ui.presetList := g.Add("DropDownList", "x1120 y40 w96")
+    SendMessage(0x0160, PRESET_LIST_DROP_W, 0, ui.presetList.Hwnd)   ; CB_SETDROPPEDWIDTH
+    ui.presetList.OnEvent("Change", (c, *) => SwitchPreset(ui.presetNumbers[c.Value]))
+    RefreshPresetList()
+    ui.presetMenuBtn := g.Add("Button", "x1220 y40 w34 h24", "•••")
+    ui.presetMenuBtn.OnEvent("Click", ShowPresetMenu)
+
+    tab := g.Add("Tab3", "x818 y72 w440 h554 +0x02000000 Background0x1E2129", ["Main", "Units", "Activity", "Maps", "Cards", "System"])
+    tab.OnEvent("Change", (*) => (ShowActivityOptions(), RefreshActivityPickers()))
+    ui.tab := tab
+
+    tab.UseTab(1), BuildMainTab(g)
+    tab.UseTab(2), BuildUnitsTab(g)
+    tab.UseTab(3), BuildDungeonTab(g)
+    tab.UseTab(4), BuildMapsTab(g)
+    tab.UseTab(5), BuildCardsTab(g)
+    tab.UseTab(6), BuildSystemTab(g)
+    tab.UseTab()
+
+    LoadRobloxHome()       ; where the macro window was dragged last time (Roblox picture at 35, 46 by default)
+    g.Show("x" (robloxHome[1] - GUI_HOLE[1]) " y" (robloxHome[2] - 24) " w" GUI_W " h" GUI_H)
+    SafeWinSetRegion(GuiRegion(GUI_HOLE[1], GUI_HOLE[2], GUI_HOLE[3], GUI_HOLE[4]), g)
+    SnapGuiToRoblox()
+    InitZOrderHook()
+    InitNoFocusFrames(g)
+}
+
+; ------------------------------------------------------------------------------
+; No focus frame after a click (21/12/2026, user): no dotted frame around a
+; clicked button / checkbox, and a dropdown lets go of the focus once closed
+; (no blue box left on it, the mouse wheel no longer changes it by accident).
+; Pressing Tab still shows the frames, as Windows does everywhere.
+; ------------------------------------------------------------------------------
+InitNoFocusFrames(g) {
+    for , ctrl in g
+        if (ctrl.Type = "DDL" || ctrl.Type = "ComboBox")
+            ctrl.OnCommand(8, DropDownClosed)   ; CBN_CLOSEUP
+    HideFocusFrames()
+}
+
+HideFocusFrames() {
+    if WinThere(ui.win)
+        try PostMessage(0x0127, 0x30001, 0, , ui.win)   ; WM_CHANGEUISTATE: UIS_SET, hide focus + accel
+}
+
+DropDownClosed(ctrl, *) {
+    SetTimer(() => DropFocusOf(ctrl), -50)   ; after its Change event
+}
+
+DropFocusOf(ctrl) {
+    if !WinThere(ui.win)
+        return
+    try {
+        if (DllCall("GetFocus", "Ptr") = ctrl.Hwnd)
+            DllCall("SetFocus", "Ptr", 0)
+    }
+    HideFocusFrames()
+}
+
+BuildTitleBar(g) {
+    ; logo (click = Discord invite), then the rest of the left corner drags
+    logoW := 0
+    if (hBmp := LogoBitmap(LogoFile("png"), LOGO_AREA[1], LOGO_AREA[2], LOGO_SIZE, COLOR_BAR)) {
+        logoW := LOGO_AREA[1]
+        ui.logo := g.Add("Picture", "x0 y0 w" LOGO_AREA[1] " h" LOGO_AREA[2], "HBITMAP:" hBmp)
+        ui.logo.OnEvent("Click", (*) => OpenDiscordInvite())
+    }
+    left := g.Add("Text", "x" logoW " y0 w" (60 - logoW) " h30 Background" COLOR_BAR, "")
+    left.OnEvent("Click", (*) => DragGui())
+    SetFont(g, "s10 cWhite w700")
+    title := g.Add("Text", "x60 y0 w1146 h30 Background" COLOR_BAR " Center +0x0200",
+        "BeepBoop Macro " MACRO_VERSION (accountName != "" ? " - " StrReplace(accountName, "&", "&&") : ""))
+    title.OnEvent("Click", (*) => DragGui())
+
+    SetFont(g, "s16 cWhite w700")
+    ui.btnMin := g.Add("Text", "x1206 y0 w30 h30 Background" COLOR_BAR " Center +0x0200", "-")
+    ui.btnMin.OnEvent("Click", (*) => ui.win.Minimize())
+    SetFont(g, "s10 cWhite w700")
+    ui.btnClose := g.Add("Text", "x1236 y0 w30 h30 Background" COLOR_BAR " Center +0x0200", "X")
+    ui.btnClose.OnEvent("Click", (*) => ExitApp())
+    SetFont(g)
+
+    border := g.Add("Text", "x0 y30 w6 h604 Background" COLOR_BG, "")
+    border.OnEvent("Click", (*) => DragGui())
+}
+
+; Click on the logo: the Discord invite in the browser / Discord app
+OpenDiscordInvite() {
+    if !RegExMatch(DISCORD_INVITE, "i)^https://(discord\.gg|discord\.com/invite)/\w+$") {
+        AddToLog("Discord invite link not set (DISCORD_INVITE, Lib/Gui.ahk)")
+        return
+    }
+    try Run(DISCORD_INVITE)
+    catch as e
+        AddToLog("Could not open the Discord invite: " e.Message)
+}
+
+; Hand cursor over the logo and the Discord button (they are links)
+OnGuiSetCursor(wParam, lParam, msg, hwnd) {
+    if (ui.win && ((ui.logo && wParam = ui.logo.Hwnd) || (ui.discordBtn && wParam = ui.discordBtn.Hwnd))) {
+        DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32649, "Ptr"))   ; IDC_HAND
+        return true
+    }
+}
+
+BuildBottomBar(g) {
+    g.Add("Text", "x0 y634 w1266 h58 Background0x121419", "")
+    buttons := [
+        ["Align", "x12",  AlignRoblox],
+        ["Start", "x135", StartMacro],
+        ["Stop",  "x258", StopMacro],
+        ["Pause", "x381", TogglePause]
+    ]
+    for b in buttons {
+        action := b[1], fn := b[3]
+        btn := g.Add("Button", b[2] " y646 w115 h34", action " [" ConfigGet("Key" action) "]")
+        btn.OnEvent("Click", CallIgnoringArgs.Bind(fn))
+        ui.buttons[action] := btn
+    }
+    g.Add("Button", "x504 y646 w95 h34", "Quick Guide").OnEvent("Click", (*) => ShowGuide())
+    ; Discord invite, in Discord's colour (users 17/12/2026: the logo of the
+    ; title bar was not seen as a link)
+    SetFont(g, "s10 cWhite w700")
+    ui.discordBtn := g.Add("Text", "x611 y646 w130 h34 Background0x5865F2 Center +0x0200", "Join Discord")
+    ui.discordBtn.OnEvent("Click", (*) => OpenDiscordInvite())
+
+    SetFont(g, "s10 Bold c7AA2F7")
+    ui.status := g.Add("Text", "x753 y652 w498 h24 Right BackgroundTrans", "Status: Ready (" PresetLabel() ")")
+    SetFont(g)
+}
+
+CallIgnoringArgs(fn, *) {
+    fn()
+}
+
+BuildMainTab(g) {
+    SectionTitle(g, "x832 y108 w410 h20", "Activity && Map Selection")
+    g.Add("Text", "x832 y134 w110 h20", "Target Activity:")
+    AddActivityPicker(g, 130, 946, 112, 1062, 125, "Mode")
+
+    BindCheck(g, "x832 y168 w125 h22",  "Auto Ability",    "AutoAbility")
+    BindCheck(g, "x966 y168 w125 h22",  "Auto Quests",     "DoQuests")
+    BindCheck(g, "x1101 y168 w140 h22", "Auto Challenges", "DoChallenges")
+
+    ; the in-game team of this preset, several presets in a row (user 22/12/2026)
+    g.Add("Text", "x832 y200 w88 h20", "Preset's team:")
+    BindList(g, "x921 y196 w110", TEAM_CHOICES, "InGameTeam")
+    ui.playlistBtn := g.Add("Button", "x1102 y195 w140 h24", PlaylistButtonText())
+    ui.playlistBtn.OnEvent("Click", (*) => ShowPlaylistWindow())
+
+    SectionTitle(g, "x832 y232 w250 h20", "Live Activity Log")
+    g.Add("Button", "x1152 y228 w90 h22", "Open Logs").OnEvent("Click", (*) => OpenLogFolder())
+    SetFont(g, "s8 Norm cC0CAF5", "Consolas")
+    ui.log := g.Add("Edit", "x832 y254 w412 h358 ReadOnly Multi VScroll Background" COLOR_INPUT,
+        "Macro initialized. Press " AppConfig.KeyAlign " to align Roblox, then " AppConfig.KeyStart " to start.`r`n")
+    SendMessage(0x00C5, 0, 0, ui.log)          ; EM_SETLIMITTEXT: no limit (AppendLog)
+    SetFont(g)
+}
+
+BuildUnitsTab(g) {
+    SectionTitle(g, "x832 y106 w260 h18", "Team Slots (Auto-Saved on Change)")
+    BindCheck(g, "x1100 y104 w142 h20", "Farms far away", "FarmsApart")
+    SetFont(g, "s8 Bold c7AA2F7")
+    for header in [["x832 w32", "On"], ["x864 w36", "Slot"], ["x902 w86", "Role"],
+                   ["x994 w48", "Qty"], ["x1048 w68", "Max Upg"], ["x1122 w118", "Target"]]
+        g.Add("Text", header[1] " y128 h18", header[2])
+    SetFont(g)
+
+    loop 6 {
+        slot := A_Index
+        y := 148 + (slot - 1) * 32
+        BindCheck(g, "x834 y" (y + 2) " w24 h20", "", ["Units", slot, "Enabled"])
+        g.Add("Text", "x864 y" (y + 3) " w34 h20", "#" slot)
+        BindList(g, "x900 y" y " w88",   UNIT_OPTIONS,      ["Units", slot, "Option"])
+        BindList(g, "x992 y" y " w50",   UNIT_COUNTS,       ["Units", slot, "Count"], true)
+        BindList(g, "x1046 y" y " w70",  UNIT_MAX_UPGRADES, ["Units", slot, "MaxUpgrade"])
+        BindList(g, "x1120 y" y " w122", UNIT_TARGETS,      ["Units", slot, "Target"])
+    }
+
+    SectionTitle(g, "x832 y352 w410 h18", "Upgrade Priority Order")
+    BindCheck(g, "x832 y374 w160 h22",  "Use Priority Order",       "PriorityUpgrade")
+    BindCheck(g, "x1006 y374 w190 h22", "Upgrade Equally (1 by 1)", "UpgradeEqually")
+    loop 6 {
+        x := 832 + Mod(A_Index - 1, 3) * 138
+        y := 404 + Floor((A_Index - 1) / 3) * 30
+        g.Add("Text", "x" x " y" (y + 3) " w42 h20", A_Index ". Slot:")
+        BindList(g, "x" (x + 44) " y" y " w75", ["1", "2", "3", "4", "5", "6"], ["UpgradeOrder", A_Index], true)
+    }
+
+    SectionTitle(g, "x832 y476 w410 h18", "Megumi / Mahoraga Form & Adaptation")
+    g.Add("Text", "x832 y502 w45 h20", "Form:")
+    BindList(g, "x878 y498 w85", MEGUMI_FORMS, "MegumiForm")
+    g.Add("Text", "x976 y502 w30 h20", "1st:")
+    BindList(g, "x1008 y498 w232", MEGUMI_ADAPTATIONS, "MegumiAdapt1")
+    g.Add("Text", "x832 y534 w30 h20", "2nd:")
+    BindList(g, "x866 y530 w175", MEGUMI_ADAPTATIONS, "MegumiAdapt2")
+    g.Add("Text", "x1048 y534 w30 h20", "3rd:")
+    BindList(g, "x1080 y530 w160", MEGUMI_ADAPTATIONS, "MegumiAdapt3")
+
+    SectionTitle(g, "x832 y566 w410 h18", "Buffer (4 units, infinite buff)")
+    g.Add("Text", "x832 y592 w80 h20", "SPA Curse %:")
+    curse := BindNumber(g, "x914 y588 w44 h22", "BuffCurse", true)
+    timing := g.Add("Text", "x966 y592 w276 h20 c9AA5CE", "")
+    showTiming := (*) => timing.Text := BufferTimingText(AppConfig.BuffCurse)
+    AddSync(showTiming)
+    curse.OnEvent("Change", showTiming)
+}
+
+; Activity tab ("Dungeon" before 20/12/2026, user): the options of the main
+; activity (Main tab). Dungeon: its 3 views; Heaven's Stadium (+ Survival); the others have
+; none. Auto-Buy Keys: Dungeon only.
+BuildDungeonTab(g) {
+    for view in [["General", "x832", "General && Weights"], ["Shop", "x970", "Shop Auto-Buy"], ["Shrine", "x1108", "Shrine Scores"]] {
+        name := view[1]
+        btn := g.Add("Button", view[2] " y106 w132 h26", view[3])
+        btn.OnEvent("Click", ShowDungeonView.Bind(name))
+        ui.dungeonViews["Buttons"].Push(btn)
+    }
+
+    ; --- General & weights ---
+    general := ui.dungeonViews["General"]
+    general.Push(
+        BindCheck(g, "x832 y142 w130 h22",  "Replay Dungeon", "ReplayDungeon"),
+        BindCheck(g, "x968 y142 w130 h22",  "Auto-Buy Keys",  "BuyKeys"),
+        BindCheck(g, "x1104 y142 w135 h22", "Stop at 2 HP",   "StopAt2HP"),
+        g.Add("Text", "x832 y172 w115 h20", "No-Keys Fallback:"))
+    AddActivityPicker(g, 168, 951, 108, 1063, 124, "NoKeysMap", "General")   ; shown with the General view
+    general.Push(g.Add("Text", "x832 y202 w115 h20", "2-HP Fallback:"))
+    AddActivityPicker(g, 198, 951, 108, 1063, 124, "StopAt2HPMap", "General")
+    general.Push(SectionTitle(g, "x832 y234 w410 h18", "Room Bonuses && Debuff Weights"))
+    for i, key in DUNGEON_SCORE_KEYS {
+        x := 832 + Mod(i - 1, 2) * 208
+        y := 258 + Floor((i - 1) / 2) * 28
+        general.Push(
+            g.Add("Text", "x" x " y" (y + 3) " w115 h20", key ":"),
+            BindNumber(g, "x" (x + 120) " y" y " w65 h22", ["DungeonScores", key]))
+    }
+
+    ; --- Shop auto-buy (same items / order as SHOP_ITEMS in Dungeon.ahk) ---
+    shop := ui.dungeonViews["Shop"]
+    btnAll := g.Add("Button", "x832 y140 w95 h24", "Select All")
+    btnNone := g.Add("Button", "x934 y140 w95 h24", "Clear All")
+    btnAll.OnEvent("Click", (*) => SetAllShopItems(true))
+    btnNone.OnEvent("Click", (*) => SetAllShopItems(false))
+    shop.Push(btnAll, btnNone)
+    for i, item in SHOP_ITEMS {
+        x := 832 + Mod(i - 1, 3) * 138
+        y := 172 + Floor((i - 1) / 3) * 28
+        shop.Push(BindCheck(g, "x" x " y" y " w134 h22", item.key, ["ShopBuy", item.key]))
+    }
+
+    ; --- Shrine scores (items then curses, as in Dungeon.ahk) ---
+    shrine := ui.dungeonViews["Shrine"]
+    shrineKeys := []
+    for entry in SHRINE_ITEMS
+        shrineKeys.Push(entry[1])
+    for entry in SHRINE_CURSES
+        shrineKeys.Push(entry[1])
+    for i, key in shrineKeys {
+        x := 832 + Mod(i - 1, 2) * 208
+        y := 142 + Floor((i - 1) / 2) * 26
+        shrine.Push(
+            g.Add("Text", "x" x " y" (y + 3) " w132 h20", key ":"),
+            BindNumber(g, "x" (x + 135) " y" y " w52 h22", ["ShrineScores", key]))
+    }
+
+    ; --- Heaven's Stadium (the 3 Stadium modes, user 21/12/2026) ---
+    ui.dungeonViews["Stadium"].Push(
+        SectionTitle(g, "x832 y108 w410 h20", "Heaven's Stadium"),
+        g.Add("Text", "x832 y138 w150 h20", "Units placed at:"),
+        BindList(g, "x986 y134 w130", STADIUM_UNITS_AT, "StadiumUnitsAt"),
+        g.Add("Text", "x832 y166 w410 h34 c9AA5CE",
+            "Middle circle: next to the base. Path entry: where the path comes in. "
+            . "Deep in the path: as far as possible along the path."))
+
+    ; --- Stadium Survival (under the Stadium options) ---
+    ui.dungeonViews["Survival"].Push(
+        SectionTitle(g, "x832 y212 w410 h20", "Stadium Survival"),
+        g.Add("Text", "x832 y242 w150 h20", "Own Host Keys:"),
+        BindList(g, "x986 y238 w130", SURVIVAL_HOST_KEYS, "SurvivalHostKeys"),
+        g.Add("Text", "x832 y274 w150 h20", "When out of Host Keys:"),
+        BindList(g, "x986 y270 w130", SURVIVAL_NO_KEYS, "SurvivalNoKeys"),
+        g.Add("Text", "x832 y306 w150 h20", "Change server after (s):"),
+        BindNumber(g, "x986 y302 w65 h22", "SurvivalSearchSec"),
+        BindCheck(g, "x832 y336 w300 h22", "Own lobby: wait for players (4/4)", "SurvivalWaitFull"),
+        g.Add("Text", "x832 y370 w150 h20", "Use boosts (match end):"),
+        BindList(g, "x986 y366 w130", SURVIVAL_BOOSTS, "SurvivalBoosts"),
+        g.Add("Text", "x832 y400 w410 h100 c9AA5CE",
+            "Own Host Keys: Never = only joins other players' Survival (free), your keys are kept. "
+            . "Wait for players: Start at 4/4, else the portal's timer starts it; no Replay then: a new lobby each match. "
+            . "Join Players: joins other players' Survival. No lobby to join for that long: another public server. "
+            . "Near best wave: boosts used when a match gets to your best wave or 1 below (after 10 matches)."))
+
+    ; --- Play options (21/12/2026): Matchmaking / Replay for each stage of the
+    ; main activity (Settings.ahk, PlayItemsOf). 3 rows at most (Legend Stage
+    ; 1, 2, 3), filled by FillPlayView with the stages of the main activity.
+    play := ui.dungeonViews["Play"] := []
+    ui.playTitle := SectionTitle(g, "x832 y108 w410 h20", "Play Options")
+    SetFont(g, "s8 Bold c7AA2F7")
+    play.Push(ui.playTitle,
+        g.Add("Text", "x1040 y136 w100 h18", "Matchmaking"),
+        g.Add("Text", "x1160 y136 w80 h18", "Replay"))
+    SetFont(g)
+    loop 3 {
+        y := 158 + (A_Index - 1) * 30
+        row := { item: "",
+                 label: g.Add("Text", "x832 y" (y + 3) " w200 h20", ""),
+                 mm: g.Add("CheckBox", "x1040 y" y " w110 h22", "Find Match"),
+                 replay: g.Add("CheckBox", "x1160 y" y " w80 h22", "Replay") }
+        row.mm.OnEvent("Click", PlayOptionClick.Bind(row, "Matchmaking"))
+        row.replay.OnEvent("Click", PlayOptionClick.Bind(row, "Replay"))
+        ui.playRows.Push(row)
+        play.Push(row.label, row.mm, row.replay)
+    }
+    ui.playHelp := g.Add("Text", "x832 y254 w410 h110 c9AA5CE", "")
+    play.Push(ui.playHelp)
+
+    ; --- Activities without options ---
+    ui.noOptions := g.Add("Text", "x832 y112 w410 h20 c9AA5CE", "")
+    ui.dungeonViews["Other"].Push(ui.noOptions)
+
+    ShowDungeonView(ActivityView())
+    AddSync(ShowActivityOptions)
+}
+
+BuildCardsTab(g) {
+    SectionTitle(g, "x832 y108 w410 h20", "Card Priority (top = first pick, drag a card to move it)")
+    ui.cardList := g.Add("ListBox", "x832 y134 w285 h470 Background" COLOR_INPUT)
+    AddSync(() => RefreshCardList())
+    g.Add("Button", "x1126 y134 w115 h32", "Move to Top").OnEvent("Click", MoveCard.Bind("top"))
+    g.Add("Button", "x1126 y174 w115 h32", "Reset Default").OnEvent("Click", (*) => ResetCards())
+}
+
+; Spawn setup of each map (Lib/MapSetups.ahk), saved with the preset: in
+; presetN.ini ([Map.*] sections) by itself a moment after each change (like the other tabs), when
+; switching map and when the macro closes. A change that is not valid yet
+; (half-typed zone...) is kept as a draft of the map until it is fixed.
+BuildMapsTab(g) {
+    ; list sorted by name; keys[i] = map key of line i (setups are saved by
+    ; map key, so the order of the list changes no setup)
+    lines := ""
+    for key in MapKeys()
+        lines .= MapDisplayName(key) "`t" key "`n"
+    keys := [], names := []
+    for line in StrSplit(Sort(RTrim(lines, "`n")), "`n") {
+        parts := StrSplit(line, "`t")
+        names.Push(parts[1]), keys.Push(parts[2])
+    }
+
+    SectionTitle(g, "x832 y108 w410 h20", "Spawn Setup per Map")
+    mapList := g.Add("ListBox", "x832 y132 w150 h214 Background" COLOR_INPUT, names)
+    status := g.Add("Text", "x992 y132 w250 h20 c9AA5CE", "")
+    g.Add("Text", "x992 y158 w55 h20", "Camera:")
+    modeList := g.Add("DropDownList", "x1050 y154 w192", CAMERA_MODES)
+
+    ; "Color in a zone"
+    colorCtrls := []
+    colorCtrls.Push(g.Add("Text", "x992 y188 w62 h20", "Zone:"))
+    colorCtrls.Push(zone := g.Add("Edit", "x1056 y184 w186 h22 Background" COLOR_INPUT))
+    colorCtrls.Push(g.Add("Text", "x992 y216 w62 h20", "Colors:"))
+    colorCtrls.Push(colors := g.Add("Edit", "x1056 y212 w186 h22 Background" COLOR_INPUT))
+    colorCtrls.Push(g.Add("Text", "x992 y244 w62 h20", "Variation:"))
+    colorCtrls.Push(variation := g.Add("Edit", "x1056 y240 w50 h22 Number Background" COLOR_INPUT))
+    colorCtrls.Push(pickBtn := g.Add("Button", "x1112 y239 w130 h24", "Pick in Roblox"))
+
+    ; "Minimap arrow to the top": nothing to set, the arrow pointing to the top
+    arrowCtrls := []
+    arrowCtrls.Push(g.Add("Text", "x992 y188 w130 h70 c9AA5CE",
+        "Nothing to capture: the same arrow on every map, found anywhere in the minimap."))
+    arrowCtrls.Push(arrowPic := g.Add("Picture", "x1132 y184 w110 h78 Border"))
+    SetBitsPicture(arrowPic, SubStr(MINIMAP_ARROW_PICS, 1, InStr(MINIMAP_ARROW_PICS, "|", , 2) - 1), 110, 78)
+
+    help := g.Add("Text", "x992 y270 w250 h76 c9AA5CE", "")
+    drafts := Map()                     ; map key -> fields not valid yet
+    pendingKey := ""                    ; map whose change waits to be saved
+    shown := ""                         ; fields as Show() filled them (not a change)
+    g.Add("Text", "x832 y354 w300 h20", "Then the keys ('d down', 'd up', a wait in ms):")
+    recordBtn := g.Add("Button", "x1132 y350 w110 h24", "Record Keys")
+    recorder := ""                      ; KeyRecorder while recording
+    recordKey := ""                     ; map being recorded
+    keysEdit := g.Add("Edit", "x832 y376 w410 h176 Multi WantReturn VScroll Background" COLOR_INPUT)
+    saveBtn := g.Add("Button", "x832 y560 w130 h28", "Save")
+    resetBtn := g.Add("Button", "x970 y560 w130 h28", "Reset Default")
+    testBtn := g.Add("Button", "x1108 y560 w134 h28", "Test Now")
+    g.Add("Text", "x832 y594 w410 h28 c9AA5CE",
+        "Saved by itself, in the preset (Export / Import share it too). No camera and no key = normal spawn setup.")
+
+    SelectedKey() => mapList.Value ? keys[mapList.Value] : ""
+    SelectedMode() => CAMERA_MODE_KEYS[modeList.Value ? modeList.Value : 1]
+    Fields() => { mode: SelectedMode(), zone: zone.Value, colors: colors.Value,
+                  variation: variation.Value, keys: keysEdit.Value }
+    FieldsText(f) => f.mode "|" f.zone "|" f.colors "|" f.variation "|" StrReplace(f.keys, "`r")
+
+    ; fields <- setup of the selected map (or its draft)
+    Show(*) {
+        if !(key := SelectedKey())
+            return
+        custom := IsCustomSetup(key)
+        if drafts.Has(key) {
+            f := drafts[key]
+        } else {
+            setup := custom ? CustomSetups()[key] : DefaultSetup(key)
+            cam := setup.camera
+            isColor := CameraMode(cam) = "color"
+            f := { mode: CameraMode(cam), zone: isColor ? ZoneText(cam.region) : "",
+                   colors: isColor ? ColorsText(cam.colors) : "",
+                   variation: isColor ? cam.variation : MAP_PICK_VARIATION,
+                   keys: StrReplace(KeyStepsText(setup.keys), "`n", "`r`n") }
+        }
+        for i, m in CAMERA_MODE_KEYS {
+            if (m = f.mode)
+                modeList.Choose(i)
+        }
+        zone.Value := f.zone, colors.Value := f.colors
+        variation.Value := f.variation, keysEdit.Value := f.keys
+        shown := FieldsText(Fields())
+        status.Value := drafts.Has(key) ? "Not saved yet (see below)"
+                      : custom ? "Changed in this tab (saved)"
+                      : SPAWN_SETUPS.Has(key) ? "Default setup" : "No setup (normal spawn setup)"
+        ModeChanged()
+        if drafts.Has(key)
+            ShowError(ParseError(f))
+    }
+    ParseError(f) {
+        try ParseSetup(f)
+        catch as e
+            return e.Message
+        return ""
+    }
+    ShowError(msg) {
+        help.SetFont("cFF7A7A")
+        help.Value := "Not saved: " msg
+    }
+    ; a field changed: saved a moment later (one save for a few keystrokes)
+    Changed(*) {
+        if !(key := SelectedKey()) || FieldsText(Fields()) = shown
+            return                      ; filled by Show(), not changed by the player
+        pendingKey := key
+        SetTimer(AutoSave, -MAPS_AUTOSAVE_MS)
+    }
+    ; saves the waiting change of pendingKey (the fields still show that map).
+    ; false = not valid: kept as a draft
+    AutoSave(*) {
+        SetTimer(AutoSave, 0)
+        if ((key := pendingKey) = "")
+            return true
+        pendingKey := ""
+        f := Fields()
+        try {
+            setup := ParseSetup(f)
+        } catch as e {
+            drafts[key] := f
+            if (key = SelectedKey()) {
+                status.Value := "Not saved yet (see below)"
+                ShowError(e.Message)
+            }
+            return false
+        }
+        if drafts.Has(key)
+            drafts.Delete(key)
+        SaveCustomSetup(key, setup)
+        shown := FieldsText(f)
+        if (key = SelectedKey()) {
+            status.Value := "Changed in this tab (saved)"
+            ModeChanged()
+        }
+        return true
+    }
+    MapChanged(*) {
+        AutoSave()                      ; the fields still show the previous map
+        Show()
+    }
+    ModeChanged(*) {
+        mode := SelectedMode()
+        for ctrl in colorCtrls
+            ctrl.Visible := mode = "color"
+        for ctrl in arrowCtrls
+            ctrl.Visible := mode = "arrow"
+        help.Value := (mode = "color")
+            ? "Zone = x1,y1,x2,y2 in the game area (800x600). The camera turns left until one color is "
+            . "in the zone. Pick: click a color seen only at the right angle, the zone is set around it."
+            : (mode = "arrow")
+            ? "The minimap does not turn: its white arrow shows where the camera looks. The camera turns "
+            . "left or right (the shorter way) until the arrow points to the top of the minimap."
+            : "The camera is not turned: only the keys below are played."
+        help.SetFont("c9AA5CE")
+    }
+    ModeSwitched(*) {
+        ModeChanged()
+        Changed()
+    }
+    ; Save: now, with a message box when not valid
+    Save(*) {
+        if !(key := SelectedKey())
+            return
+        if ((msg := ParseError(Fields())) != "") {
+            Popup(msg, "BeepBoop Macro - Maps", 0x30)
+            return
+        }
+        pendingKey := key
+        AutoSave()
+        AddToLog(MapDisplayName(key) " spawn setup saved.")
+    }
+    Reset(*) {
+        if !(key := SelectedKey())
+            return
+        if (IsCustomSetup(key) && Popup("Forget the changes of " MapDisplayName(key) " and use the default setup again?",
+                                         "BeepBoop Macro - Maps", 0x21) != "OK")
+            return
+        SetTimer(AutoSave, 0), pendingKey := ""
+        if drafts.Has(key)
+            drafts.Delete(key)
+        ResetCustomSetup(key)
+        AddToLog(MapDisplayName(key) " spawn setup back to default.")
+        Show()
+    }
+    Pick(*) {
+        if !(p := PickRobloxPoint())
+            return
+        pad := MAP_ZONE_PICK_PAD
+        zone.Value := Max(0, p.x - pad) ", " Max(0, p.y - pad) ", " Min(800, p.x + pad) ", " Min(600, p.y + pad)
+        colors.Value := Format("0x{:06X}", p.color)
+        variation.Value := MAP_PICK_VARIATION
+        SafeWinActivate(ui.win)
+        Changed()
+    }
+    ; Record Keys: the keys pressed in Roblox replace the key script
+    Record(*) {
+        if IsObject(recorder) {
+            recorder.Stop()             ; -> Recorded()
+            return
+        }
+        if !(key := SelectedKey())
+            return
+        if isRunning {
+            Popup("Stop the macro first.", "BeepBoop Macro", 0x30)
+            return
+        }
+        try camera := ParseSetup(Fields()).camera
+        catch
+            camera := ""
+        if (Popup("Record the keys of " MapDisplayName(key) "?`n`nBe in the match, at the spawn, before the vote. "
+                 . "The macro looks down" (IsObject(camera) ? " and turns the camera" : "") ", then records "
+                 . "your keys from the first one you press to the last one you release. Mouse clicks are "
+                 . "not recorded.`n`nStop with Esc or the Stop button."
+                 . (Trim(keysEdit.Value) != "" ? "`n`nThe keys already written will be replaced." : ""),
+                 "BeepBoop Macro - Maps", 0x21) != "OK")
+            return
+        if !PrepareKeyRecording(camera)
+            return
+        recordKey := key
+        recordBtn.Text := "Stop (Esc)"
+        help.SetFont("cFFD166")
+        help.Value := "Recording " MapDisplayName(key) ": walk in Roblox. Only keys pressed while Roblox "
+                    . "is in front count. Esc or Stop (Esc) to end."
+        AddToLog("Recording the keys of " MapDisplayName(key) " (Esc to stop)")
+        recorder := KeyRecorder(Recorded)
+    }
+    Recorded(steps) {
+        recorder := ""
+        recordBtn.Text := "Record Keys"
+        SafeWinActivate(ui.win)
+        if (SelectedKey() != recordKey) {   ; another map was chosen meanwhile
+            for i, k in keys {
+                if (k = recordKey)
+                    mapList.Choose(i)
+            }
+            MapChanged()
+        }
+        ModeChanged()
+        if (steps.Length = 0) {
+            help.Value := "Nothing recorded (no key pressed while Roblox was in front). Keys not changed."
+            AddToLog("Key recording: nothing recorded")
+            return
+        }
+        keysEdit.Value := StrReplace(KeyStepsText(steps), "`n", "`r`n")
+        Changed()
+        ms := 0
+        for step in steps
+            ms += IsNumber(step) ? step : 0
+        help.Value := "Recorded: " steps.Length " steps, " Round(ms / 1000, 1) " s. Saved in a moment. "
+                    . "Test Now plays it."
+        AddToLog("Key recording of " MapDisplayName(recordKey) ": " steps.Length " steps, " Round(ms / 1000, 1) " s")
+    }
+    Test(*) {
+        if !(key := SelectedKey())
+            return
+        if (pendingKey = key)
+            AutoSave()
+        if drafts.Has(key) {
+            Popup("This setup is not valid yet: " ParseError(drafts[key]), "BeepBoop Macro - Maps", 0x30)
+            return
+        }
+        TestSpawnSetup(key)
+    }
+
+    mapList.OnEvent("Change", MapChanged)
+    modeList.OnEvent("Change", ModeSwitched)
+    for ctrl in [zone, colors, variation, keysEdit]
+        ctrl.OnEvent("Change", Changed)
+    OnExit((*) => (AutoSave(), 0))      ; a change typed just before closing
+    saveBtn.OnEvent("Click", Save)
+    resetBtn.OnEvent("Click", Reset)
+    pickBtn.OnEvent("Click", Pick)
+    testBtn.OnEvent("Click", Test)
+    recordBtn.OnEvent("Click", Record)
+    mapList.Choose(1)
+    Show()
+    ; The setups belong to the preset: a change waiting to be saved goes to the
+    ; old preset before a preset change / import (SwitchPreset), then the tab
+    ; shows the setups of the new one (SyncGui)
+    ; The fields are filled again only when the Maps tab is on screen: changing
+    ; them on a hidden tab repaints their place over the tab in front (the help
+    ; text over the Live Activity Log, like RefreshCardList / IsShown)
+    ui.mapsFlush := AutoSave
+    AddSync(PresetChanged)
+    stale := false
+    PresetChanged() {
+        drafts.Clear()
+        if (ui.tab.Text = "Maps")
+            Show()
+        else
+            stale := true
+    }
+    ui.tab.OnEvent("Change", MapsTabOpened)
+    MapsTabOpened(*) {
+        if (stale && ui.tab.Text = "Maps") {
+            stale := false
+            Show()
+        }
+    }
+}
+
+; Two views (22/12/2026, user: too much on this tab): "General" = what everybody
+; sets, "Image Tools" = only when the macro no longer recognises the game.
+BuildSystemTab(g) {
+    for view in [["General", "x832", "General"], ["Images", "x1041", "Image Tools"]]
+        g.Add("Button", view[2] " y106 w201 h26", view[3]).OnEvent("Click", ShowSystemView.Bind(view[1]))
+
+    ; --- General ---
+    ; "Send with" (21/12/2026, user): Webhook as before (nothing to set up), or
+    ; Bot: same messages by a Discord bot + commands (Lib/Remote.ahk). Saved in
+    ; discord.ini, not in the preset.
+    general := ui.systemViews["General"]
+    sendWith := g.Add("DropDownList", "x921 y172 w116", ["Webhook", "Bot"])
+    sendWith.Choose(BotMode() ? 2 : 1)
+    sendWith.OnEvent("Change", (c, *) => (remote.mode := c.Text, ShowSystemView("General"),
+                                          SaveRemoteSettings(), ApplyRemoteSettings(),
+                                          AddToLog("Discord messages sent with: " c.Text)))
+    test := g.Add("Button", "x1047 y171 w80 h26", "Test")
+    test.OnEvent("Click", TestDiscordFromGui)
+    more := g.Add("Button", "x832 y270 w245 h26", "Bot Setup && Auto Restart...")
+    more.OnEvent("Click", (*) => ShowRemoteSettings())
+    general.Push(
+        SectionTitle(g, "x832 y148 w410 h20", "Discord"),
+        g.Add("Text", "x832 y176 w85 h20", "Send with:"), sendWith, test,
+        BindCheck(g, "x832 y238 w185 h22",  "Results && Alerts", "WebhookEnabled"),
+        BindCheck(g, "x1024 y238 w185 h22", "Disconnect Alerts", "WebhookDisconnect"), more,
+        SectionTitle(g, "x832 y322 w410 h20", "Auto-Chat"),
+        BindCheck(g, "x832 y346 w125 h22", "At match start:", "SendChatEnabled"),
+        BindText(g, "x961 y346 w280 h22", "SendChatText"),
+        SectionTitle(g, "x832 y394 w410 h20", "Keybinds"))
+    ui.systemViews["Webhook"].Push(                     ; Send with: Webhook only
+        g.Add("Text", "x832 y210 w85 h20", "Webhook URL:"),
+        BindText(g, "x921 y206 w320 h22 Password", "WebhookURL", true))
+    ui.systemViews["Bot"].Push(                         ; Send with: Bot only
+        g.Add("Text", "x832 y210 w410 h20 c9AA5CE", "Your bot sends the messages and reads your commands."))
+    for k in [["Align", "x832", "x884", 418], ["Start", "x1026", "x1078", 418],
+              ["Stop", "x832", "x884", 450], ["Pause", "x1026", "x1078", 450]] {
+        action := k[1]
+        label := g.Add("Text", k[2] " y" (k[4] + 4) " w50 h20", action ":")
+        hk := g.Add("Hotkey", k[3] " y" k[4] " w120 h22", ConfigGet("Key" action))
+        hk.OnEvent("Change", OnHotkeyControlChange.Bind(action))
+        ui.hotkeys[action] := hk
+        general.Push(label, hk)
+    }
+    AddSync(SyncHotkeyControls)
+    second := g.Add("Button", "x832 y518 w245 h26", "Second Desktop (beta)...")      ; SecondDesktop.ahk
+    second.OnEvent("Click", ShowSecondDesktop)
+    several := g.Add("Button", "x1087 y518 w155 h26", "Several Accounts...")          ; AccountInside.ahk
+    several.OnEvent("Click", ShowAccounts)
+    general.Push(SectionTitle(g, "x832 y494 w410 h20", "More Desktops"), second, several)
+
+    ; --- Image Tools ---
+    images := ui.systemViews["Images"]
+    Tool(options, text, fn) {
+        btn := g.Add("Button", options, text)
+        btn.OnEvent("Click", (*) => fn())
+        images.Push(btn)
+    }
+    images.Push(
+        g.Add("Text", "x832 y144 w410 h20 c9AA5CE", "Only needed when the macro no longer recognises the game."),
+        SectionTitle(g, "x832 y176 w410 h20", "Detection"),
+        g.Add("Text", "x832 y240 w70 h20", "Tolerance:"),
+        BindNumber(g, "x905 y236 w70 h22", "FindTextTolerance", true),
+        BindCheck(g, "x1000 y236 w240 h22", "Robust detection", "RobustDetection"),
+        ; Robust Finds: pictures found only with Robust detection, kept to fix
+        ; them for good later (Lib/Recapture.ahk)
+        BindCheck(g, "x1000 y268 w240 h22", "Remember robust finds", "RememberRobust"),
+        SectionTitle(g, "x832 y316 w410 h20", "Recapture a Picture"),
+        g.Add("Text", "x832 y344 w50 h20", "Picture:"),
+        g.Add("Text", "x832 y408 w410 h34 c9AA5CE",
+            "Show the text in Roblox, click Add Variant, then draw a box around it. "
+            . "Gone too fast? Take a Snapshot first."))
+    Tool("x832 y200 w201 h26", "Check Detection", CheckDetection)
+    Tool("x1041 y200 w201 h26", "Snapshot", TakeSnapshot)
+    Tool("x832 y266 w143 h26", "Robust Finds...", ShowRobustFinds)
+    ; an Edit + a picker window instead of a dropdown: the dropdown list was hidden
+    ; behind the (always on top) macro, and 300+ names need a search box anyway
+    ui.recaptureName := g.Add("Edit", "x884 y340 w320 h22 Background" COLOR_INPUT, "AreasText")
+    images.Push(ui.recaptureName)
+    Tool("x1208 y339 w34 h24", "...", ShowPatternPicker)
+    Tool("x832 y372 w132 h26", "Add Variant", () => RecapturePattern(Trim(ui.recaptureName.Value), "add"))
+    Tool("x971 y372 w132 h26", "Replace", () => RecapturePattern(Trim(ui.recaptureName.Value), "replace"))
+    Tool("x1110 y372 w132 h26", "FindText Tool", () => FindText().Gui("Show"))
+
+    ShowSystemView("General")
+}
+
+ShowSystemView(name, *) {
+    for viewName, controls in ui.systemViews {
+        shown := viewName = name || (name = "General" && viewName = (BotMode() ? "Bot" : "Webhook"))
+        for ctrl in controls
+            SetVisible(ctrl, shown)
+    }
+}
+
+; ==============================================================================
+; Small layout helpers
+; ==============================================================================
+SectionTitle(g, options, text) {
+    SetFont(g, "s9 Bold cA9B1D6")
+    ctrl := g.Add("Text", options, text)
+    SetFont(g)
+    return ctrl
+}
+
+GuiRegion(left, top, right, bottom) {
+    return Format("0-0 {5}-0 {5}-{6} 0-{6} 0-0   {1}-{2} {3}-{2} {3}-{4} {1}-{4} {1}-{2}",
+                  left, top, right, bottom, GUI_W, GUI_H)
+}
+
+; ==============================================================================
+; Bindings: control <-> AppConfig (path: see ConfigGet in Settings.ahk)
+; ==============================================================================
+AddSync(fn) {
+    ui.syncers.Push(fn)
+    fn()
+}
+
+; Refreshes every control from AppConfig (after loading / importing a preset)
+SyncGui() {
+    for fn in ui.syncers
+        fn()
+    SetStatus("Ready (" PresetLabel() ")")
+}
+
+BindCheck(g, options, label, path) {
+    ctrl := g.Add("CheckBox", options, label)
+    ctrl.OnEvent("Click", (c, *) => (ConfigSet(path, c.Value = 1), QueueSave()))
+    AddSync(() => ctrl.Value := ConfigGet(path) ? 1 : 0)
+    return ctrl
+}
+
+BindList(g, options, items, path, asInteger := false) {
+    ctrl := g.Add("DropDownList", options, items)
+    ctrl.OnEvent("Change", (c, *) => (ConfigSet(path, asInteger ? Integer(c.Text) : c.Text), QueueSave()))
+    AddSync(() => ChooseText(ctrl, items, ConfigGet(path)))
+    return ctrl
+}
+
+BindNumber(g, options, path, isFloat := false) {
+    ctrl := g.Add("Edit", options " Background" COLOR_INPUT)
+    ctrl.OnEvent("Change", (c, *) => OnNumberChange(c, path, isFloat))
+    AddSync(() => ctrl.Value := FormatNumber(ConfigGet(path)))
+    return ctrl
+}
+
+OnNumberChange(ctrl, path, isFloat) {
+    value := ctrl.Value
+    if !(isFloat ? IsNumber(value) : IsInteger(value))
+        return   ; ignore "-" or "" while typing
+    ConfigSet(path, isFloat ? Float(value) : Integer(value))
+    QueueSave()
+}
+
+; trimSpaces: never name it "trim", it would hide the built-in Trim() (AHK names
+; are case-insensitive): "Integer has no method named Call" on every key typed.
+BindText(g, options, path, trimSpaces := false) {
+    ctrl := g.Add("Edit", options " Background" COLOR_INPUT)
+    ctrl.OnEvent("Change", (c, *) => (ConfigSet(path, trimSpaces ? Trim(c.Value) : c.Value), QueueSave()))
+    AddSync(() => ctrl.Value := ConfigGet(path))
+    return ctrl
+}
+
+; Selects the item equal to value (by text). Returns false if not in the list.
+ChooseText(ctrl, items, value) {
+    for i, item in items {
+        if (String(item) = String(value)) {
+            ctrl.Choose(i)
+            return true
+        }
+    }
+    return false
+}
+
+FormatNumber(value) {
+    if IsInteger(value)
+        return String(value)
+    return RTrim(RTrim(Format("{:.4f}", value), "0"), ".")
+}
+
+; ==============================================================================
+; Activity picker: category / activity / stage dropdowns bound to one setting
+; ==============================================================================
+; dungeonView: "" = always shown, "General" = only in that Activity tab view
+AddActivityPicker(g, y, catX, catW, subX, subW, path, dungeonView := "") {
+    picker := {
+        category: g.Add("DropDownList", "x" catX " y" y " w" catW, ACTIVITY_CATEGORIES),
+        activity: g.Add("DropDownList", "x" subX " y" y " w" subW, ["Dungeon"]),
+        stage: g.Add("DropDownList", "x1191 y" y " w50", STAGE_CHOICES),
+        subX: subX, narrowW: subW, wideW: subW + 54,
+        items: [], hasActivity: false, hasStage: false,
+        path: path, dungeonView: dungeonView
+    }
+    picker.category.OnEvent("Change", (*) => (FillActivityPicker(picker), SaveActivityPicker(picker)))
+    picker.activity.OnEvent("Change", (*) => SaveActivityPicker(picker))
+    picker.stage.OnEvent("Change", (*) => SaveActivityPicker(picker))
+    ui.pickers.Push(picker)
+    AddSync(() => ShowActivityInPicker(picker))
+    return picker
+}
+
+ShowActivityInPicker(picker) {
+    parsed := ParseActivityName(ConfigGet(picker.path))
+    if !ChooseText(picker.category, ACTIVITY_CATEGORIES, parsed.category)
+        picker.category.Choose(1)
+    FillActivityPicker(picker, parsed.activity, parsed.stage)
+}
+
+; Fills the activity / stage lists for the selected category
+FillActivityPicker(picker, activity := "", stage := "") {
+    category := picker.category.Text
+    picker.items := ActivitiesOf(category)
+    picker.activity.Delete()
+    picker.activity.Add(picker.items)
+    if !ChooseText(picker.activity, picker.items, activity)
+        picker.activity.Choose(1)
+
+    stages := StageChoicesOf(category)
+    picker.hasStage := IsObject(stages)
+    picker.hasActivity := picker.items.Length > 1
+    if picker.hasActivity
+        picker.activity.Move(picker.subX, , picker.hasStage ? picker.narrowW : picker.wideW)
+    if picker.hasStage {
+        picker.stage.Delete()
+        picker.stage.Add(stages)
+        picker.stage.Move(picker.hasActivity ? picker.subX + picker.narrowW + 4 : picker.subX)
+        if !ChooseText(picker.stage, stages, stage)
+            picker.stage.Choose(1)
+    }
+    ApplyPickerVisibility(picker)
+}
+
+; Shows only the dropdowns that are needed (changes nothing if already right)
+ApplyPickerVisibility(picker) {
+    shown := (picker.dungeonView = "" || picker.dungeonView = ui.dungeonView)
+    SetVisible(picker.category, shown)
+    SetVisible(picker.activity, shown && picker.hasActivity)
+    SetVisible(picker.stage, shown && picker.hasStage)
+}
+
+; Really on screen: ctrl.Visible stays 1 for a control of a tab that is not
+; shown, and Redraw() on such a control erases its rectangle in the shown tab
+IsShown(ctrl) => DllCall("IsWindowVisible", "Ptr", ctrl.Hwnd)
+
+SetVisible(ctrl, visible) {
+    if (ctrl.Visible != visible)
+        ctrl.Visible := visible
+}
+
+SaveActivityPicker(picker) {
+    ConfigSet(picker.path, BuildActivityName(picker.category.Text, picker.activity.Text, picker.stage.Text))
+    QueueSave()
+}
+
+; After a tab switch: no refill (that made the dropdowns vanish until hovered),
+; only the visibility check and a repaint
+RefreshActivityPickers() {
+    for picker in ui.pickers {
+        ApplyPickerVisibility(picker)
+        for ctrl in [picker.category, picker.activity, picker.stage] {
+            if IsShown(ctrl)                ; not ctrl.Visible: see IsShown
+                ctrl.Redraw()
+        }
+    }
+}
+
+ShowLogTab() {
+    if (ui.tab && ui.tab.Value != 1) {
+        ui.tab.Choose(1)
+        RefreshActivityPickers()
+    }
+}
+
+; ==============================================================================
+; Activity tab views / shop / cards
+; ==============================================================================
+; View of the Activity tab for the main activity
+ActivityView() {
+    return AppConfig.Mode = "Dungeon" ? ui.dungeonPage
+        : AppConfig.Mode = STADIUM_SURVIVAL ? "Survival"          ; Stadium options + Survival ones
+        : IsStadiumMode(AppConfig.Mode) ? "Stadium"
+        : PlayItemsOf(AppConfig.Mode).Length ? "Play" : "Other"
+}
+
+; Play options view <- the stages of the main activity (rows not needed: hidden)
+FillPlayView() {
+    items := PlayItemsOf(AppConfig.Mode)
+    ui.playTitle.Text := "Play Options: " RegExReplace(AppConfig.Mode, " Legend Stage (1-2-3|1|2|3)$", " Legend Stages")
+    for i, row in ui.playRows {
+        has := i <= items.Length
+        row.item := has ? items[i][1] : ""
+        if has {
+            row.label.Text := items[i][2]
+            row.mm.Value := PlayMatchmaking(row.item) ? 1 : 0
+            row.replay.Value := PlayReplay(row.item) ? 1 : 0
+        }
+        for ctrl in [row.label, row.mm, row.replay]
+            SetVisible(ctrl, has)
+    }
+    ui.playHelp.Text := "Find Match: matchmaking with other players. Off: Play Here (solo).`n"
+        . "Replay: at the end of the match, play again right away (Replay, or Find Match). "
+        . "Off: back to the lobby, then the activity is started again from there."
+        . (InStr(AppConfig.Mode, "Legend Stage 1-2-3") ? "`nStage 1-2-3: back to the lobby after each match, "
+        . "to go to the next stage (Replay not used)." : "")
+}
+
+PlayOptionClick(row, kind, ctrl, *) {
+    if (row.item = "")
+        return
+    AppConfig.%kind%[row.item] := (ctrl.Value = 1)
+    QueueSave()
+}
+
+; The main activity or the preset may have changed: only when the tab is on
+; screen (changing a hidden tab's controls repaints over the one in front)
+ShowActivityOptions() {
+    if (ui.tab && ui.tab.Text = "Activity")
+        ShowDungeonView(ActivityView())
+}
+
+ShowDungeonView(name, *) {
+    ui.dungeonView := name
+    isDungeon := (name != "Stadium" && name != "Survival" && name != "Other" && name != "Play")
+    if isDungeon
+        ui.dungeonPage := name
+    if ui.noOptions
+        ui.noOptions.Text := "No options for " AppConfig.Mode "."
+    for viewName, controls in ui.dungeonViews {
+        shown := viewName = "Buttons" ? isDungeon : (viewName = name || (viewName = "Stadium" && name = "Survival"))
+        for ctrl in controls
+            SetVisible(ctrl, shown)
+    }
+    if (name = "Play")
+        FillPlayView()
+    for picker in ui.pickers
+        ApplyPickerVisibility(picker)
+}
+
+SetAllShopItems(state) {
+    for item in SHOP_ITEMS
+        AppConfig.ShopBuy[item.key] := state
+    QueueSave()
+    SyncGui()
+}
+
+RefreshCardList(selected := 0) {
+    list := ui.cardList
+    lines := []
+    for i, name in AppConfig.CardPriority
+        lines.Push(Format("{:02d}. {}", i, CardTitle(name)))
+    top := SendMessage(0x018E, 0, 0, list.Hwnd)      ; LB_GETTOPINDEX: keep the scroll
+    ; Redraw only when the list is on screen (IsShown): Redraw() repaints the
+    ; list's rectangle in the parent, even when its tab is not shown, and that
+    ; erased the Main tab's log after a preset change (SyncGui, 09/12/2026)
+    shown := IsShown(list)
+    if shown
+        SendMessage(0x000B, 0, 0, list.Hwnd)         ; WM_SETREDRAW off
+    list.Delete()
+    list.Add(lines)
+    SendMessage(0x0197, top, 0, list.Hwnd)           ; LB_SETTOPINDEX
+    if shown
+        SendMessage(0x000B, 1, 0, list.Hwnd)
+    if selected
+        list.Choose(selected)
+    if shown
+        list.Redraw()
+}
+
+; Cards tab: press a card and slide it up or down. The card moves with the
+; mouse; above / below the list, the list scrolls. Saved when the button is
+; released. (The list's own click handling is skipped: it would capture the
+; mouse and scroll by itself.)
+OnCardListDown(wParam, lParam, msg, hwnd) {
+    if !ui.win || !IsObject(ui.cardList) || hwnd != ui.cardList.Hwnd
+        return
+    x := lParam & 0xFFFF, y := (lParam >> 16) & 0xFFFF
+    r := SendMessage(0x01A9, 0, (y << 16) | x, hwnd)  ; LB_ITEMFROMPOINT
+    if (r >> 16) || (r & 0xFFFF) >= AppConfig.CardPriority.Length
+        return 0
+    ui.cardDrag := (r & 0xFFFF) + 1, ui.cardDragMoved := false
+    ui.cardList.Focus()
+    ui.cardList.Choose(ui.cardDrag)
+    SetTimer(CardDragTick, 40)
+    return 0
+}
+
+CardDragTick() {
+    list := ui.cardList, cards := AppConfig.CardPriority
+    if !ui.win || !ui.cardDrag || !IsObject(list) || ui.cardDrag > cards.Length {
+        SetTimer(CardDragTick, 0), ui.cardDrag := 0
+        return
+    }
+    if !GetKeyState("LButton", "P") {                       ; released: the card stays where it is
+        SetTimer(CardDragTick, 0)
+        if ui.cardDragMoved
+            QueueSave()
+        ui.cardDrag := 0, ui.cardDragMoved := false
+        return
+    }
+    pt := Buffer(8)
+    DllCall("GetCursorPos", "Ptr", pt)
+    DllCall("ScreenToClient", "Ptr", list.Hwnd, "Ptr", pt)
+    y := NumGet(pt, 4, "Int")
+    rc := Buffer(16)
+    DllCall("GetClientRect", "Ptr", list.Hwnd, "Ptr", rc)
+    h := NumGet(rc, 12, "Int")
+    itemH := Max(SendMessage(0x01A1, 0, 0, list.Hwnd), 1)   ; LB_GETITEMHEIGHT
+    top := SendMessage(0x018E, 0, 0, list.Hwnd)             ; LB_GETTOPINDEX (0 = first)
+    visible := Max(h // itemH, 1)
+    if (y < 0) {                                            ; above the list: scroll up
+        top := Max(top - 1, 0)
+        SendMessage(0x0197, top, 0, list.Hwnd)
+        target := top + 1
+    } else if (y >= h) {                                    ; below the list: scroll down
+        top := Min(top + 1, Max(cards.Length - visible, 0))
+        SendMessage(0x0197, top, 0, list.Hwnd)
+        target := top + visible
+    } else {
+        target := top + Max(y, 0) // itemH + 1
+    }
+    target := Min(Max(target, 1), cards.Length)
+    if (target != ui.cardDrag) {
+        cards.InsertAt(target, cards.RemoveAt(ui.cardDrag))
+        ui.cardDrag := target, ui.cardDragMoved := true
+        RefreshCardList(target)
+    }
+}
+
+MoveCard(direction, *) {
+    cards := AppConfig.CardPriority
+    sel := ui.cardList.Value
+    if (sel <= 0 || sel > cards.Length)
+        return
+    switch direction {
+        case "top":  target := 1
+        case "up":   target := Max(sel - 1, 1)
+        case "down": target := Min(sel + 1, cards.Length)
+    }
+    if (target != sel)
+        cards.InsertAt(target, cards.RemoveAt(sel))
+    RefreshCardList(target)
+    QueueSave()
+}
+
+ResetCards() {
+    AppConfig.CardPriority := KnownCards([])
+    RefreshCardList()
+    QueueSave()
+}
+
+; ==============================================================================
+; Presets & hotkeys
+; ==============================================================================
+SwitchPreset(presetNum, flush := true) {
+    if flush
+        FlushPresetSaves()
+    LoadPreset(presetNum)
+    playlist.discord := 0               ; DiscordPrefs (Webhook.ahk)
+    RefreshPresetList()
+    SyncGui()
+    BindAllHotkeys()
+    AddToLog("Loaded " PresetLabel() (PresetTeam() ? " (" AppConfig.InGameTeam ")" : "") ".")
+}
+
+; Preset dropdown <- the preset files (PresetNumbers) by name, the current one chosen
+RefreshPresetList() {
+    if !ui.presetList
+        return
+    ui.presetNumbers := PresetNumbers()
+    names := []
+    for n in ui.presetNumbers
+        names.Push(PresetLabel(n))
+    ui.presetList.Delete()
+    ui.presetList.Add(names)
+    for i, n in ui.presetNumbers {
+        if (n = AppConfig.ActivePreset)
+            ui.presetList.Choose(i)
+    }
+}
+
+; "•••" button: the preset menu, opened under the button
+ShowPresetMenu(*) {
+    m := Menu()
+    m.Add("New preset...", (*) => NewPresetFromGui(false))
+    m.Add("Duplicate", (*) => NewPresetFromGui(true))
+    m.Add("Rename...", (*) => RenamePresetFromGui())
+    m.Add("Delete", (*) => DeletePresetFromGui())
+    m.Add()
+    m.Add("Copy code", CopyPresetCode)                   ; PresetCode.ahk
+    m.Add("Paste code...", PastePresetCode)
+    m.Add()
+    m.Add("Export...", ExportPresetFromGui)
+    m.Add("Import...", ImportPresetFromGui)
+    if (PresetNumbers().Length <= 1)
+        m.Disable("Delete")
+    ui.presetMenuBtn.GetPos(&x, &y, , &h)
+    pt := Buffer(8)
+    NumPut("Int", x, "Int", y + h, pt)
+    DllCall("ClientToScreen", "Ptr", ui.win.Hwnd, "Ptr", pt)
+    mode := A_CoordModeMenu
+    CoordMode("Menu", "Screen")
+    try m.Show(NumGet(pt, 0, "Int"), NumGet(pt, 4, "Int"))
+    finally CoordMode("Menu", mode)
+}
+
+; Asks a preset name (one line). "" = cancelled
+AskPresetName(title, prompt, suggested) {
+    r := AskText(prompt, "BeepBoop Macro - " title, suggested)          ; dark pop-up (Lib/Popup.ahk)
+    return (r.Result = "OK") ? CleanPresetName(r.Value) : ""
+}
+
+; New preset: default settings, or a copy of the current one (Duplicate)
+NewPresetFromGui(copy) {
+    if isRunning {
+        Popup("Stop the macro first.", "BeepBoop Macro - Presets", 0x30)
+        return
+    }
+    numbers := PresetNumbers()
+    suggested := copy ? SubStr(PresetLabel() " (copy)", 1, PRESET_NAME_MAX) : "Preset " (numbers[numbers.Length] + 1)
+    name := AskPresetName(copy ? "Duplicate" : "New preset",
+        copy ? "Name of the copy of " PresetLabel() ":" : "Name of the new preset (default settings):", suggested)
+    if (name = "")
+        return
+    FlushPresetSaves()
+    from := PresetLabel()
+    n := AddPreset(copy)
+    SwitchPreset(n, false)
+    AppConfig.PresetName := name
+    SavePreset()
+    RefreshPresetList()
+    SetStatus("Ready (" name ")")
+    AddToLog("Preset " Chr(34) name Chr(34) " added" (copy ? " (copy of " from ")." : "."))
+}
+
+RenamePresetFromGui() {
+    old := PresetLabel(), n := AppConfig.ActivePreset
+    name := AskPresetName("Rename", "New name of " old ":", old)
+    if (name = "" || name == old || n != AppConfig.ActivePreset)      ; changed meanwhile (!preset on Discord)
+        return
+    AppConfig.PresetName := name
+    FlushPresetSaves()
+    RefreshPresetList()
+    SetStatus("Ready (" name ")")
+    AddToLog("Preset " Chr(34) old Chr(34) " renamed " Chr(34) name Chr(34) ".")
+}
+
+; Deletes the current preset (its file goes to the Recycle Bin)
+DeletePresetFromGui() {
+    if isRunning {
+        Popup("Stop the macro first.", "BeepBoop Macro - Presets", 0x30)
+        return
+    }
+    n := AppConfig.ActivePreset, name := PresetLabel()
+    if (PresetNumbers().Length <= 1) {
+        Popup("This is the only preset: it cannot be deleted.", "BeepBoop Macro - Presets", 0x30)
+        return
+    }
+    if (Popup("Delete " Chr(34) name Chr(34) "?`n`nIts settings and map setups go to the Recycle Bin.",
+               "BeepBoop Macro - Presets", 0x31) != "OK")
+        return
+    FlushPresetSaves()
+    try {
+        next := DeletePreset(n)
+    } catch as e {
+        Popup("Delete failed: " e.Message, "BeepBoop Macro - Presets", 0x30)
+        return
+    }
+    PlaylistForget(n)                   ; Playlist.ahk
+    SwitchPreset(next, false)           ; no save: it would write the deleted preset again
+    AddToLog("Preset " Chr(34) name Chr(34) " deleted (Recycle Bin).")
+}
+
+; Writes now what waits to be saved in the current preset (settings, Maps tab)
+FlushPresetSaves() {
+    SetTimer(SavePreset, 0)
+    SavePreset()
+    if ui.HasOwnProp("mapsFlush")
+        ui.mapsFlush.Call()
+}
+
+; Export: the current preset (settings + map setups, not the webhook) saved
+; as a file to share (Settings.ahk, ExportPresetFile)
+ExportPresetFromGui(*) {
+    n := AppConfig.ActivePreset, name := PresetLabel()
+    fileName := Trim(RegExReplace(name, '[\\/:*?"<>|]', " "))
+    file := FileSelect("S16", A_MyDocuments "\BeepBoop " (InStr(fileName, "Preset") ? "" : "Preset ") fileName ".ini",
+                       "Export " name, "BeepBoop preset (*.ini)")
+    if (file = "")
+        return
+    SplitPath(file, , , &ext)
+    if (ext = "")
+        file .= ".ini"
+    for p in PresetNumbers() {
+        if (file = PresetPath(p)) {
+            Popup("This is the file of " PresetLabel(p) ": choose another place (Documents, Desktop...).", "BeepBoop Macro - Export", 0x30)
+            return
+        }
+    }
+    FlushPresetSaves()
+    try {
+        ExportPresetFile(file, n)
+    } catch as e {
+        Popup("Export failed: " e.Message, "BeepBoop Macro - Export", 0x30)
+        return
+    }
+    AddToLog(name " exported to " file ".")
+    Popup(name " is saved in:`n" file "`n`nSend this file (Discord...). Inside: the settings of every tab "
+        . "and the map setups of the Maps tab. Not inside: the Discord webhook URL and the in-game team.", "BeepBoop Macro - Export", 0x40)
+}
+
+; Import: a preset file replaces the current preset. The webhook URL of this
+; preset is kept (the one of the file, if any, is ignored).
+ImportPresetFromGui(*) {
+    n := AppConfig.ActivePreset, name := PresetLabel(), oldName := AppConfig.PresetName
+    file := FileSelect(1, A_MyDocuments, "Import a preset into " name, "BeepBoop preset (*.ini)")
+    if (file = "")
+        return
+    try {
+        sections := ReadPresetFile(file)
+    } catch as e {
+        Popup(e.Message, "BeepBoop Macro - Import", 0x30)
+        return
+    }
+    if (Popup("Replace " Chr(34) name Chr(34) " with this file?`n`n" file "`n`nEvery setting and map setup of " name
+            . " is replaced (and its name, if the file has one). Its Discord webhook URL and in-game team are kept.", "BeepBoop Macro - Import", 0x21) != "OK")
+        return
+    FlushPresetSaves()
+    try {
+        ImportPresetFile(file, n)
+    } catch as e {
+        Popup("Import failed: " e.Message, "BeepBoop Macro - Import", 0x30)
+    }
+    LoadPreset(n)
+    if (AppConfig.PresetName = "" && oldName != "") {   ; a file without a name: the preset keeps its own
+        AppConfig.PresetName := oldName
+        SavePreset()
+    }
+    RefreshPresetList()
+    SyncGui()
+    BindAllHotkeys()
+    AddToLog(PresetLabel() " imported from " file " (" MapSectionCount(sections) " map setups).")
+}
+
+OnHotkeyControlChange(action, ctrl, *) {
+    UpdateHotkey(action, ctrl.Value)
+}
+
+SyncHotkeyControls() {
+    for action, ctrl in ui.hotkeys
+        ctrl.Value := ConfigGet("Key" action)
+}
+
+SetHotkeyButtonLabel(action, keyName) {
+    if ui.buttons.Has(action)
+        ui.buttons[action].Text := action " [" keyName "]"
+}
+
+; ==============================================================================
+; Status, log, guide
+; ==============================================================================
+SetStatus(msg) {
+    if ui.status
+        ui.status.Text := "Status: " msg
+}
+
+; One line added at the end of the box (22/12/2026: the whole text was written
+; again for each line, 137 ms a line after some hours, the macro waited for
+; it). The box keeps the last lines only, the file (LogFile.ahk) has them all.
+global LOG_BOX_MAX := 60000                    ; characters (about 700 lines), then the older half goes
+AppendLog(msg) {
+    if !ui.log
+        return
+    line := "[" FormatTime(, "HH:mm:ss") "] " msg "`r`n"
+    try {
+        end := SendMessage(0x000E, 0, 0, ui.log)          ; WM_GETTEXTLENGTH
+        if (end > LOG_BOX_MAX) {
+            text := ui.log.Value                          ; `n only here
+            ui.log.Value := "(older lines: Open Logs)`n" SubStr(text, InStr(text, "`n", , StrLen(text) // 2) + 1)
+            end := SendMessage(0x000E, 0, 0, ui.log)
+        }
+        SendMessage(0x00B1, end, end, ui.log)             ; EM_SETSEL: at the end
+        SendMessage(0x00C2, 0, StrPtr(line), ui.log)      ; EM_REPLACESEL
+        SendMessage(0x0115, 7, 0, ui.log)                 ; WM_VSCROLL SB_BOTTOM
+    }                                                     ; (log closed: nothing)
+}
+
+; Quick Guide (bottom bar): short steps (21/12/2026, user: easier to read)
+ShowGuide() {
+    PopupGuide("BeepBoop Macro - Quick Guide", "Before the first start:", [
+        ["Anime Adventures settings",
+         "'Disable Auto-Open Upgrade UI': OFF`n'Show Upgrade UI on Left': ON`n"
+         . "Graphics Quality: Low (1 bar)`nUI layout: Desktop (not Mobile)"],
+        ["Align Roblox",
+         "Press " AppConfig.KeyAlign ": Roblox is resized and aligned (800x600)."],
+        ["Choose what to play",
+         "Activity, units, maps... Every change saves by itself."],
+        ["Start",
+         AppConfig.KeyStart " start   ·   " AppConfig.KeyPause " pause   ·   " AppConfig.KeyStop " stop"]
+    ])
+}
+; ==============================================================================
+; Exit (X button, Stop = Reload, ExitApp): clean up BEFORE the window is
+; destroyed, otherwise message handlers and the foreground hook still fire
+; on a dead window while the script shuts down.
+; ==============================================================================
+OnMacroExit(reason := "", *) {
+    try RemoteOnExit(reason)           ; Remote.ahk: the watchdog lets a closed macro be
+    ui.win := 0                         ; every handler checks this first
+    for entry in GUI_MESSAGES
+        OnMessage(entry[1], entry[2], 0)
+    if ui.winEventHook {
+        DllCall("UnhookWinEvent", "Ptr", ui.winEventHook)
+        ui.winEventHook := 0
+    }
+    if ui.winEventCb {
+        CallbackFree(ui.winEventCb)
+        ui.winEventCb := 0
+    }
+    SetTimer(KeepAboveRoblox, 0)
+    SetTimer(SavePreset, 0)             ; write the last change now
+    try SavePreset()
+}
+
+; ==============================================================================
+; Window: stays glued around Roblox, above it, minimizes with it
+; ==============================================================================
+; Moves the overlay around Roblox and cuts the hole over its client area
+SnapGuiToRoblox() {
+    if !WinThere(ui.win) || !(rHwnd := RobloxHwnd())
+        return
+    mm := SafeWinGetMinMax(rHwnd)
+    if (mm = "" || mm = -1)          ; Roblox minimized or gone
+        return
+    if !SafeWinGetPos(&wx, &wy, , , rHwnd) || !RobloxPicturePos(&cx, &cy, &cw, &ch, rHwnd)
+        return
+    if (cw <= 0 || ch <= 0)
+        return
+    gx := cx - GUI_HOLE[1]
+    gy := wy
+    if SafeWinMove(gx, gy, GUI_W, GUI_H, ui.win)
+        SafeWinSetRegion(GuiRegion(GUI_HOLE[1], Max(GUI_HOLE[2], cy - gy),
+                                   Min(GUI_HOLE[3], cx + cw - gx), Min(GUI_HOLE[4], cy + ch - gy)), ui.win)
+}
+
+DragGui() {
+    if WinThere(ui.win)
+        try PostMessage(0xA1, 2, , , ui.win)
+}
+
+; Maximize (title bar double click) is disabled: the overlay is glued to Roblox
+BlockTitleDrag(wParam, lParam, msg, hwnd) {
+    if (ui.win && wParam = 2 && DllCall("GetAncestor", "Ptr", hwnd, "UInt", 2, "Ptr") = ui.win.Hwnd)
+        return 0
+}
+
+BlockSysMove(wParam, lParam, msg, hwnd) {
+    cmd := wParam & 0xFFF0
+    if (ui.win && hwnd = ui.win.Hwnd && cmd = 0xF030)   ; SC_MAXIMIZE (SC_MOVE: allowed, Roblox follows)
+        return 0
+}
+
+; ------------------------------------------------------------------------------
+; Title bar drag (12/12/2026): Roblox moves with the macro window. Detection
+; follows Roblox wherever it is (Lib/Core.ahk, RobloxOrigin), and the new
+; place becomes robloxHome (Align / reconnect put Roblox there, saved in
+; active.ini for the next launch).
+; ------------------------------------------------------------------------------
+OnGuiEnterMove(wParam, lParam, msg, hwnd) {
+    if (!ui.win || hwnd != ui.win.Hwnd || !SafeWinGetPos(&gx, &gy, , , hwnd))
+        return
+    d := { gx: gx, gy: gy, rHwnd: 0, px: robloxHome[1] - gx, py: robloxHome[2] - gy }
+    rHwnd := RobloxHwnd()
+    if (rHwnd && SafeWinGetMinMax(rHwnd) = 0 && SafeWinGetPos(&rx, &ry, , , rHwnd)
+            && RobloxPicturePos(&cx, &cy, , , rHwnd))
+        d.rHwnd := rHwnd, d.rx := rx, d.ry := ry, d.px := cx - gx, d.py := cy - gy
+    ui.winDrag := d
+}
+
+; While dragging: keeps the whole Roblox picture on the screens (else the
+; macro could not see / click it) and moves Roblox by the same distance.
+OnGuiMoving(wParam, lParam, msg, hwnd) {
+    d := ui.winDrag
+    if (!d || !ui.win || hwnd != ui.win.Hwnd)
+        return
+    left := NumGet(lParam, 0, "Int"), top := NumGet(lParam, 4, "Int")
+    right := NumGet(lParam, 8, "Int"), bottom := NumGet(lParam, 12, "Int")
+    vx := SysGet(76), vy := SysGet(77), vw := SysGet(78), vh := SysGet(79)   ; all screens
+    nx := Max(vx - d.px, Min(left, vx + vw - CLIENT_W - d.px))
+    ny := Max(vy - d.py, Min(top, vy + vh - CLIENT_H - d.py))
+    clamped := (nx != left || ny != top)
+    if clamped
+        NumPut("Int", nx, "Int", ny, "Int", nx + right - left, "Int", ny + bottom - top, lParam)
+    if d.rHwnd   ; SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS (never wait for Roblox)
+        DllCall("SetWindowPos", "Ptr", d.rHwnd, "Ptr", 0, "Int", d.rx + nx - d.gx, "Int", d.ry + ny - d.gy,
+                "Int", 0, "Int", 0, "UInt", 0x4015)
+    if clamped
+        return true
+}
+
+; Drag over: Roblox exactly in place (the moves above are asynchronous), the
+; new place saved, Roblox back in front (clicks / keys go to it)
+OnGuiExitMove(wParam, lParam, msg, hwnd) {
+    d := ui.winDrag
+    if (!d || !ui.win || hwnd != ui.win.Hwnd)
+        return
+    ui.winDrag := 0
+    if !SafeWinGetPos(&gx, &gy, , , hwnd) || (gx = d.gx && gy = d.gy)
+        return
+    SaveRobloxHome(gx + d.px, gy + d.py)
+    ResetRobloxOrigin()
+    AddToLog("Macro window moved: Roblox picture now at " robloxHome[1] "," robloxHome[2])
+    if (d.rHwnd && WinThere(d.rHwnd)) {
+        Sleep(50)
+        KeepRobloxPlaced()
+        SafeWinActivate(d.rHwnd)
+    }
+}
+
+; Red / grey highlight of the close and minimize buttons
+OnGuiMouseMove(*) {
+    if !ui.win
+        return
+    MouseGetPos(, , , &ctrlHwnd, 2)
+    ui.hoverClose := SetHover(ui.btnClose, ctrlHwnd, ui.hoverClose, "0xD32F2F")
+    ui.hoverMin := SetHover(ui.btnMin, ctrlHwnd, ui.hoverMin, "0x555555")
+    CardListHover()
+}
+
+; Cards tab: tooltip with the effect of the card under the mouse (CARD_INFO,
+; Lib/Cards.ahk). Hidden when the mouse leaves the list (checked by a timer:
+; no mouse message comes once the mouse is outside the macro window).
+CardListHover() {
+    static shown := 0
+    item := 0
+    try {
+        list := ui.cardList
+        if IsObject(list) && ui.win && !ui.cardDrag && DllCall("IsWindowVisible", "Ptr", list.Hwnd) {
+            pt := Buffer(8)
+            DllCall("GetCursorPos", "Ptr", pt)
+            if (DllCall("WindowFromPoint", "Int64", NumGet(pt, 0, "Int64"), "Ptr") = list.Hwnd) {
+                DllCall("ScreenToClient", "Ptr", list.Hwnd, "Ptr", pt)
+                x := NumGet(pt, 0, "Int"), y := NumGet(pt, 4, "Int")
+                r := SendMessage(0x01A9, 0, (y << 16) | (x & 0xFFFF), list.Hwnd)  ; LB_ITEMFROMPOINT
+                if !(r >> 16) && (r & 0xFFFF) < AppConfig.CardPriority.Length
+                    item := (r & 0xFFFF) + 1
+            }
+        }
+    }
+    if (item = shown)
+        return
+    shown := item
+    if item {
+        ToolTip(CardTooltip(AppConfig.CardPriority[item]), , , 2)
+        SetTimer(CardListHover, 200)
+    } else {
+        ToolTip(, , , 2)
+        SetTimer(CardListHover, 0)
+    }
+}
+
+SetHover(btn, ctrlHwnd, wasHovered, hoverColor) {
+    if !IsObject(btn)
+        return wasHovered
+    try {
+        hovered := (ctrlHwnd = btn.Hwnd)
+        if (hovered != wasHovered) {
+            btn.Opt("Background" (hovered ? hoverColor : COLOR_BAR))
+            btn.Redraw()
+        }
+        return hovered
+    }
+    return wasHovered
+}
+
+; Minimizing the overlay also minimizes Roblox
+OnGuiSize(guiObj, minMax, *) {
+    if (minMax = -1 && (rHwnd := RobloxHwnd())) {
+        mm := SafeWinGetMinMax(rHwnd)
+        if (mm != "" && mm != -1)
+            SafeWinMinimize(rHwnd)
+    }
+}
+
+; Activating the overlay restores Roblox and keeps the overlay above it
+OnGuiActivate(wParam, lParam, msg, hwnd) {
+    if (!ui.win || hwnd != ui.win.Hwnd || ui.syncingWin || (wParam & 0xFFFF) = 0)
+        return
+    HideFocusFrames()                ; Alt+Tab back showed them again
+    mm := SafeWinGetMinMax(hwnd)
+    if (mm = "" || mm = -1)          ; overlay minimized or gone
+        return
+    if !(rHwnd := RobloxHwnd())
+        return
+    ui.syncingWin := true
+    try {
+        if (SafeWinGetMinMax(rHwnd) = -1) {
+            if SafeWinRestore(rHwnd)
+                SafeWinActivate(hwnd)
+        }
+        if !WinThere(rHwnd) || !WinThere(hwnd)
+            return
+        SetZOrder(rHwnd, -2)   ; HWND_NOTOPMOST
+        SetZOrder(hwnd, -1)    ; HWND_TOPMOST
+    } finally {
+        ui.syncingWin := false
+    }
+}
+
+SetZOrder(hwnd, insertAfter) {
+    DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", insertAfter, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x0013)
+}
+
+; Keeps the overlay topmost only while Roblox or the macro is in front
+InitZOrderHook() {
+    if !ui.winEventHook {
+        ui.winEventCb := CallbackCreate(OnForegroundChange, "F", 7)
+        ui.winEventHook := DllCall("SetWinEventHook", "UInt", 0x0003, "UInt", 0x0003, "Ptr", 0,
+                                   "Ptr", ui.winEventCb, "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")   ; EVENT_SYSTEM_FOREGROUND
+    }
+    SyncZOrder(WinExist("A"))
+    SetTimer(KeepAboveRoblox, 500)
+}
+
+; The window really in front now, not the one of the event: it can come late
+OnForegroundChange(hHook, event, hwnd, idObject, idChild, idThread, dwmsTime) {
+    if ui.win
+        try SyncZOrder((fg := DllCall("GetForegroundWindow", "Ptr")) ? fg : hwnd)
+}
+
+; Windows does not always tell that the window in front changed: twice a second,
+; the overlay found under Roblox goes back above it (nothing done otherwise)
+KeepAboveRoblox() {
+    if (!ui.win || ui.winDrag || ui.syncingWin)
+        return
+    try {
+        if ((rHwnd := RobloxHwnd()) && RobloxIsAbove(ui.win.Hwnd, rHwnd))
+            SyncZOrder(DllCall("GetForegroundWindow", "Ptr"))
+    }
+}
+
+; Is Roblox above the overlay in the pile of windows? (no when one is minimized)
+RobloxIsAbove(gHwnd, rHwnd) {
+    if (SafeWinGetMinMax(gHwnd) = -1 || SafeWinGetMinMax(rHwnd) = -1)
+        return false
+    h := gHwnd
+    loop 2000 {      ; the pile can change meanwhile: never endless
+        if !(h := DllCall("GetWindow", "Ptr", h, "UInt", 3, "Ptr"))   ; GW_HWNDPREV: the one above
+            return false
+        if (h = rHwnd)
+            return true
+    }
+    return false
+}
+
+; Overlay no longer topmost, right above Roblox: so behind the application in
+; front, and never under Roblox. Before (22/12/2026, user: Alt+Tab), it went
+; right behind the window in front: during Alt+Tab this is a hidden Windows
+; window, often at the bottom of the pile, so the overlay ended under Roblox.
+PutJustAboveRoblox(gHwnd, rHwnd) {
+    SetZOrder(gHwnd, -2)             ; HWND_NOTOPMOST: top of the normal windows
+    above := DllCall("GetWindow", "Ptr", rHwnd, "UInt", 3, "Ptr")
+    if (above && above != gHwnd && !(SafeWinGetExStyle(above) & 0x8))
+        SetZOrder(gHwnd, above)
+}
+
+SyncZOrder(fgHwnd) {
+    if !ui.win
+        return
+    try gHwnd := ui.win.Hwnd
+    catch {
+        ui.win := 0
+        return
+    }
+    if !gHwnd || !WinExist("ahk_id " gHwnd)
+        return
+    rHwnd := RobloxHwnd()
+    isTop := (SafeWinGetExStyle(gHwnd) & 0x8) != 0   ; WS_EX_TOPMOST
+
+    isMacro := false, isRoblox := false
+    if fgHwnd {
+        isMacro := (fgHwnd = gHwnd || SafeWinGetPID(fgHwnd) = DllCall("GetCurrentProcessId", "UInt"))
+        ; any Roblox window: after a reconnect, the new Roblox window comes to
+        ; the front before it is shown / picked by RobloxHwnd(). Before, the
+        ; overlay then went behind it and stayed there (Roblox bar above it).
+        isRoblox := (fgHwnd = rHwnd || IsRobloxWindow(fgHwnd))
+    }
+
+    if (isRoblox || isMacro) {
+        if (rHwnd && (SafeWinGetExStyle(rHwnd) & 0x8) != 0)
+            SetZOrder(rHwnd, -2)
+        if (isRoblox && fgHwnd != rHwnd && (SafeWinGetExStyle(fgHwnd) & 0x8) != 0)
+            SetZOrder(fgHwnd, -2)
+        ; macro window itself in front (clicked from Roblox): OnGuiActivate
+        ; already raised it. Raising it again here (this hook comes late)
+        ; put it over the list a dropdown had just opened: only the part of
+        ; the list past the window's right edge stayed visible (21/12/2026)
+        ; (the same for the lists of our pop-ups, always on top too: Playlist)
+        inFront := isTop && (fgHwnd = gHwnd || popWindows.Has(fgHwnd))
+        if !inFront
+            SetZOrder(gHwnd, -1)
+        if (isMacro && fgHwnd != gHwnd && !inFront)
+            SetZOrder(fgHwnd, -1)    ; our MsgBox / file dialogs
+    } else if (rHwnd && SafeWinGetMinMax(rHwnd) != -1) {
+        if (isTop || RobloxIsAbove(gHwnd, rHwnd))
+            PutJustAboveRoblox(gHwnd, rHwnd)
+    } else if isTop {                ; no Roblox: behind the application in front
+        SetZOrder(gHwnd, -2)
+        if (fgHwnd && fgHwnd != gHwnd)
+            SetZOrder(gHwnd, fgHwnd)
+    }
+}
+
+; ==============================================================================
+; Discord: test button, bot & auto restart window (Lib/Remote.ahk)
+; ==============================================================================
+TestDiscordFromGui(*) {
+    owner := ui.win ? ("Owner" ui.win.Hwnd " ") : ""
+    if BotMode() {
+        ShowTestBot(owner)
+        return
+    }
+    if SendTestWebhook()
+        Popup("Test webhook sent successfully!", "BeepBoop Macro", owner "64")
+    else
+        Popup("Invalid Webhook URL or network error.", "BeepBoop Macro", owner "48")
+}
+
+ShowRemoteSettings() {
+    static open := 0
+    if (IsObject(open) && !open.closed && DllCall("IsWindow", "Ptr", open.hwnd)) {
+        SafeWinActivate(open.hwnd)
+        return
+    }
+    ; dark pop-up like the macro (Lib/Popup.ahk, 21/12/2026)
+    p := open := PopupWindow("Discord Bot & Auto Restart", PopupOwner())
+    g := p.g, w := 480, x := POP_PAD, fw := w - 2 * POP_PAD, lx := x + 110, lw := fw - 110
+    y := POP_BAR_H + 16
+    y := PopupBottom(PopupText(p, x, y, fw, "Commands typed in a Discord channel (!screen, !status, !preset...). "
+        . "Used when 'Send with' is 'Bot' (System tab). Each user makes his own bot: see the guide.", POP_HELP)) + 16
+    PopupSection(p, x, y, fw, "Discord Bot")
+    y += 26
+    fields := []
+    for f in [["Bot token:", remote.token, "Password•"], ["Channel ID:", remote.channel, ""], ["Your user ID:", remote.owner, ""]] {
+        PopupText(p, x, y + 6, 105, f[1])
+        fields.Push(PopupField(p, lx, y, lw, f[2], f[3]))
+        y += POP_FIELD_H + 8
+    }
+    token := fields[1], channel := fields[2], owner := fields[3]
+    y := PopupBottom(PopupText(p, lx, y - 2, lw, "Only this Discord account can give commands.", POP_HELP)) + 10
+    PopupButton(p, lx, y, 120, "Setup Guide", false,
+        (*) => ShowBotGuide(p.hwnd))
+    PopupButton(p, lx + 128, y, 120, "Test Bot", false,
+        (*) => (TakeFields(), ShowTestBot("Owner" p.hwnd " ")))
+    y += POP_BTN_H + 20
+
+    PopupSection(p, x, y, fw, "Auto Restart")
+    y += 26
+    SetFont(g, "s9 Norm c" POP_TEXT)
+    watchdog := g.Add("CheckBox", Format("x{} y{} w{} h22", x, y, fw), "Restart the macro if it crashes, freezes or gets stuck")
+    watchdog.Value := remote.watchdog ? 1 : 0
+    SetFont(g)
+    y += 32
+    PopupText(p, x, y + 6, 105, "Stuck alert after")
+    stuck := PopupField(p, lx, y, 60, remote.stuckMin, "Number")
+    PopupText(p, lx + 70, y + 6, lw - 70, "min with no new log line (0 = off)", POP_HELP)
+    y += POP_FIELD_H + POP_PAD
+
+    Save(*) {
+        TakeFields()
+        SaveRemoteSettings()
+        ApplyRemoteSettings()
+        AddToLog("Discord bot / auto restart settings saved.")
+        PopupClose(p)
+    }
+    Cancel(*) {
+        LoadRemoteSettings()           ; also after Test Bot: what was typed is not kept
+        PopupClose(p)
+    }
+    TakeFields() {
+        remote.token    := Trim(token.Value)
+        remote.channel  := Trim(channel.Value)
+        remote.owner    := Trim(owner.Value)
+        remote.watchdog := watchdog.Value = 1
+        remote.stuckMin := IsInteger(stuck.Value) ? Integer(stuck.Value) : 10
+    }
+    p.onEnter := Save, p.onEscape := Cancel
+    PopupTitleBar(p, w)
+    PopupFooter(p, y, w)
+    PopupFooterButtons(p, y, w, [["Save", true, Save], ["Cancel", false, Cancel]])
+    PopupShow(p, w, y + POP_FOOT_H)
+}

@@ -1,0 +1,479 @@
+; CREDIT NOTICE: BeepBoop Macro by @kero.exe. Using, copying or rewriting this
+; code (by a person or an AI) requires crediting @kero.exe. See Macro.ahk.
+
+; ==============================================================================
+; Lib/PresetCode.ahk - a preset as a very short code (22/12/2026, user: "the old
+; code was huge, I want a really tiny one")
+; ==============================================================================
+; Preset menu ("•••"): Copy code / Paste code, such as BB7kQ2mZx9RtW4a. In it:
+; the activity, the 6 unit slots, the upgrade settings, and the options that
+; this activity uses (Stadium, Survival, Dungeon, Play options, card order of
+; the Summer Event). Not in it: Discord, keybinds, chat, detection, map setups
+; (Maps tab) and in-game team: pasting makes a new preset that takes them from
+; the preset shown (in-game team: none).
+;
+; Why it is short: every value takes the room of its number of choices, not a
+; whole character, and the usual choice takes less room than the others (the
+; whole preset is one big number, "arithmetic coding"). It is written in base
+; 58 (no 0 O I l, nothing Discord changes), after "BB". A check value finds a
+; missing or changed character. About 14 to 18 characters; a Dungeon with many
+; scores changed about 30, a Summer Event with its own card order up to 60.
+;
+; Codes already shared must stay readable:
+; - CODE_ tables: new names at the END only, never moved nor removed (CODE_CARDS
+;   too, wherever the new card is in the default order);
+; - PresetCodeWalk: a new setting at its END only, 0 = as before;
+; - else change CODE_SEED (the old codes are refused then).
+; ==============================================================================
+
+#Requires AutoHotkey v2.0
+
+global CODE_SEED  := 1
+global CODE_CHECK := 1021              ; check value: 1 wrong code in 1021 is not seen
+global CODE_CHARS := "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+global CODE_ACTIVITIES := ["Dungeon",
+    "Dungeon Throne Legend Stage 1-2-3", "Dungeon Throne Legend Stage 1", "Dungeon Throne Legend Stage 2", "Dungeon Throne Legend Stage 3",
+    "Magic Hills Legend Stage 1-2-3", "Magic Hills Legend Stage 1", "Magic Hills Legend Stage 2", "Magic Hills Legend Stage 3",
+    "Planet Greenie Infinite", "Walled City Infinite", "Snowy Town Infinite", "Sand Village Infinite", "Navy Bay Infinite",
+    "Fiend City Infinite", "Spirit World Infinite", "Ant Kingdom Infinite", "Magic Town Infinite", "Haunted Academy Infinite",
+    "Magic Hills Infinite", "Space Center Infinite", "Alien Spaceship Infinite", "Fabled Kingdom Infinite", "Ruined City Infinite",
+    "Puppet Island Infinite", "Virtual Dungeon Infinite", "Snowy Kingdom Infinite", "Dungeon Throne Infinite", "Mountain Temple Infinite",
+    "Rain Village Infinite", "Shibuya District Infinite",
+    "Sacred Planet Act4", "Ruined City (The Menace)", "Infinity Castle",
+    "Misty Village - Day", "Misty Village - Night", "Misty Village - Blood Moon", "Misty Tower",
+    "Stadium Climb", "Stadium Fight", "Stadium Survival", "Summer Event",
+    "Shibuya Portal", "Deception Portal", "Cursed Womb", "Artifacts", "Artifacts2"]
+global CODE_ROLES      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty"]
+global CODE_TARGETS    := ["First", "Flying", "Strongest", "Closest", "Last", "Farthest", "Weakest", "Shields", "Spitters", "Bombers", "Wall Breakers"]
+global CODE_FORMS      := ["Atk", "Boss", "Def"]
+global CODE_ADAPT      := ["Divine Wings", "Heavenly Force", "AdaptedSlash"]
+; the default of 22/12/2026 first (costs nothing at the end of a code)
+global CODE_UNITS_AT   := ["Path entry", "Middle circle", "Deep in the path"]
+global CODE_HOST_KEYS  := ["Use first", "Never"]
+global CODE_NO_KEYS    := ["Join Players", "Stadium Fight"]
+global CODE_BOOSTS     := ["Near best wave", "Never"]
+global CODE_SCORES     := ["Shop", "Shrine", "Chest", "RareChest", "Hoard", "Explosive", "Flying", "Speed", "Shield", "Regen",
+                           "ShopPrice", "Health", "HoardDrop", "Random"]
+global CODE_SHOP       := ["MaskOfRiches", "GoldenMushroom", "GoldenBranch", "PhilosopherStone", "GenieLamp", "GoldenFishhook",
+                           "Fishhook", "Scimitar", "Sword", "Dagger", "Sylvanthorn", "ElfBow", "LongBow", "Bow", "StormBringer",
+                           "SpeedyBoots", "NinjaBelt", "NimbleCloak", "GlacialAxe", "IceDagger", "ReaperScythe", "ShimmeringMoon",
+                           "ArchmageHat", "MagicTome", "MageCoat", "SolarCleaver", "Axe", "HeadSplitter"]
+global CODE_SHRINE     := ["ArchMageHat", "MagicTome", "AureusMaul", "SolarCleaver", "HeadSplitter", "MaskOfRiches", "GoldenMushroom",
+                           "GenieLamp", "GoldenFishhook", "PhilosopherStone", "ShimmeringMoon", "StormBringer", "SpeedyBoots",
+                           "Sylvanthorn", "ElfBow", "Scimitar", "CelestialBlade", "GlacialAxe", "CurseOfArmor", "CurseOfBurst",
+                           "CurseOfFrenzy", "CurseOfVampirism", "CurseOfVitality", "CurseOfRandom", "CurseOfEruption"]
+global CODE_CARDS      := StrSplit("random_curses2 shield3 speed3 health3 regen3 explosive3 resistant3 spellproof3 plated3 doomsday whiteout "
+    . "phoenix cyclone arcane_storm tsunami torrent supercell haboob random_curses1 shield2 speed2 health2 "
+    . "regen2 explosive2 resistant2 spellproof2 plated2 starforged cosmic_rays scorch heatwave hailstorm "
+    . "permafrost gale crosswind mana_shield arcane_ward rising_tide washout tidal_surge flash_flood squall "
+    . "thunderhead sand_armor dust_devil shield1 speed1 health1 regen1 explosive1 resistant1 spellproof1 plated1 "
+    . "yen3 yen2 yen1 random_blessings2 random_blessings1 double_attack double_range attack3 attack2 range3 "
+    . "range2 eye_of_storm boss_damage2 cooldown3 cooldown2 leyline cooldown1 active_cooldown2 active_cooldown1 "
+    . "attack1 range1 boss_damage1 firebreak frostbite low_tide mud grounded cinders ice_breaker kite_strings "
+    . "mana_surge dispel clear_skies lightning_rod conductor sandblast bonfire stardust salvage rain_barrel "
+    . "buried_treasure wishing_star", " ")
+
+; ==============================================================================
+; Settings <-> values
+; ==============================================================================
+; Writes the values (coding) or reads them (decoding): Num() returns the value
+; in both cases, so PresetCodeWalk is the only description of the format.
+;   Num(value, count, first, rest)   0 to count-1; the value 0 is counted as
+;       "first" when each other one is counted as "rest": the usual value takes
+;       less room (Flag(on, 7): 0.2 bit when off, 3 bits when on).
+class PresetCodeWriter {
+    values := []
+    Num(value, count, first := 1, rest := 1) {
+        if (value < 0 || value >= count)
+            throw Error("This preset has a value that cannot be written in a code.")
+        this.values.Push({ from: value ? first + (value - 1) * rest : 0, room: value ? rest : first, all: first + (count - 1) * rest })
+        return value
+    }
+    Flag(on, first := 1, rest := 1) => this.Num(on ? 1 : 0, 2, first, rest) = 1
+    Pick(text, table, count, first := 1) {
+        for i, name in table
+            if (name = text)
+                return table[this.Num(i - 1, count, first) + 1]
+        throw Error('"' text '" cannot be written in a code.')
+    }
+}
+
+class PresetCodeReader {
+    __New(digits) => this.digits := digits
+    Num(value, count, first := 1, rest := 1) {
+        at := CodeDivide(this.digits, first + (count - 1) * rest)
+        value := at < first ? 0 : (at - first) // rest + 1
+        CodeMultiply(this.digits, value ? rest : first, value ? Mod(at - first, rest) : at)
+        return value
+    }
+    Flag(on, first := 1, rest := 1) => this.Num(0, 2, first, rest) = 1
+    Pick(text, table, count, first := 1) {
+        i := this.Num(0, count, first) + 1
+        if (i > table.Length)
+            throw Error(CODE_NEWER)
+        return table[i]
+    }
+}
+global CODE_NEWER := "This code was made with a newer version of the macro: update yours."
+
+; c: writer or reader; cfg: settings (CodeSettings), changed in place
+PresetCodeWalk(c, cfg) {
+    static NEW := Map("Enabled", false, "Option", "Other", "Count", 3, "MaxUpgrade", "max", "Target", "First")
+    cfg.Mode := c.Pick(cfg.Mode, CODE_ACTIVITIES, 128)
+
+    ; --- Unit slots (off: nothing but that) ---
+    capped := false, roles := Map()
+    for u in cfg.Units {
+        capped := capped || (u["Enabled"] && u["MaxUpgrade"] != "max")
+        if c.Flag(!u["Enabled"], 6) {
+            for key, value in NEW
+                u[key] := value
+            continue
+        }
+        u["Enabled"] := true
+        u["Count"] := c.Num(Min(Max(u["Count"], 1), 8) - 1, 8) + 1
+        u["Option"] := c.Pick(u["Option"], CODE_ROLES, 16, 8)
+        u["Target"] := c.Pick(u["Target"], CODE_TARGETS, 16, 30)
+        roles[u["Option"]] := true
+    }
+
+    ; --- Upgrades ---
+    cfg.PriorityUpgrade := !c.Flag(!cfg.PriorityUpgrade, 3)
+    order := cfg.PriorityUpgrade ? cfg.UpgradeOrder : [1, 2, 3, 4, 5, 6]
+    if cfg.PriorityUpgrade {                     ; 0: 1 to 6, 1: each slot once, 2: any
+        rank := CodeOrderRank(order)
+        switch c.Num(rank = 0 ? 0 : rank > 0 ? 1 : 2, 3, 2) {
+            case 0: order := [1, 2, 3, 4, 5, 6]
+            case 1: order := CodeOrderFrom(c.Num(rank, 720))
+            case 2:
+                loop 6
+                    order[A_Index] := c.Num(order[A_Index] - 1, 6) + 1
+        }
+    }
+    cfg.UpgradeOrder := order
+    cfg.UpgradeEqually := !c.Flag(!cfg.UpgradeEqually, 3)
+    capped := c.Flag(capped, 3)
+    for u in cfg.Units {
+        if u["Enabled"]
+            u["MaxUpgrade"] := (capped && (n := c.Num(u["MaxUpgrade"] = "max" ? 0 : Integer(u["MaxUpgrade"]), 10, 4))) ? String(n) : "max"
+    }
+    cfg.FarmsApart := !c.Flag(!cfg.FarmsApart, 3)
+
+    ; --- Units with settings of their own (else: the ones of the preset shown) ---
+    if roles.Has("Megumi") {
+        cfg.MegumiForm := c.Pick(cfg.MegumiForm, CODE_FORMS, 4)
+        loop 3
+            cfg.MegumiAdapt%A_Index% := c.Pick(cfg.MegumiAdapt%A_Index%, CODE_ADAPT, 4)
+    }
+    if roles.Has("Buffer") {
+        curse := Round(Min(Max(cfg.BuffCurse, -100), 300), 2)
+        tenth := Round(curse, 1) = curse
+        switch c.Num(curse = 0 ? 0 : (curse > 0 && curse < 64 && Round(curse) = curse) ? 1 : tenth ? 2 : 3, 4) {
+            case 0: cfg.BuffCurse := 0.0
+            case 1: cfg.BuffCurse := c.Num(Round(curse), 64)
+            case 2: cfg.BuffCurse := (c.Num(Round(curse * 10) + 1000, 4001) - 1000) / 10
+            case 3: cfg.BuffCurse := (c.Num(Round(curse * 100) + 10000, 40001) - 10000) / 100
+        }
+    }
+
+    ; --- Main tab ---
+    cfg.AutoAbility  := !c.Flag(!cfg.AutoAbility, 7)
+    cfg.DoQuests     := c.Flag(cfg.DoQuests, 3)
+    cfg.DoChallenges := c.Flag(cfg.DoChallenges, 3)
+
+    ; --- Options of the activity ---
+    played := [cfg.Mode]
+    if (cfg.Mode = "Dungeon") {
+        cfg.ReplayDungeon := !c.Flag(!cfg.ReplayDungeon, 3)
+        cfg.BuyKeys       := c.Flag(cfg.BuyKeys, 3)
+        cfg.StopAt2HP     := !c.Flag(!cfg.StopAt2HP, 3)
+        usual := "Shibuya Portal"
+        for key in ["NoKeysMap", "StopAt2HPMap"] {   ; the second one: often the same as the first
+            usual := cfg.%key% := c.Flag(cfg.%key% != usual, 3) ? c.Pick(cfg.%key%, CODE_ACTIVITIES, 128) : usual
+            if (usual != played[played.Length])
+                played.Push(usual)
+        }
+        same := changed := 0
+        CodeChanges(c, cfg.DungeonScores, CODE_SCORES, "DungeonScores", &same, &changed)
+        CodeChanges(c, cfg.ShrineScores, CODE_SHRINE, "ShrineScores", &same, &changed)
+        CodeChanges(c, cfg.ShopBuy, CODE_SHOP, "ShopBuy", &same, &changed)
+    }
+    for mode in played {
+        if IsStadiumMode(mode)
+            cfg.StadiumUnitsAt := c.Pick(cfg.StadiumUnitsAt, CODE_UNITS_AT, 8, 5)
+        if (mode = STADIUM_SURVIVAL) {
+            cfg.SurvivalHostKeys  := c.Pick(cfg.SurvivalHostKeys, CODE_HOST_KEYS, 4, 3)
+            cfg.SurvivalNoKeys    := c.Pick(cfg.SurvivalNoKeys, CODE_NO_KEYS, 4, 3)
+            cfg.SurvivalWaitFull  := !c.Flag(!cfg.SurvivalWaitFull, 3)
+            cfg.SurvivalBoosts    := c.Pick(cfg.SurvivalBoosts, CODE_BOOSTS, 4, 3)
+            cfg.SurvivalSearchSec := c.Flag(cfg.SurvivalSearchSec != 60, 7) ? c.Num(Min(Max(cfg.SurvivalSearchSec, 0), 3600), 3601) : 60
+        }
+        for item in PlayItemsOf(mode) {          ; Matchmaking / Replay: 1 = not as by default
+            mm := PlayDefaults("mm")[item[1]]
+            cfg.Matchmaking[item[1]] := c.Flag(cfg.Matchmaking[item[1]] != mm, 3) ? !mm : mm
+            cfg.Replay[item[1]] := !c.Flag(!cfg.Replay[item[1]], 7)
+        }
+        if (mode = "Summer Event")
+            CodeCards(c, cfg)
+    }
+}
+
+; Scores / checkboxes: only the ones changed. same, changed: counted along the
+; way, so a few changes among many cost little.
+CodeChanges(c, values, keys, name, &same, &changed) {
+    static def := DefaultConfig()
+    for key in keys {
+        usual := def.%name%[key]
+        if !c.Flag(values[key] != usual, 6 + 2 * same, 1 + 2 * changed) {
+            values[key] := usual, same++
+            continue
+        }
+        changed++
+        if (name = "ShopBuy") {
+            values[key] := !usual
+            continue
+        }
+        v := Min(Max(Round(values[key]), -1000000), 1000000)
+        switch c.Num(v = 0 ? 1 : Abs(v) > 1000 ? 3 : (Abs(v) > 200 || Mod(v, 5)) ? 2 : 0, 4, 2) {
+            case 0: values[key] := c.Num(v // 5 + 40, 81) * 5 - 200
+            case 1: values[key] := 0
+            case 2: values[key] := c.Num(v + 1000, 2001) - 1000
+            case 3: values[key] := c.Num(v + 1000000, 2000001) - 1000000
+        }
+    }
+}
+
+; Card order of the Summer Event: each card tells the next one. Mostly the one
+; after it in CODE_CARDS (nearly free), else the first one not used yet (after
+; a card moved up), else another one, the nearer the shorter.
+CodeCards(c, cfg) {
+    if !c.Flag(ToIni(KnownCards(cfg.CardPriority), "list") != ToIni(KnownCards([]), "list")) {
+        cfg.CardPriority := KnownCards([])
+        return
+    }
+    n := 95 + c.Num(CODE_CARDS.Length - 95, 128, 40)       ; cards known by the macro that made the code
+    if (n > CODE_CARDS.Length)
+        throw Error(CODE_NEWER)
+    want := []
+    for name in KnownCards(cfg.CardPriority)
+        if (i := CodeIndexOf(CODE_CARDS, name))
+            want.Push(i)
+    left := [], cards := [], next := jump := home := far := 0, at := 1
+    loop n
+        left.Push(A_Index)
+    loop n {                                     ; at: place in left of the card after the last one
+        m := left.Length, i := CodeIndexOf(left, want[Min(A_Index, want.Length)])
+        if (at > m)
+            at := 1
+        if (m = 1)
+            i := 1
+        else if !c.Flag(i != at, 2 + 2 * next, 1 + 2 * jump)
+            i := at, next++
+        else {
+            jump++
+            if (at > 1 && !c.Flag(i != 1, 1 + 4 * home, 1 + 4 * far))
+                i := 1, home++
+            else {
+                far++
+                i := Mod(at + CodeNear(c, Mod(i - at - 1 + 2 * m, m), m - 1), m) + 1
+            }
+        }
+        cards.Push(CODE_CARDS[left[i]]), left.RemoveAt(i), at := i
+    }
+    cfg.CardPriority := KnownCards(cards)
+}
+
+; 0 to count-1, the small ones shorter
+CodeNear(c, value, count) {
+    sizes := 0
+    while ((1 << sizes) - 1 < count)
+        sizes++
+    size := 0
+    while ((2 << size) - 1 <= value)
+        size++
+    size := c.Num(Min(size, sizes - 1), sizes), from := (1 << size) - 1
+    return from + c.Num(value - from, Min(1 << size, count - from))
+}
+
+CodeIndexOf(list, value) {
+    for i, v in list
+        if (v = value)
+            return i
+    return 0
+}
+
+; Order of the 6 slots: its rank among the 720 (0 = 1 to 6), -1 = a slot twice
+CodeOrderRank(order) {
+    rank := 0
+    for i, slot in order {
+        after := 0
+        loop 6 - i {
+            if (order[i + A_Index] = slot)
+                return -1
+            after += order[i + A_Index] < slot
+        }
+        rank := rank * (7 - i) + after
+    }
+    return rank
+}
+
+CodeOrderFrom(rank) {
+    afters := []
+    loop 6
+        afters.InsertAt(1, Mod(rank, A_Index)), rank //= A_Index
+    left := [1, 2, 3, 4, 5, 6], order := []
+    for after in afters
+        order.Push(left.RemoveAt(after + 1))
+    return order
+}
+
+; ==============================================================================
+; Values <-> text
+; ==============================================================================
+; The settings that a code can hold, as a copy
+CodeSettings(from) {
+    cfg := {}
+    for name in ["Mode", "AutoAbility", "DoQuests", "DoChallenges", "PriorityUpgrade", "UpgradeEqually", "FarmsApart",
+                 "MegumiForm", "MegumiAdapt1", "MegumiAdapt2", "MegumiAdapt3", "BuffCurse", "ReplayDungeon", "BuyKeys",
+                 "StopAt2HP", "StopAt2HPMap", "NoKeysMap", "SurvivalHostKeys", "SurvivalNoKeys", "SurvivalSearchSec",
+                 "SurvivalWaitFull", "SurvivalBoosts", "StadiumUnitsAt"]
+        cfg.%name% := from.%name%
+    for name in ["UpgradeOrder", "CardPriority", "DungeonScores", "ShopBuy", "ShrineScores", "Matchmaking", "Replay"]
+        cfg.%name% := from.%name%.Clone()
+    cfg.Units := []
+    for u in from.Units
+        cfg.Units.Push(u.Clone())
+    return cfg
+}
+
+; Code of the settings from (AppConfig). Throws a readable error.
+; One big number: written from the last value to the first, so reading it gives
+; the first one first. number := (number // room) * all + from + rest of the division
+PresetToCode(from) {
+    c := PresetCodeWriter()
+    PresetCodeWalk(c, CodeSettings(from))
+    digits := []
+    loop c.values.Length {
+        v := c.values[c.values.Length + 1 - A_Index]
+        rest := CodeDivide(digits, v.room)
+        CodeMultiply(digits, v.all, v.from + rest)
+    }
+    CodeMultiply(digits, CODE_CHECK, CodeCheckOf(digits))
+    text := ""
+    loop digits.Length
+        text .= SubStr(CODE_CHARS, digits[digits.Length + 1 - A_Index] + 1, 1)
+    return "BB" text
+}
+
+; Settings of a code, over a copy of the settings base (what the code does not
+; hold stays as in base). Throws a readable error.
+CodeToSettings(code, base) {
+    digits := []
+    loop parse SubStr(code, 3)
+        digits.InsertAt(1, InStr(CODE_CHARS, A_LoopField, true) - 1)
+    check := CodeDivide(digits, CODE_CHECK)
+    if (check != CodeCheckOf(digits))
+        throw Error("This code is wrong: a character is missing or was changed.")
+    cfg := CodeSettings(base)
+    PresetCodeWalk(PresetCodeReader(digits), cfg)
+    if digits.Length                             ; something left that this version does not know
+        throw Error(CODE_NEWER)
+    return cfg
+}
+
+; Code found in a text (a whole Discord message may be pasted), "" = none
+FindPresetCode(text) => RegExMatch(text, "\bBB[1-9A-HJ-NP-Za-km-z]{4,250}\b", &m) ? m[0] : ""
+
+; digits: base 58, lowest first, no zero on top. digits := digits * by + add
+CodeMultiply(digits, by, add) {
+    for i, d in digits
+        add += d * by, digits[i] := Mod(add, 58), add //= 58
+    while add
+        digits.Push(Mod(add, 58)), add //= 58
+}
+
+; digits := digits // by, returns the rest
+CodeDivide(digits, by) {
+    if (by = 1)
+        return 0
+    rest := 0, i := digits.Length
+    while (i >= 1) {
+        rest := rest * 58 + digits[i]
+        digits[i] := rest // by, rest := Mod(rest, by)
+        i--
+    }
+    while (digits.Length && digits[digits.Length] = 0)
+        digits.Pop()
+    return rest
+}
+
+CodeCheckOf(digits) {
+    h := CODE_SEED
+    for d in digits
+        h := Mod(h * 59 + d + 1, CODE_CHECK)
+    return h
+}
+
+; ==============================================================================
+; Preset menu ("•••" button, Gui.ahk)
+; ==============================================================================
+
+CopyPresetCode(*) {
+    static title := "BeepBoop Macro - Copy code"
+    try {
+        code := PresetToCode(AppConfig)
+    } catch as e {
+        Popup(e.Message "`n`nUse Export instead.", title, 0x30)
+        return
+    }
+    A_Clipboard := code
+    AddToLog("Code of " PresetLabel() " copied: " code)
+    maps := FileExist(PresetPath()) && MapSectionCount(ReadIniSections(PresetPath()))
+    Popup(code "`n`nCopied: paste it in Discord. It holds the activity (" AppConfig.Mode "), the unit slots, the upgrades and the "
+        . "options of this activity.`n`nTell which unit goes in each slot: the code only knows the slots."
+        . (maps ? "`n`nNot in the code: the map setups (Maps tab). Use Export for them." : ""), title, 0x40)
+}
+
+PastePresetCode(*) {
+    static title := "BeepBoop Macro - Paste code"
+    if isRunning {
+        Popup("Stop the macro first.", title, 0x30)
+        return
+    }
+    try found := FindPresetCode(A_Clipboard)
+    catch
+        found := ""
+    r := AskText("Preset code (BB...):", title, found)
+    if (r.Result != "OK" || Trim(r.Value) = "")
+        return
+    if ((code := FindPresetCode(r.Value)) = "") {
+        Popup("This is not a preset code. A code starts with BB, for example:`nBB7kQ2mZx9RtW4a", title, 0x30)
+        return
+    }
+    try {
+        cfg := CodeToSettings(code, AppConfig)
+    } catch as e {
+        Popup(e.Message, title, 0x30)
+        return
+    }
+    name := AskPresetName("Paste code", "Name of the new preset (" cfg.Mode "):", SubStr(cfg.Mode, 1, PRESET_NAME_MAX))
+    if (name = "")
+        return
+    AddPresetFromCode(cfg, name)
+    AddToLog('Preset "' name '" added from the code ' code " (" cfg.Mode ").")
+    Popup('Preset "' name '" added: ' cfg.Mode ".`n`nPut the units in the same slots as the player who gave you the code. "
+        . "Discord, keybinds and map setups come from your preset shown before.", title, 0x40)
+}
+
+; New preset: a copy of the one shown, with the settings of a code
+AddPresetFromCode(cfg, name) {
+    FlushPresetSaves()
+    SwitchPreset(AddPreset(true), false)
+    for key, value in cfg.OwnProps()
+        AppConfig.%key% := value
+    AppConfig.PresetName := name, AppConfig.InGameTeam := TEAM_CHOICES[1]
+    SavePreset()
+    RefreshPresetList()
+    SyncGui()
+}

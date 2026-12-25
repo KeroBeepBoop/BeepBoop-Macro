@@ -1,0 +1,838 @@
+; CREDIT NOTICE: BeepBoop Macro by @kero.exe. Using, copying or rewriting this
+; code (by a person or an AI) requires crediting @kero.exe. See Macro.ahk.
+
+; ==============================================================================
+; Lib/Core.ahk - Constants & low-level helpers shared by every module
+; ==============================================================================
+; Coordinates convention (same as v1.7):
+;   - FindText regions / results are SCREEN coordinates.
+;   - Clicks (BetterClick) and PixelSearch are CLIENT coordinates
+;     (default CoordMode in AHK v2).
+;   - Regions are written for the Roblox PICTURE (client area) at screen
+;     (35, 46), 800x600, so screen -> client = (-35, -46). AlignRoblox() places the client area,
+;     not the window, so a new Roblox title bar / border size changes nothing.
+;   - Roblox can be elsewhere (macro window dragged by its title bar, Roblox
+;     moved by a reconnect): every FindText capture is then taken at the real
+;     Roblox position (GetBitsFromScreen2 below), so zones, results, OCR and
+;     GetColor keep these coordinates. PixelSearch / PixelGetColor (Safe*) and
+;     BetterClick use the real Roblox picture position too.
+; ==============================================================================
+
+#Requires AutoHotkey v2.0
+
+; ---------- Roblox window ----------
+global ROBLOX_WINDOW    := "ahk_exe RobloxPlayerBeta.exe"
+global ROBLOX_PLACE_ID  := 8304191830
+global WIN_X := 27, WIN_Y := 15, WIN_W := 800, WIN_H := 600
+global SCREEN_TO_CLIENT_X := 35         ; where the Roblox picture starts on screen
+global SCREEN_TO_CLIENT_Y := 46
+global CLIENT_W := 800, CLIENT_H := 600  ; size of the Roblox picture (1 px less changes the UI scale)
+global robloxHome := [SCREEN_TO_CLIENT_X, SCREEN_TO_CLIENT_Y]   ; where Align puts the Roblox picture (moved by dragging the macro window, saved in active.ini)
+global robloxSeenAt := { hwnd: 0, tick: 0, x: SCREEN_TO_CLIENT_X, y: SCREEN_TO_CLIENT_Y }   ; real Roblox picture position (cache)
+global ROBLOX_ORIGIN_CACHE_MS := 200     ; how long the real position is reused before asking Windows again
+global FOLLOW_ROBLOX := true             ; false: FindText captures exactly the zones (tests)
+global FIND_MARGIN := 4                  ; px added around every search zone (small UI shifts)
+; Robust detection (System tab): when a picture is not found as it is, retry
+; with the gray threshold moved (anti-aliasing / brightness change the edges of
+; the text) then with a bit more tolerance (small zones only: no false positives).
+global ROBUST_THRESHOLD_STEPS := [-10, 10, -20, 20, -30, 30]
+global ROBUST_EXTRA_TOL       := [0.05, 0.10, 0.15]   ; each one also with the threshold -10 / +10
+global ROBUST_MAX_TOL         := 0.25
+global ROBUST_MAX_AREA        := 400 * 300   ; px, bigger zones only get the threshold retries
+global seenBest := Map()                     ; picture -> variant that matched last time
+global seenNames := 0                        ; picture string -> name (for the log)
+global DEBUG_DIR := A_ScriptDir "\Debug"  ; pictures saved when a detection check fails
+; Automatic pictures in the Debug folder (dungeon paths / shop / shrine /
+; chests, Heaven's Stadium, cards, end screens, Holiday Calendar, failed
+; checks). Off (user 17/12/2026: "enlève tous les screens de debug, garde le
+; toggle"): true = back on. The System tab's Snapshot always works.
+global DEBUG_CAPTURES := false
+
+; ---------- FindText regions (screen coords) [x1, y1, x2, y2] ----------
+global R_FULL              := [0, 0, 850, 650]
+global R_LOADING           := [85, 85, 115, 105]
+global R_LOADING_TO        := [144, 98, 183, 110]    ; bottom of "to..." of the same text (client 112-145, 56-60)
+global R_WAITING_ROOM      := [10, 70, 350, 205]
+global R_VOTE_START        := [326, 60, 547, 173]
+global R_AREAS             := [746, 476, 862, 569]
+global R_AA_SETTINGS       := [44, 600, 82, 668]
+global R_AA_SETTINGS_NL    := [40, 600, 80, 640]
+global R_LOBBY_BUTTON      := [135, 100, 735, 220]   ; "lobby" of "Return to lobby" anywhere in the end-of-match button row (client 100-700, 54-174)
+global R_NEXT_BUTTON       := [330, 430, 380, 450]
+global R_XP_PROGRESS       := [595, 166, 765, 216]   ; "XP Progress" of the end screen (client 560-730, 120-170)
+global R_DEATH_TEXT        := [368, 90, 497, 130]
+global R_OPEN_DUNGEON      := [500, 140, 600, 180]
+global R_CLOSE_PROFILE     := [740, 160, 760, 185]
+global R_DAMAGE_TAB        := [660, 110, 690, 130]
+global R_CHAT_BOX          := [100, 70, 140, 90]
+global R_CHAT_OPEN         := [146, 50, 196, 103]
+global R_SETTINGS_LIST     := [263, 217, 601, 487]
+global PT_SETTINGS_LIST    := [400, 287]   ; middle of the settings list (mouse here to scroll it)
+global SETTINGS_BUTTON_X   := 523          ; x (client) of the toggles / buttons of the settings rows
+global SETTINGS_ROW_HEIGHT := 50           ; px between two settings rows
+global SETTINGS_SCROLL_WAIT := 600         ; ms for the list to stop moving after a scroll
+global SETTINGS_FIND_TRIES := 3
+global R_AUTO_OPEN_UPGRADE := [500, 400, 580, 420]
+global R_MAP_NAME          := [50, 40, 500, 200]
+global R_CANNOT_PLACE      := [296, 495, 574, 529]   ; red "Cannot place unit here!" (client 266-534, 454-478), old FindText picture (Recapture only)
+global R_CANNOT_PLACE_LEFT  := [262, 448, 282, 484]  ; CLIENT: start of "Cannot place unit here!" (red from x 267; "Not enough money!" only from x 290)
+global R_CANNOT_PLACE_RIGHT := [520, 448, 538, 484]  ; CLIENT: end of it (red up to x 532; "Not enough money!" only up to x 509)
+global R_WAVE_COUNTER      := [155, 86, 365, 141]   ; "Wave NN" counter at the top left (client 120-330, 40-95; "Wave 50" found centred at 198, 66)
+global WAVE_CHECK_EVERY    := 2000                  ; ms between two Wave 40/50/51 checks (ShouldLeaveNow)
+global MATCH_CHECK_EVERY   := 1000                  ; ms between two end of match / disconnect checks while placing (Spiral Lotus)
+global R_SELECT_MODE       := [320, 261, 450, 311]   ; "Select" of the Misty "Select Mode" popup (client 285-415, 215-265)
+global R_HOLIDAY_TITLE     := [428, 178, 623, 218]   ; "CALENDAR" of the Holiday Calendar title (client 393-588, 132-172)
+global R_HOLIDAY_CLAIM     := [399, 530, 471, 558]   ; text of its Claim button (client 364-436, 484-512)
+global R_MAP_INTRO         := [50, 110, 530, 175]   ; big blue map name of the "Travelling to..." screen (530: Otherwordly Plane is 459 px wide, ends at x 514)
+
+; ---------- Click points (client coords) [x, y] ----------
+global PT_CLOSE_UPGRADE  := [275, 225]   ; close the unit upgrade panel
+global PT_NEXT           := [284, 400]   ; "next" / skip button during a match
+global PT_NEXT_END       := [320, 395]   ; middle of "Next" of the VICTORY / DEFEAT screen (XP Progress seen)
+global PT_PARK_MOUSE     := [620, 590]   ; move the mouse out of the way
+global PT_PARK_MOUSE_2   := [60, 450]
+global PT_REWARDS_NEXT   := [607, 555]   ; the "x6" icon right of the units: passes the rewards after Next (user 18/12/2026, fixed click)
+global PT_BACK_TO_LOBBY  := [376, 117]   ; fallback only (dungeon): since "Find Match" was added, this is the Replay button
+global PT_CLOSE_MENU     := [670, 145]   ; close dungeon menu
+global PT_SETTINGS       := [27, 574]
+global PT_EXIT_SETTINGS  := [580, 150]
+global PT_PROFILE_TAB    := [720, 125]
+global PT_SKIP_DIALOGUE  := [400, 400]
+
+; ---------- Pixel colors ----------
+global COLOR_RED_TEXT     := 0xFF494C   ; red text: "not enough money", invalid placement, locked stage
+global COLOR_UPGRADE_MENU := 0x1AE7FF   ; cyan upgrade menu (left side)
+
+; ==============================================================================
+; Logging
+; ==============================================================================
+AddToLog(text) {
+    NoteLogLine(text)                   ; Remote.ahk: stuck alert, !status
+    AppendLog(text)
+    LogToFile(text)                     ; LogFile.ahk: Logs\, one file a day
+}
+
+; ==============================================================================
+; Mouse / keyboard
+; ==============================================================================
+
+; credits to yuh: Roblox needs a tiny mouse move before a click registers.
+; x, y: client coordinates of the Roblox picture, wherever Roblox is (also
+; while the macro window is the active one). speed: of the move to x, y
+; ("" = AHK default, the mouse slides; 0 = jump, see ClickUnit).
+; afterMs: pause after the click (0 for unit clicks: the caller waits for the
+; unit panel itself).
+BetterClick(x, y, button := "Left", speed := "", afterMs := 100) {
+    if (speed = "")                      ; MouseMove / MouseClick refuse "": the default speed
+        speed := A_DefaultMouseSpeed
+    RobloxOrigin(&ox, &oy)
+    mode := A_CoordModeMouse
+    CoordMode("Mouse", "Screen")
+    try MouseMove(ox + x, oy + y, speed)
+    finally CoordMode("Mouse", mode)
+    Sleep(10)
+    MouseMove(1, 0, speed, "R")
+    Sleep(50)
+    MouseClick(button, -1, 0, , speed, , "R")
+    if afterMs
+        Sleep(afterMs)
+}
+
+; Click a [x, y] point constant
+ClickPoint(pt, button := "Left") {
+    BetterClick(pt[1], pt[2], button)
+}
+
+; Click a position returned by FindText (screen coords -> client coords)
+ClickFound(x, y) {
+    BetterClick(x - SCREEN_TO_CLIENT_X, y - SCREEN_TO_CLIENT_Y)
+}
+
+; Click, then wait
+ClickWait(x, y, waitMs) {
+    BetterClick(x, y)
+    Sleep(waitMs)
+}
+
+; Roblox reads where a key is on the keyboard, not its letter (14/12/2026:
+; on the macro's account, A and Q sent by the macro did nothing in game while
+; S worked, and the user's own A moves him: a French AZERTY layout swaps A/Q
+; and W/Z). Letters are sent with both the US key code and the US scan code:
+; the key a QWERTY keyboard has there, whatever the layout. Typed text (chat,
+; search boxes) keeps Send() of the characters.
+global US_KEY_SC := Map("q", 0x10, "w", 0x11, "e", 0x12, "r", 0x13, "t", 0x14, "y", 0x15, "u", 0x16,
+    "i", 0x17, "o", 0x18, "p", 0x19, "a", 0x1E, "s", 0x1F, "d", 0x20, "f", 0x21, "g", 0x22, "h", 0x23,
+    "j", 0x24, "k", 0x25, "l", 0x26, "z", 0x2C, "x", 0x2D, "c", 0x2E, "v", 0x2F, "b", 0x30, "n", 0x31, "m", 0x32)
+
+; "a" -> "vk41sc01E"; other keys (shift, space, 7...) unchanged
+GameKey(key) {
+    k := StrLower(key)
+    return US_KEY_SC.Has(k) ? Format("vk{:X}sc{:03X}", Ord(StrUpper(k)), US_KEY_SC[k]) : key
+}
+
+; One key step to the game: "a", "a down", "lshift up"
+SendGameKey(step) {
+    parts := StrSplit(Trim(step), " ", , 2)
+    SendInput("{" GameKey(parts[1]) (parts.Length > 1 ? " " parts[2] : "") "}")
+}
+
+; US letter at a scan code (key recorder: what Roblox will read), "" if none
+UsKeyAt(sc) {
+    for k, code in US_KEY_SC {
+        if (code = sc)
+            return k
+    }
+    return ""
+}
+
+HoldKey(key, duration) {
+    SendGameKey(key " up")
+    Sleep(100)
+    SendGameKey(key " down")
+    Sleep(duration)
+    SendGameKey(key " up")
+    KeyWait(key)
+}
+
+; Plays a key script: strings are sent as {key down}/{key up}, numbers are sleeps.
+;   e.g. ["shift down", 100, "d down", 1000, "d up", "shift up"]
+PlayKeys(steps) {
+    for step in steps {
+        if IsNumber(step)
+            Sleep(step)
+        else
+            SendGameKey(step)
+    }
+}
+
+ReleaseKeys(keys*) {
+    for key in keys
+        SendGameKey(key " up")
+}
+
+ScrollDown(times := 1, delay := 150) {
+    Loop times {
+        SendInput("{WheelDown 1}")
+        Sleep(delay)
+    }
+}
+
+; ==============================================================================
+; Detection (FindText wrappers)
+; ==============================================================================
+
+; Returns the FindText result (array or 0). region is [x1, y1, x2, y2] (screen).
+; strict: never use Robust detection (tiny pictures that look alike, e.g. the
+; level digits: with a moved threshold / more tolerance a 6 can match a 9).
+Seen(pattern, region := "", &x := 0, &y := 0, strict := false) {
+    if (pattern = "")
+        return 0
+    r := IsObject(region) ? region : R_FULL
+    m := FIND_MARGIN
+    x1 := r[1] - m, y1 := r[2] - m, x2 := r[3] + m, y2 := r[4] + m
+    tol := AppConfig.FindTextTolerance
+    robust := AppConfig.RobustDetection && !strict
+
+    ; what matched last time first (the screen is captured once, then reused)
+    if (robust && seenBest.Has(pattern)) {
+        best := seenBest[pattern]
+        if (ok := FindText(&x, &y, x1, y1, x2, y2, best.tol, best.tol, best.text)) {
+            RecordRobustFind(pattern, best, ok)
+            return ok
+        }
+        if (ok := FindText(&x, &y, x1, y1, x2, y2, tol, tol, pattern, 0))
+            return ok
+    } else if (ok := FindText(&x, &y, x1, y1, x2, y2, tol, tol, pattern)) {
+        return ok
+    }
+    if !robust
+        return 0
+
+    smallZone := (x2 - x1) * (y2 - y1) <= ROBUST_MAX_AREA
+    for variant in RobustVariants(pattern, tol, smallZone) {
+        ; FindAll = 0: stop at the first match (high tolerances can match in many places)
+        if (ok := FindText(&x, &y, x1, y1, x2, y2, variant.tol, variant.tol, variant.text, 0, 0)) {
+            if (!seenBest.Has(pattern) || seenBest[pattern].text != variant.text)
+                AddToLog("Detection: '" PatternName(pattern) "' found with " variant.info
+                    . " (System tab > Image Tools > Robust Finds to fix it for good).")
+            seenBest[pattern] := variant
+            RecordRobustFind(pattern, variant, ok)
+            return ok
+        }
+    }
+    return 0
+}
+
+; Retry list for a picture: threshold moved, then a bit more tolerance
+RobustVariants(pattern, tol, withTolerance) {
+    static cache := Map()
+    key := pattern "|" tol "|" withTolerance
+    if cache.Has(key)
+        return cache[key]
+    variants := []
+    for step in ROBUST_THRESHOLD_STEPS {
+        if ((text := ShiftThreshold(pattern, step)) != "")
+            variants.Push({ text: text, tol: tol, info: "gray threshold " (step > 0 ? "+" : "") step })
+    }
+    if withTolerance {
+        for extra in ROBUST_EXTRA_TOL {
+            t := Min(tol + extra, ROBUST_MAX_TOL)
+            if (t <= tol)
+                continue
+            variants.Push({ text: pattern, tol: t, info: Format("tolerance {:.2f}", t) })
+            for step in [-10, 10] {
+                if ((text := ShiftThreshold(pattern, step)) != "")
+                    variants.Push({ text: text, tol: t, info: Format("tolerance {:.2f} + gray threshold {:+d}", t, step) })
+            }
+        }
+    }
+    cache[key] := variants
+    return variants
+}
+
+; Same picture with every "*N" gray threshold moved by step ("" if none can move).
+; "**N" (edge mode) and color pictures are left as they are.
+ShiftThreshold(pattern, step) {
+    out := "", pos := 1, changed := false
+    while (found := RegExMatch(pattern, "(\|<[^>]*>\*)(\d+)(\$)", &m, pos)) {
+        n := Integer(m[2]) + step
+        if (n < 1 || n > 254)
+            return ""
+        out .= SubStr(pattern, pos, found - pos) m[1] n m[3]
+        pos := found + m.Len
+        changed := true
+    }
+    return changed ? out SubStr(pattern, pos) : ""
+}
+
+; Name of a picture in imageForCS.ahk (for the log), "?" if unknown
+PatternName(pattern) {
+    global seenNames
+    if !IsObject(seenNames) {
+        seenNames := Map()
+        try {
+            for entry in PatternEntries(FileRead(PATTERN_FILE))
+                seenNames[entry.value] := entry.name
+        }
+    }
+    return seenNames.Has(pattern) ? seenNames[pattern] : "?"
+}
+
+; Same as Seen() but with a list of pattern variants
+SeenAny(patterns, region := "", &x := 0, &y := 0, strict := false) {
+    for pattern in patterns {
+        if (ok := Seen(pattern, region, &x, &y, strict))
+            return ok
+    }
+    return 0
+}
+
+; Exact search only (no Robust detection), for scans over many candidate
+; pictures where most are NOT on screen (map intros, dungeon rooms / debuffs,
+; quest list...). Robust detection tries up to 15 variants on every miss:
+; on those scans it made the macro very slow (and could see wrong pictures).
+SeenExact(pattern, region := "", &x := 0, &y := 0) {
+    return Seen(pattern, region, &x, &y, true)
+}
+
+SeenAnyExact(patterns, region := "", &x := 0, &y := 0) {
+    return SeenAny(patterns, region, &x, &y, true)
+}
+
+; Region helper: [x1, y1, x2, y2] around a found point
+Around(x, y, left, top, right, bottom) {
+    return [x - left, y - top, x + right, y + bottom]
+}
+
+PixelSeen(color, x1, y1, x2, y2, variation := 0) {
+    return SafePixelSearch(&px, &py, x1, y1, x2, y2, color, variation)
+}
+
+; PixelSearch that never throws. Windows sometimes refuses the screen DC for a
+; moment (UAC prompt, lock screen, display change, Ctrl+Alt+Del...) and the
+; built-in PixelSearch then throws "(6) The handle is invalid": count it as
+; "not found", the calling loop simply tries again later.
+; PixelGetColor that never throws (same reason as SafePixelSearch): -1 if refused
+; Both take client coordinates of the Roblox picture and read the screen where
+; Roblox really is (not in the active window: it can be the macro window).
+SafePixelGetColor(x, y) {
+    RobloxOrigin(&ox, &oy)
+    mode := A_CoordModePixel
+    CoordMode("Pixel", "Screen")
+    try {
+        return Integer(PixelGetColor(ox + x, oy + y))
+    } catch as e {
+        AddToLog("PixelGetColor failed (" e.Message "), counted as unknown")
+        return -1
+    } finally {
+        CoordMode("Pixel", mode)
+    }
+}
+
+SafePixelSearch(&px, &py, x1, y1, x2, y2, color, variation := 0) {
+    RobloxOrigin(&ox, &oy)
+    mode := A_CoordModePixel
+    CoordMode("Pixel", "Screen")
+    try {
+        if !PixelSearch(&px, &py, ox + x1, oy + y1, ox + x2, oy + y2, color, variation)
+            return false
+        px -= ox, py -= oy                       ; back to client coordinates
+        return true
+    } catch as e {
+        AddToLog("PixelSearch failed (" e.Message "), counted as not found")
+        px := py := ""
+        return false
+    } finally {
+        CoordMode("Pixel", mode)
+    }
+}
+
+IsLoadingScreen() {
+    return Seen(LoadingScreen4, R_LOADING_TO) || Seen(LoadingScreen3, R_LOADING)
+}
+
+IsVoteStartVisible() {
+    return Seen(VoteStart, R_VOTE_START)
+}
+
+; Main lobby or Heaven's Stadium lobby (its own place, 13/12/2026: "Elevator"
+; where "Areas" is, see Lib/Stadium.ahk)
+IsInLobby() {
+    return IsInMainLobby() || IsInStadiumLobby()
+}
+
+IsInMainLobby() {
+    return Seen(AreasText, R_AREAS)
+}
+
+IsPlayerLoaded() {
+    return Seen(AASettings, R_AA_SETTINGS) || Seen(AASettingsNotLoaded, R_AA_SETTINGS_NL)
+}
+
+; Red "not enough money" text under the cursor area.
+; "Cannot place unit here!" is the same red at the same place: it is NOT a
+; money problem. Before, it was taken for one: the spot went back to the
+; "retry when we have money" list and the macro clicked it forever.
+NotEnoughMoneyVisible() {
+    return RedTextVisible() && !CannotPlaceVisible()
+}
+
+; Red text in the middle bottom: "not enough money" or "Cannot place unit here!"
+RedTextVisible() {
+    return PixelSeen(COLOR_RED_TEXT, 400, 400, 410, 470)
+}
+
+; Red "Cannot place unit here!" (spot taken, on the path, out of the map...).
+; PixelSearch since 12/12/2026: the FindText picture stopped matching after a
+; Roblox update (new font) and every bad spot was taken for "not enough
+; money" (tried again forever). The red did not change. The texts are centered,
+; the red goes (client x): "Not enough money!" 290-509, "Cannot place unit
+; here!" 267-532, "Cannot place more than 3 of this unit!" 183-615 (limit,
+; also CheckInfinitePlacement). Red in both zones = not a money problem.
+; Zones narrowed the same day: at 262-290 / 508-538 the money text reached
+; them and "not enough money" was no longer seen. Nothing else in 580 Debug
+; captures has that red there.
+CannotPlaceVisible() {
+    l := R_CANNOT_PLACE_LEFT, r := R_CANNOT_PLACE_RIGHT
+    return PixelSeen(COLOR_RED_TEXT, l[1], l[2], l[3], l[4]) && PixelSeen(COLOR_RED_TEXT, r[1], r[2], r[3], r[4])
+}
+
+; Waits until fn() is true. Returns true if it happened before the timeout.
+WaitUntil(fn, timeoutMs, intervalMs := 100) {
+    start := A_TickCount
+    loop {
+        if fn()
+            return true
+        if (A_TickCount - start >= timeoutMs)
+            return false
+        Sleep(intervalMs)
+    }
+}
+
+WaitForLoadingScreen(timeoutMs := 10000) {
+    return WaitUntil(IsLoadingScreen, timeoutMs)
+}
+
+; ==============================================================================
+; Misc
+; ==============================================================================
+AlreadyInArray(arr, value) {
+    for v in arr {
+        if (v == value)
+            return true
+    }
+    return false
+}
+
+MoreThanOneHourSince(tick) {
+    return (A_TickCount - tick) / 1000 / 3600 >= 1
+}
+
+; ==============================================================================
+; Roblox window
+; ==============================================================================
+; The real Roblox window: visible, biggest one of RobloxPlayerBeta.exe
+; (Roblox can open hidden helper windows that WinExist() would pick first).
+RobloxHwnd() {
+    for criteria in [ROBLOX_WINDOW, "Roblox ahk_class WINDOWSCLIENT"] {
+        best := 0, bestArea := 0
+        for hwnd in WinGetList(criteria) {
+            if !(SafeWinGetStyle(hwnd) & 0x10000000)   ; WS_VISIBLE (0 when gone)
+                continue
+            if !SafeWinGetPos(, , &w, &h, hwnd)
+                continue
+            if (w * h > bestArea)
+                best := hwnd, bestArea := w * h
+        }
+        if best
+            return best
+    }
+    return 0
+}
+
+; A window of the Roblox process, also while the game window is not shown yet
+; or not the one RobloxHwnd() picks (relaunch after a disconnect)
+IsRobloxWindow(hwnd) {
+    if !WinThere(hwnd)
+        return false
+    try return (WinGetProcessName(hwnd) = "RobloxPlayerBeta.exe" || WinGetClass(hwnd) = "WINDOWSCLIENT")
+    return false
+}
+
+; Opens the game. Always through here: Roblox may have put itself in full screen
+LaunchRoblox() {
+    try {
+        if (changed := FixRobloxSettings(EnvGet("LOCALAPPDATA") "\Roblox"))
+            AddToLog("Roblox was set to full screen: back in a window, lowest graphics (" changed " settings).")
+    } catch as err
+        AddToLog("Roblox settings not checked: " err.Message)
+    Run("roblox://placeID=" ROBLOX_PLACE_ID)
+}
+
+; Full screen in the settings file of Roblox (22/12/2026: on by itself, with the
+; graphics at the maximum, between two launches): a window again, and the
+; graphics the guide asks for (1 bar; 1 and 3 are what Roblox writes for it).
+; Not in full screen: nothing is touched. Returns how many settings it changed.
+FixRobloxSettings(dir) {
+    changed := 0
+    loop files dir "\GlobalBasicSettings_*.xml" {
+        if !(A_LoopFileName ~= "i)^GlobalBasicSettings_\d+\.xml$")       ; not the one of Studio
+            continue
+        text := FileRead(A_LoopFilePath, "UTF-8-RAW")
+        if !InStr(text, '<bool name="Fullscreen">true</bool>')
+            continue
+        for name, value in Map("Fullscreen", "false", "SavedQualityLevel", "1", "GraphicsQualityLevel", "3")
+            text := RegExReplace(text, '(name="' name '">)[^<]*(<)', "${1}" value "${2}", &n), changed += n
+        out := FileOpen(A_LoopFilePath, "w", "UTF-8-RAW")
+        out.Write(text), out.Close()
+    }
+    return changed
+}
+
+; WinTitle of the Roblox window, for WinActivate / WinClose / ...
+RobloxWin() {
+    return (hwnd := RobloxHwnd()) ? "ahk_id " hwnd : ROBLOX_WINDOW
+}
+
+; Where the picture of the GAME is: the inside of the Roblox window. On its home
+; page, Roblox draws its own title bar in there (800x631), and takes the Windows
+; one back when a game starts, without moving the window (seen in Roblox's own
+; log, 22/12/2026). There: the place the game will have.
+RobloxPicturePos(&x := 0, &y := 0, &w := 0, &h := 0, hwnd := 0) {
+    if !SafeWinGetClientPos(&x, &y, &w, &h, hwnd)
+        return false
+    if (SafeWinGetPos(&wx, &wy, , , hwnd) && x - wx >= 3 && y - wy < 3) {   ; borders on the sides, none above
+        top := wy + WindowsTitleBarH(hwnd)
+        h -= top - y, y := top
+    }
+    return true
+}
+
+; Height of the Windows title bar + border above the inside of a window (31 px at 100 %)
+WindowsTitleBarH(hwnd) {
+    r := Buffer(16, 0)
+    try {
+        if DllCall("AdjustWindowRectExForDpi", "Ptr", r, "UInt", 0xCF0000, "Int", 0, "UInt", 0
+                 , "UInt", DllCall("GetDpiForWindow", "Ptr", hwnd, "UInt"))
+            return -NumGet(r, 4, "Int")
+    }
+    return SCREEN_TO_CLIENT_Y - WIN_Y
+}
+
+; Moves / resizes Roblox so its PICTURE is exactly at robloxHome (by default
+; SCREEN_TO_CLIENT_X/Y, moved by dragging the macro window), CLIENT_W x
+; CLIENT_H, whatever the size of its title bar and borders.
+; False if it could not (size refused, or the Roblox window closed / crashed
+; meanwhile: WinMove / WinGetPos then throw "Target window not found").
+PlaceRobloxClient(hwnd) {
+    lost := "Roblox window lost while placing it"
+    hx := robloxHome[1], hy := robloxHome[2]
+    ResetRobloxOrigin()
+    if !SafeWinMove(WIN_X + hx - SCREEN_TO_CLIENT_X, WIN_Y + hy - SCREEN_TO_CLIENT_Y, WIN_W, WIN_H, hwnd) {     ; first guess: v1.7 window
+        AddToLog(lost)
+        return false
+    }
+    loop 4 {
+        Sleep(80)
+        ResetRobloxOrigin()
+        if !SafeWinGetPos(&wx, &wy, &ww, &wh, hwnd) || !RobloxPicturePos(&cx, &cy, &cw, &ch, hwnd) {
+            AddToLog(lost)
+            return false
+        }
+        dx := hx - cx, dy := hy - cy
+        dw := CLIENT_W - cw, dh := CLIENT_H - ch
+        if !(dx || dy || dw || dh)
+            return true
+        if !SafeWinMove(wx + dx, wy + dy, ww + dw, wh + dh, hwnd) {
+            AddToLog(lost)
+            return false
+        }
+    }
+    ResetRobloxOrigin()
+    AddToLog(RobloxGeometryText(hwnd))
+    return false
+}
+
+; ------------------------------------------------------------------------------
+; Real Roblox position (12/12/2026). The zones stay written for the picture at
+; SCREEN_TO_CLIENT_X/Y ("macro screen" coordinates); FindText captures are
+; shifted by the difference, pixels and clicks use the real position.
+; ------------------------------------------------------------------------------
+; Real screen position of the Roblox picture (cached ROBLOX_ORIGIN_CACHE_MS).
+; Roblox not found / minimized: the last position known (robloxHome at first).
+RobloxOrigin(&x, &y) {
+    o := robloxSeenAt
+    if (A_TickCount - o.tick >= ROBLOX_ORIGIN_CACHE_MS) {
+        o.tick := A_TickCount
+        hwnd := o.hwnd
+        if !(hwnd && WinThere(hwnd) && (SafeWinGetStyle(hwnd) & 0x10000000))
+            hwnd := o.hwnd := RobloxHwnd()
+        if (hwnd && SafeWinGetMinMax(hwnd) != -1 && RobloxPicturePos(&cx, &cy, &cw, &ch, hwnd) && cw > 0 && ch > 0)
+            o.x := cx, o.y := cy
+    }
+    x := o.x, y := o.y
+}
+
+; Forget the cached position (Roblox just moved, or a new Roblox window)
+ResetRobloxOrigin() {
+    robloxSeenAt.tick := 0
+    robloxSeenAt.hwnd := 0
+}
+
+; How far the real Roblox picture is from where the zones expect it
+RobloxOffset(&dx, &dy) {
+    dx := dy := 0
+    if !FOLLOW_ROBLOX
+        return
+    RobloxOrigin(&x, &y)
+    dx := x - SCREEN_TO_CLIENT_X, dy := y - SCREEN_TO_CLIENT_Y
+}
+
+; Macro screen point (FindText coordinates) <-> real screen point
+MacroToRealScreen(&x, &y) {
+    RobloxOffset(&dx, &dy)
+    x += dx, y += dy
+}
+
+RealToMacroScreen(&x, &y) {
+    RobloxOffset(&dx, &dy)
+    x -= dx, y -= dy
+}
+
+; Hook of Lib/FindText.ahk (GetBitsFromScreen calls it when it exists): copies
+; the screen into FindText's buffer from the real Roblox position, so every
+; FindText search, OCR (GetTextFromScreen / Ocr) and GetColor works in macro
+; screen coordinates. x, y: place in the buffer (screen - bits.zx / bits.zy).
+; False = Roblox where the zones expect it: FindText captures normally.
+GetBitsFromScreen2(bits, x, y, w, h) {
+    RobloxOffset(&dx, &dy)
+    if (!(dx || dy) || bits.BindWindow)
+        return false
+    mDC := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
+    oBM := DllCall("SelectObject", "Ptr", mDC, "Ptr", bits.hBM, "Ptr")
+    desk := DllCall("GetDesktopWindow", "Ptr")
+    hDC := DllCall("GetWindowDC", "Ptr", desk, "Ptr")
+    DllCall("BitBlt", "Ptr", mDC, "Int", x, "Int", y, "Int", w, "Int", h
+        , "Ptr", hDC, "Int", bits.zx + x + dx, "Int", bits.zy + y + dy, "UInt", 0xCC0020)
+    DllCall("ReleaseDC", "Ptr", desk, "Ptr", hDC)
+    DllCall("SelectObject", "Ptr", mDC, "Ptr", oBM)
+    DllCall("DeleteDC", "Ptr", mDC)
+    return true
+}
+
+; robloxHome from active.ini (back to the default if that place is no longer
+; on the screens: monitor removed / resolution changed)
+LoadRobloxHome() {
+    global robloxHome
+    try {
+        x := Integer(IniRead(ACTIVE_INI, "Meta", "RobloxX", SCREEN_TO_CLIENT_X))
+        y := Integer(IniRead(ACTIVE_INI, "Meta", "RobloxY", SCREEN_TO_CLIENT_Y))
+    } catch {
+        x := SCREEN_TO_CLIENT_X, y := SCREEN_TO_CLIENT_Y
+    }
+    if !RobloxPictureOnScreen(x, y)
+        x := SCREEN_TO_CLIENT_X, y := SCREEN_TO_CLIENT_Y
+    ; title bars on the screen: a place saved while Roblox was on its home page was 31 px too high (until 22/12/2026)
+    y := Max(y, SysGet(77) + SCREEN_TO_CLIENT_Y - WIN_Y)
+    ; saved on a screen of another size (22/12/2026: 1920x1080, then 1440x810 in
+    ; the window of BeepBoop): the macro window was cut on the right and under the taskbar
+    if (IniRead(ACTIVE_INI, "Meta", "Screen", "") != A_ScreenWidth "x" A_ScreenHeight) {
+        loop MonitorGetCount() {
+            MonitorGetWorkArea(A_Index, &l, &t, &r, &b)
+            if (x + CLIENT_W // 2 >= l && x + CLIENT_W // 2 < r && y + CLIENT_H // 2 >= t && y + CLIENT_H // 2 < b)
+                KeepMacroWhole(&x, &y, l, t, r, b)
+        }
+    }
+    robloxHome := [x, y]
+    robloxSeenAt.x := x, robloxSeenAt.y := y
+}
+
+; Moves the Roblox picture x, y so the whole macro window around it (Gui.ahk) is
+; in this area. Larger than the area: nothing changes.
+KeepMacroWhole(&x, &y, l, t, r, b) {
+    if (r - l >= GUI_W)
+        x := Max(l + GUI_HOLE[1], Min(x, r - GUI_W + GUI_HOLE[1]))
+    if (b - t >= GUI_H)
+        y := Max(t + GUI_HOLE[2], Min(y, b - GUI_H + GUI_HOLE[2]))
+}
+
+SaveRobloxHome(x, y) {
+    global robloxHome
+    robloxHome := [x, y]
+    try {
+        IniWrite(x, ACTIVE_INI, "Meta", "RobloxX")
+        IniWrite(y, ACTIVE_INI, "Meta", "RobloxY")
+        IniWrite(A_ScreenWidth "x" A_ScreenHeight, ACTIVE_INI, "Meta", "Screen")
+    }
+}
+
+; The whole Roblox picture at x, y is on the screens (virtual screen)
+RobloxPictureOnScreen(x, y) {
+    return x >= SysGet(76) && y >= SysGet(77)
+        && x + CLIENT_W <= SysGet(76) + SysGet(78) && y + CLIENT_H <= SysGet(77) + SysGet(79)
+}
+
+; "Roblox picture: x,y wxh (expected ...)" + what to do when it is wrong
+RobloxGeometryText(hwnd) {
+    if !RobloxPicturePos(&cx, &cy, &cw, &ch, hwnd)
+        return "Roblox window not found"
+    text := Format("Roblox picture: {},{} {}x{} (expected {},{} {}x{})",
+                   cx, cy, cw, ch, robloxHome[1], robloxHome[2], CLIENT_W, CLIENT_H)
+    if (cx = robloxHome[1] && cy = robloxHome[2] && cw = CLIENT_W && ch = CLIENT_H)
+        return text " OK"
+    if (cw >= A_ScreenWidth || ch >= A_ScreenHeight)
+        return text " - Roblox is in fullscreen: press F11 in Roblox, then Align."
+    return text " - Roblox refuses this size: the game UI is drawn at another scale and the pictures may not match."
+}
+
+; Takes a picture of the Roblox client area into the Debug folder (or one of
+; its subfolders). Returns the path ("" = none: DEBUG_CAPTURES off, unless
+; forced, as the Snapshot button).
+SaveDebugCapture(label, subDir := "", force := false) {
+    if (!DEBUG_CAPTURES && !force)
+        return ""
+    if !(hwnd := RobloxHwnd()) || !SafeWinGetClientPos(&x, &y, &w, &h, hwnd)
+        return ""
+    dir := subDir = "" ? DEBUG_DIR : DEBUG_DIR "\" subDir
+    DirCreate(dir)
+    path := dir "\" label "_" FormatTime(, "yyyyMMdd_HHmmss") "_" A_MSec ".png"
+    return CaptureRectPng(x, y, w, h, path) ? path : ""
+}
+
+; The Stadium / Survival pictures are saved even with DEBUG_CAPTURES off (up to
+; 700 MB a day): only the last ones are kept, the older ones go to the Recycle
+; Bin (user 22/12/2026). After each match, CAPTURES_TRIM_MAX files at most.
+; Snapshots and the other pictures are never touched.
+global STADIUM_CAPTURES_KEPT := 300
+global CAPTURES_TRIM_MAX     := 15
+global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|WallNotPlacedAgain|SurvivalPortal_\w+|SurvivalNoKey)_(\d{8}_\d{6}_\d{3})\.png$"
+
+OldStadiumCaptures(dir, kept, most) {
+    list := "", count := 0, old := []
+    loop files dir "\*.png" {
+        if RegExMatch(A_LoopFileName, STADIUM_CAPTURE_NAME, &m)
+            list .= (count++ ? "`n" : "") m[1] "|" A_LoopFilePath
+    }
+    if (count <= kept)
+        return old
+    for line in StrSplit(Sort(list), "`n") {     ; by date, the oldest first
+        if (A_Index > count - kept || old.Length >= most)
+            break
+        old.Push(SubStr(line, InStr(line, "|") + 1))
+    }
+    return old
+}
+
+TrimStadiumCaptures() {
+    for path in OldStadiumCaptures(DEBUG_DIR, STADIUM_CAPTURES_KEPT, CAPTURES_TRIM_MAX)
+        try FileRecycle(path)
+}
+
+CaptureRectPng(x, y, w, h, path) {
+    if !(pToken := Gdip_Startup())
+        return false
+    ok := false
+    try {
+        pBitmap := Gdip_BitmapFromScreen(x "|" y "|" w "|" h)
+        ok := (Gdip_SaveBitmapToFile(pBitmap, path) = 0)
+        Gdip_DisposeImage(pBitmap)
+    }
+    Gdip_Shutdown(pToken)
+    return ok
+}
+
+; A detection check failed although the player says the game is in the right
+; place: finds out why and says what to do (log + returned text).
+DiagnoseDetection(label, pattern, region) {
+    lines := []
+    if !(hwnd := RobloxHwnd())
+        return "Roblox window not found."
+    lines.Push(RobloxGeometryText(hwnd))
+    if (A_ScreenDPI != 96)
+        lines.Push("Windows display scale is " Round(A_ScreenDPI / 96 * 100) "%: set it to 100%.")
+
+    tol := AppConfig.FindTextTolerance
+    if FindText(&x, &y, 0, 0, A_ScreenWidth, A_ScreenHeight, tol, tol, pattern) {
+        lines.Push(Format("The {} picture was found at {},{} but is expected in {},{} - {},{}: "
+            . "the Roblox picture moved. Press Align and try again.",
+            label, x, y, region[1], region[2], region[3], region[4]))
+    } else {
+        found := 0
+        for t in [0.10, 0.15, 0.20, 0.25] {
+            if (t > tol && FindText(&x, &y, region[1] - 20, region[2] - 20, region[3] + 20, region[4] + 20, t, t, pattern)) {
+                found := t
+                break
+            }
+        }
+        if found
+            lines.Push(Format("The {} picture only matches with a tolerance of {:.2f}: the image changed a bit. "
+                . "Set 'Tolerance' to {:.2f} (System tab > Image Tools), or recapture it there.", label, found, found))
+        else
+            lines.Push("The " label " picture is not on screen at all: the image changed. "
+                . "Recapture it: System tab > Image Tools > " label " > Add Variant.")
+    }
+    if (path := SaveDebugCapture(label))
+        lines.Push("Picture of Roblox saved: " path)
+    try ui.recaptureName.Value := label     ; ready in System tab > Image Tools
+    text := ""
+    for line in lines {
+        AddToLog(line)
+        text .= line "`n"
+    }
+    return RTrim(text, "`n")
+}
+
+IsInsideRect(rect, x, y) {
+    return (x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height)
+}
+
+; Thrown from anywhere during a run to jump back to the main loop.
+; NextStep: "lobby" (wait for the lobby, then start again),
+;           "replay" (replay the dungeon), "again" (Replay / Find Match clicked),
+;           "start" (already in the lobby).
+class MatchOver extends Error {
+    __New(nextStep) {
+        super.__New("Match over -> " nextStep)
+        this.NextStep := nextStep
+    }
+}
