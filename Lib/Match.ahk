@@ -674,6 +674,7 @@ StartedLoop(mapKey := "Normal") {
     CheckScheduledTasks()
     Sleep(100)
     BackInLobbyCheck("before the spawn setup")
+    VotePlayersReset()                  ; players in the match, from the vote box (Lib/VoteCount.ahk)
     if IsPlayerLoaded() {
         Sleep(100)
         CheckDamageTab()
@@ -694,6 +695,7 @@ StartedLoop(mapKey := "Normal") {
         }
     }
 
+    VotePlayersLook()
     AddToLog("Spawn setup done, waiting for vote start")
     BetterClick(350, 103) ; vote yes (3 slightly different spots)
     BetterClick(350, 100)
@@ -706,7 +708,10 @@ StartedLoop(mapKey := "Normal") {
         ConfirmStartWithoutDefense()     ; "Are you sure you want to Start?" (Heaven's Stadium)
         if !IsVoteStartVisible()
             break
+        VotePlayersLook()
     }
+    if InStadiumMatch()
+        StadiumDefensesAtStart()         ; players left before the start: their share comes now (StadiumWalls.ahk)
 
     ; No more 6 s wait for income here (removed 05/12/2026: units are placed
     ; as soon as the game starts)
@@ -1130,9 +1135,9 @@ PlayAgainChoice() {
     if (IsStadiumMode(mode) && !StadiumPlaysFight())
         return "NextFloor"
     ; Play options (Activity tab, 21/12/2026): Replay off for this stage, or
-    ; Legend Stage 1-2-3 (the next stage is chosen in the lobby)
+    ; Legend Stage 1-2-3 / 1-2-3-4-5-6 (the next stage is chosen in the lobby)
     if InStr(mode, "Legend Stage 1-2-3") {
-        AddToLog("Legend Stage 1-2-3: back to the lobby for the next stage")
+        AddToLog("All the Legend Stages: back to the lobby for the next one")
         return ""
     }
     if (playItem != "" && !PlayReplay(playItem)) {

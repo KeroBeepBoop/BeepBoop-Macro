@@ -110,6 +110,10 @@ ResetBufferChains() {
 ; Places the units of a Buffer slot and starts the buff chain.
 ; Returns the number of units placed.
 PlaceBufferUnits(slot, s, lotus) {
+    if (s.count < BUFFER_UNITS && GriffinEats()) {         ; no chain with these: Griffin's food, placed beside him later (Griffin.ahk)
+        AddToLog("Buffer slot " slot ": quantity under " BUFFER_UNITS ", kept for Griffin")
+        return 0
+    }
     StartLotusSlot(lotus)
     PlaceLotusUnits(slot, s, lotus, 0, Min(s.count, BUFFER_UNITS), true)   ; the 4 side by side (one start point)
     ; Count the units really placed: PlaceLotusUnits() returns the target when
@@ -124,6 +128,8 @@ PlaceBufferUnits(slot, s, lotus) {
         units.Length := BUFFER_UNITS
         StartBufferChain(slot, units)
     }
+    if GriffinEats()                                        ; the others are for him
+        return SlotUnits(slot).Length
     return PlaceLotusUnits(slot, s, lotus, SlotUnits(slot).Length, s.count)   ; units after the 4th
 }
 
@@ -137,6 +143,8 @@ StartBufferChain(slot, units) {
             slot, curse, t.cooldown / 1000))
     ; The 1st cast is planned too (not "now"): opening its panel used to make
     ; it ~700 ms late, which shifted every other cast of the chain.
+    for unit in units
+        unit.chained := true          ; for the whole match: the chain leaves bufferChains once it runs by itself
     chain := { slot: slot, units: units, timing: t, round: 1, next: [], lastClick: [], restarts: 0, missed: 0 }
     PlanBufferRound(chain, A_TickCount + BUFFER_FIRST_LEAD)
     bufferChains.Push(chain)

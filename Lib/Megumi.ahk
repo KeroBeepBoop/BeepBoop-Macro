@@ -440,7 +440,7 @@ SpotsAround(x, y, rings := 6) {
         loop n {
             a := 6.283185 * (A_Index - 1) / n
             px := Round(x + r * Cos(a)), py := Round(y + r * Sin(a))
-            if (UnitSpotOk(px, py) && !InStadiumCircle(px, py) && !OnOwnDefense(px, py) && !OnGum(px, py) && !OnKnownRock(px, py)
+            if (UnitSpotOk(px, py) && !InStadiumCircle(px, py) && !OnOwnDefense(px, py) && !OnGum(px, py) && !InGriffinZone(px, py) && !OnKnownRock(px, py)
                 && !TooCloseToBigUnit(px, py) && !NearOtherUnit(px, py, gap * 0.8, x, y) && !RefusedSpot(px, py))
                 spots.Push([px, py])
         }

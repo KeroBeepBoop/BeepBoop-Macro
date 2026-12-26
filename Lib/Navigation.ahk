@@ -71,23 +71,36 @@ global INFINITE_STAGES := [
     ["Shibuya District", 10, 690, 420]
 ]
 
-; Legend Stages "Select World" list (user's captures 21/12/2026, UPD 21.6.0):
-; map -> [scrolls, x, y]. No scroll: Magic Hills (232), Spirit Invasion,
-; Space Center, Fabled Kingdom, Ruined City. 1 scroll: Dungeon Throne at
-; 424-454 (420 was the gap above it). 2 scrolls: Dungeon Throne 355, Rain Village 405.
+; "Select World" lists of the Legend Stages and of the raids (user's captures 21 and
+; 26/12/2026, UPD 21.6.0): map -> [scrolls, x, y]. A map every 52 px, 100 px per scroll; more
+; scrolls than needed = the end of the list (it stops there, 7 px lower with a map chosen).
 global LEGEND_WORLDS := Map(
-    "Magic Hills",    [0, 695, 232],
-    "Dungeon Throne", [1, 695, 438]
+    "Magic Hills",               [0, 720, 241],
+    "Spirit Invasion",           [0, 695, 285],
+    "Space Center",              [0, 695, 337],
+    "Fabled Kingdom (Generals)", [0, 695, 389],
+    "Ruined City (Midnight)",    [0, 695, 438],
+    "Virtual Dungeon (Bosses)",  [1, 695, 392],
+    "Dungeon Throne",            [1, 695, 438],
+    "Rain Village",              [4, 695, 412]
 )
-; Legend Stage 1 / 2 / 3 buttons (240 / 275 / 310; SelectStage clicked 270 /
-; 300: stage 3 on its top edge)
-global PT_LEGEND_STAGES := [[290, 240], [290, 275], [290, 310]]
-
-; Raids: name -> {map: point in the raid list, act: act number}
-global RAIDS := Map(
-    "Sacred Planet Act4",       { map: [720, 290], act: 4 },
-    "Ruined City (The Menace)", { map: [720, 390], act: 1 }
+global RAID_WORLDS := Map(
+    "Ant Kingdom (Midnight)",          [0, 720, 235],
+    "Sacred Planet",                   [0, 720, 290],
+    "Strange Town",                    [0, 720, 339],
+    "Ruined City (The Menace)",        [0, 720, 390],
+    "Cursed Festival",                 [0, 720, 440],
+    "Future City (Tyrant's Invasion)", [1, 720, 395],
+    "Storm Hideout",                   [2, 720, 346],
+    "Future City",                     [2, 720, 398],
+    "Nightmare Train",                 [5, 720, 364],
+    "Sand Village",                    [5, 720, 415]
 )
+; Buttons of the stages / acts (the same on both screens). Of the 6th one only the top shows
+; (398-402): clicked there (Stage6Chosen)
+global PT_LEGEND_STAGES := [[290, 240], [290, 275], [290, 310], [290, 344], [290, 379], [290, 400]]
+global PT_STAGE_6_MARK  := [292, 395]    ; light border of the 6th one once chosen, dark before
+global PT_STAGE_6_DOWN  := [290, 388]    ; the 6th one with its list scrolled down
 
 ; Portals (inventory -> portals tab -> search)
 global PORTALS := Map(
@@ -106,7 +119,7 @@ global PORTALS := Map(
 )
 
 global currentActivity := "none"
-global legendStageOrder := 1    ; rotation used by "Legend Stage 1-2-3"
+global legendStageOrder := 1    ; rotation used by "Legend Stage 1-2-3" and "1-2-3-4-5-6"
 global playItem := ""           ; stage started by StartActivity (Play options), "" = none
 
 ; ==============================================================================
@@ -120,12 +133,12 @@ StartActivity(mode) {
     ForgetActivity()
     if RegExMatch(mode, "^(.+) Infinite$", &m)
         return GoToInfinite(m[1], !PlayMatchmaking(playItem := mode))
-    if RegExMatch(mode, "^(Dungeon Throne|Magic Hills) Legend Stage (1-2-3|1|2|3)$", &m) {
-        n := NextLegendStage(m[2])
+    if (RegExMatch(mode, LEGEND_NAME, &m) && LEGEND_WORLDS.Has(m[1])) {
+        n := NextLegendStage(m[2], LegendStages(m[1]))
         playItem := m[1] " Legend Stage " n
         return GoToLegendStage(m[1], n, !PlayMatchmaking(playItem))
     }
-    if RAIDS.Has(mode)
+    if IsObject(ParseRaid(mode))
         return GoToRaid(mode, !PlayMatchmaking(playItem := mode))
     if PORTALS.Has(mode)
         return GoToPortal(mode)
@@ -293,32 +306,54 @@ FindInfiniteStage(stageName) {
     return ""
 }
 
-; Stage to play: "1", "2", "3" or "1-2-3" (rotates 1 -> 2 -> 3 each run)
-NextLegendStage(stage) {
+; Stage to play: a number, or "1-2-3" (rotates 1 -> 2 -> 3 each run; count: stages of the map)
+NextLegendStage(stage, count := 3) {
     global legendStageOrder
-    if (stage != "1-2-3")
+    if IsInteger(stage)
         return Integer(stage)
-    n := legendStageOrder
-    legendStageOrder := (legendStageOrder >= 3) ? 1 : legendStageOrder + 1
+    n := legendStageOrder > count ? 1 : legendStageOrder      ; another map before, with more stages
+    legendStageOrder := (n >= count) ? 1 : n + 1
     return n
 }
 
-; stage: "1", "2", "3" or "1-2-3"
+; A map of a "Select World" list. first: the first one, clicked before a scroll (mouse over the list)
+SelectWorld(place, first) {
+    if place[1] {
+        ClickWait(first[1], first[2], 500)
+        ScrollDown(place[1])
+        Sleep(200)
+    }
+    ClickWait(place[2], place[3], 500)
+}
+
+; Stage / act button n of the map chosen
+SelectWorldStage(n) {
+    pt := PT_LEGEND_STAGES[n]
+    ClickWait(pt[1], pt[2], 1000)
+    if (n < 6 || Stage6Chosen())
+        return
+    AddToLog("Legend Stage 6 not chosen by its top edge: its list scrolled down")
+    ; the mouse is still over that list
+    ScrollDown(3)
+    Sleep(200)
+    ClickWait(PT_STAGE_6_DOWN[1], PT_STAGE_6_DOWN[2], 1000)
+}
+
+Stage6Chosen() {
+    c := SafePixelGetColor(PT_STAGE_6_MARK[1], PT_STAGE_6_MARK[2])
+    return ((c >> 16) & 0xFF) >= 200 && ((c >> 8) & 0xFF) >= 170 && (c & 0xFF) >= 100
+}
+
+; stage: a number, or "1-2-3" (NextLegendStage)
 GoToLegendStage(mapName, stage, solo := true) {
-    n := NextLegendStage(stage)
+    n := NextLegendStage(stage, LegendStages(mapName))
 
     SetActivity(StrReplace(mapName, " ") "Leg" n, "Going To " mapName " LegendStage" n)
     GoToPlayWaitingRoom(3)
     FindWeeklyPopUp()
     ClickWait(PT_LEGEND_TAB[1], PT_LEGEND_TAB[2], 1000)
-    ClickWait(PT_STAGE_LIST[1], PT_STAGE_LIST[2], 500)   ; first world (Magic Hills), mouse over the list
-    place := LEGEND_WORLDS.Has(mapName) ? LEGEND_WORLDS[mapName] : [0, PT_STAGE_LIST[1], PT_STAGE_LIST[2]]
-    if (place[1] > 0) {
-        ScrollDown(place[1])
-        ClickWait(place[2], place[3], 500)
-    }
-    pt := PT_LEGEND_STAGES[n]
-    ClickWait(pt[1], pt[2], 1000)
+    SelectWorld(LEGEND_WORLDS[mapName], PT_STAGE_LIST)
+    SelectWorldStage(n)
     PlaySolo(solo)
 }
 
@@ -326,7 +361,7 @@ GoToLegendStage(mapName, stage, solo := true) {
 ; Raids / Challenges / Infinity Castle
 ; ==============================================================================
 GoToRaid(raidName, solo := true) {
-    raid := RAIDS[raidName]
+    raid := ParseRaid(raidName)
     SetActivity(StrReplace(raidName, " "), "Going To " raidName)
     ClickWait(PT_AREAS[1], PT_AREAS[2], 500)
     ClickWait(PT_RAID_AREA[1], PT_RAID_AREA[2], 1000)
@@ -335,8 +370,8 @@ GoToRaid(raidName, solo := true) {
     HoldKey("a", 5000)
     Sleep(500)
     FindWeeklyPopUp()
-    ClickWait(raid.map[1], raid.map[2], 500)
-    SelectStage(raid.act)
+    SelectWorld(RAID_WORLDS[raid.map], PT_STAGE_LIST)
+    SelectWorldStage(raid.act)
     PlaySolo(solo)
 }
 

@@ -43,8 +43,25 @@ global CODE_ACTIVITIES := ["Dungeon",
     "Sacred Planet Act4", "Ruined City (The Menace)", "Infinity Castle",
     "Misty Village - Day", "Misty Village - Night", "Misty Village - Blood Moon", "Misty Tower",
     "Stadium Climb", "Stadium Fight", "Stadium Survival", "Summer Event",
-    "Shibuya Portal", "Deception Portal", "Cursed Womb", "Artifacts", "Artifacts2"]
-global CODE_ROLES      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty", "Vego", "Carrot", "Magician"]
+    "Shibuya Portal", "Deception Portal", "Cursed Womb", "Artifacts", "Artifacts2",
+    ; 26/12/2026: every Legend Stage and raid
+    "Spirit Invasion Legend Stage 1-2-3-4-5-6", "Spirit Invasion Legend Stage 1", "Spirit Invasion Legend Stage 2", "Spirit Invasion Legend Stage 3", "Spirit Invasion Legend Stage 4", "Spirit Invasion Legend Stage 5", "Spirit Invasion Legend Stage 6",
+    "Space Center Legend Stage 1-2-3", "Space Center Legend Stage 1", "Space Center Legend Stage 2", "Space Center Legend Stage 3",
+    "Fabled Kingdom (Generals) Legend Stage 1-2-3", "Fabled Kingdom (Generals) Legend Stage 1", "Fabled Kingdom (Generals) Legend Stage 2", "Fabled Kingdom (Generals) Legend Stage 3",
+    "Ruined City (Midnight) Legend Stage 1-2-3-4-5-6", "Ruined City (Midnight) Legend Stage 1", "Ruined City (Midnight) Legend Stage 2", "Ruined City (Midnight) Legend Stage 3", "Ruined City (Midnight) Legend Stage 4", "Ruined City (Midnight) Legend Stage 5", "Ruined City (Midnight) Legend Stage 6",
+    "Virtual Dungeon (Bosses) Legend Stage 1-2-3", "Virtual Dungeon (Bosses) Legend Stage 1", "Virtual Dungeon (Bosses) Legend Stage 2", "Virtual Dungeon (Bosses) Legend Stage 3",
+    "Rain Village Legend Stage 1-2-3", "Rain Village Legend Stage 1", "Rain Village Legend Stage 2", "Rain Village Legend Stage 3",
+    "Ant Kingdom (Midnight)",
+    "Sacred Planet Act1", "Sacred Planet Act2", "Sacred Planet Act3", "Sacred Planet Act5",
+    "Strange Town Act1", "Strange Town Act2", "Strange Town Act3", "Strange Town Act4", "Strange Town Act5",
+    "Cursed Festival Act1", "Cursed Festival Act2", "Cursed Festival Act3", "Cursed Festival Act4", "Cursed Festival Act5",
+    "Future City (Tyrant's Invasion) Act1", "Future City (Tyrant's Invasion) Act2", "Future City (Tyrant's Invasion) Act3", "Future City (Tyrant's Invasion) Act4", "Future City (Tyrant's Invasion) Act5",
+    "Storm Hideout Act1", "Storm Hideout Act2", "Storm Hideout Act3", "Storm Hideout Act4", "Storm Hideout Act5",
+    "Future City",
+    "Nightmare Train",
+    "Sand Village"]
+global CODE_ROLES      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty", "Vego", "Carrot", "Magician", "Griffin", "Chrollo"]      ; full: 16 at most (c.Pick(…, 16)), one more needs another CODE_SEED
+global CODE_STEAL      := ["None", "1", "2", "3", "4", "5", "6"]
 global CODE_TARGETS    := ["First", "Flying", "Strongest", "Closest", "Last", "Farthest", "Weakest", "Shields", "Spitters", "Bombers", "Wall Breakers"]
 global CODE_FORMS      := ["Atk", "Boss", "Def"]
 global CODE_ADAPT      := ["Divine Wings", "Heavenly Force", "AdaptedSlash"]
@@ -234,6 +251,8 @@ PresetCodeWalk(c, cfg) {
         buffers += u["Enabled"] && u["Option"] = "Buffer"
     if (buffers >= 2)                            ; the same: 0 (an older code) = the curse of the first one
         cfg.BuffCurse2 := c.Flag(Round(cfg.BuffCurse2, 2) != Round(cfg.BuffCurse, 2), 2) ? CodeCurse(c, cfg.BuffCurse2) : cfg.BuffCurse
+    if roles.Has("Chrollo")                      ; (no older code has him)
+        cfg.ChrolloSlot := c.Pick(cfg.ChrolloSlot, CODE_STEAL, 8)
 }
 
 ; A SPA curse (%), the usual ones shorter
@@ -363,7 +382,7 @@ CodeOrderFrom(rank) {
 CodeSettings(from) {
     cfg := {}
     for name in ["Mode", "AutoAbility", "DoQuests", "DoChallenges", "PriorityUpgrade", "UpgradeEqually", "FarmsApart",
-                 "MegumiForm", "MegumiAdapt1", "MegumiAdapt2", "MegumiAdapt3", "BuffCurse", "BuffCurse2", "ReplayDungeon", "BuyKeys",
+                 "MegumiForm", "MegumiAdapt1", "MegumiAdapt2", "MegumiAdapt3", "ChrolloSlot", "BuffCurse", "BuffCurse2", "ReplayDungeon", "BuyKeys",
                  "StopAt2HP", "StopAt2HPMap", "NoKeysMap", "SurvivalHostKeys", "SurvivalNoKeys", "SurvivalSearchSec",
                  "SurvivalWaitFull", "SurvivalBoosts", "SurvivalBuyCandy", "StadiumUnitsAt", "StadiumTimeStop", "InfiniteLeave", "InfiniteLeaveWave"]
         cfg.%name% := from.%name%

@@ -284,8 +284,9 @@ MaxTagSeen(dx := 0, dy := 0, shot := true) {
 ; (just placed: Rukia.ahk decides which ones are in the chain), nor a Megumi (he
 ; leaves: ReplaceMegumi must follow), whose ability waits while Mahoraga is here.
 ; Vego and Carrot: their ability is the fusion (Fusion.ahk). Magician: his gums (Gums.ahk).
+; Griffin: Sacrifice, and the Buffers he eats (Griffin.ahk). Chrollo: his bookmark (Chrollo.ahk).
 UseAbilityIfOff(option := "", coord := "") {
-    if (option = "Enel" || option = "Buffer" || option = "Megumin" || option = "Vego" || option = "Carrot" || option = "Magician")
+    if (option = "Enel" || option = "Buffer" || option = "Megumin" || option = "Vego" || option = "Carrot" || option = "Magician" || option = "Griffin" || option = "Food" || option = "Chrollo")
         return false
     if (option = "Megumi" && (!IsObject(coord) || !MegumiMayCast()))
         return false
@@ -380,6 +381,11 @@ UpgradeUnitsByPriority() {
     AddToLog("Beginning prioritized unit upgrades.")
 
     for group in GroupBySlotPriority(successfulCoordinates) {
+        ChrolloTurn(group[1].slot)                     ; his turn, or the one of the slot he steals (Chrollo.ahk)
+        if (UnitOption(group[1]) = "Griffin") {        ; fed, not upgraded (Griffin.ahk)
+            GriffinTurn()
+            continue
+        }
         if AppConfig.UpgradeEqually {
             MaxingSlot(group)
             continue
@@ -482,24 +488,32 @@ UnitEvents() {
     MegumiTick()             ; Megumi gone: placed again (Megumi.ahk)
     FusionTick()             ; a Vego and a Carrot maxed: one unit (Fusion.ahk)
     GumTick()                ; Magician's gums that are not on the path yet (Gums.ahk)
+    GriffinTick()            ; Griffin: his Buffers (Griffin.ahk)
+    ChrolloTick()            ; Chrollo: the unit he steals, placed again (Chrollo.ahk)
 }
 
 ; Nothing left to upgrade: keep skipping / picking cards until the match ends
 WaitForMatchEnd() {
-    loop {
-        EndMatchIfOver()
-        Reconnect()
-        CheckScheduledTasks()
-        UnitEvents()
-        ClickPoint(PT_NEXT)
-        loop 5 {
-            Sleep(200)
-            StadiumWallTick()                  ; Stadium: a fallen wall seen at once
-        }
-        if cardSelectorOpened()
-            cardSelector()
-        CheckUpgradeMahoraga()
+    GriffinTurn()
+    ChrolloTurn()
+    loop
+        IdleStep()
+}
+
+; A second without upgrades
+IdleStep() {
+    EndMatchIfOver()
+    Reconnect()
+    CheckScheduledTasks()
+    UnitEvents()
+    ClickPoint(PT_NEXT)
+    loop 5 {
+        Sleep(200)
+        StadiumWallTick()                      ; Stadium: a fallen wall seen at once
     }
+    if cardSelectorOpened()
+        cardSelector()
+    CheckUpgradeMahoraga()
 }
 
 ; No priority order: upgrade every unit a bit, in turn, until all are maxed
@@ -507,6 +521,7 @@ WaitForMatchEnd() {
 ; and nothing else knew they were still on the map)
 UpgradeUnitsRoundRobin() {
     AddToLog("Beginning unit upgrades.")
+    ChrolloTurn()                                  ; first: no yen lost on the unit he eats
     left := successfulCoordinates.Clone(), i := 1
     while left.Length {
         if (i > left.Length)
@@ -519,6 +534,8 @@ UpgradeUnitsRoundRobin() {
             continue
         }
         if (coord.HasOwnProp("hiddenNext") && A_TickCount < coord.hiddenNext) {
+            if (left.Length = 1)                   ; only this one left, and it can't be opened
+                GriffinTurn()
             Sleep(100)
             i++
         } else {
@@ -612,8 +629,9 @@ PlacedUnitAt(x, y) {
     return 0
 }
 
-; Option of a placed unit: its slot's, but the unit made by a fusion is a normal one
-UnitOption(unit) => unit.HasOwnProp("fused") ? "Other" : SlotSettings(unit.slot).option
+; Option of a placed unit: its slot's, but the unit made by a fusion is a normal one, and a
+; Buffer for Griffin is only food
+UnitOption(unit) => unit.HasOwnProp("fused") ? "Other" : unit.HasOwnProp("food") ? "Food" : SlotSettings(unit.slot).option
 
 ; PanelWrongUnit() for a placed unit: the one made by a fusion has not its slot's name
 WrongUnitOpened(unit, strict := false) => !unit.HasOwnProp("fused") && PanelWrongUnit(unit.slot, strict)
@@ -703,12 +721,21 @@ global KEEP_YEN_LAG     := 300      ; ms after the new level: the yen are right,
 global KEEP_BLIND_TIME  := 10000    ; a unit whose price or yen can't be read (a text over them) for this long (ms)...
 global KEEP_BLIND_TIMES := 4        ; ...and this many times in a row: R as before
 global KEEP_HOLD_MAX    := 300000   ; a unit held back for this long (ms) with enough yen for its upgrade alone: bought anyway, never stuck
+global KEEP_FAR         := 10       ; yen left for this many times the price: the next levels of the visit without reading again (26/12/2026: "so slow upgrading")
 global keepBlindShots   := 0
 MayUpgrade(unit, &last) {
     global wallKeepTold, keepBlindShots
     static nobody := {}
     if (!isAccessible || !(keep := WallYenKept()))
         return true
+    if (last && last.free > 0) {
+        ; only the new level is waited for: maxed, the visit ends
+        WaitUntil(() => MaxSeen() || ReadUnitLevel() > last.level, KEEP_YEN_LAG, 20)
+        if MaxSeen()
+            return false
+        last.level := Max(last.level, ReadUnitLevel()), last.free--
+        return true
+    }
     who := unit || nobody, start := A_TickCount, changed := last ? 0 : start
     if !who.HasOwnProp("keepBlind")
         who.keepBlind := 0, who.keepBlindAt := 0, who.heldAt := 0
@@ -725,7 +752,7 @@ MayUpgrade(unit, &last) {
             again := yen < 0 ? -1 : YenSeen()
             if (again >= yen && again >= 0 && (again >= cost || UpgradeAffordable() != 1)      ; (bright with less than the price: misread)
                 && (!last || again < last.yen || A_TickCount - changed >= KEEP_YEN_LAG)) {
-                last := { cost: cost, level: level, yen: again }, who.keepBlind := 0
+                last := { cost: cost, level: level, yen: again, free: again - keep >= KEEP_FAR * cost ? UPGRADES_PER_VISIT - 1 : 0 }, who.keepBlind := 0
                 who.heldAt := again < cost || again - cost >= keep ? 0 : who.heldAt || A_TickCount
                 if (who.heldAt && A_TickCount - who.heldAt >= KEEP_HOLD_MAX) {
                     WallLog("upgrade held back for " KEEP_HOLD_MAX // 60000 " min: bought without keeping the price of a wall")

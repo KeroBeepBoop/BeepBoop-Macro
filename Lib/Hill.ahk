@@ -103,7 +103,7 @@ NextHillSpot(slot, home) {
             d := Sqrt((spot.x - home[1]) ** 2 + (spot.y - home[2]) ** 2) + Max(0, HILL_GOOD_DEEP - spot.deep) * HILL_SHALLOW_PX
             if (best && d >= bestD)
                 continue
-            if (NearOtherUnit(spot.x, spot.y, gap) || TooCloseToBigUnit(spot.x, spot.y) || HillRefusedNear(spot.x, spot.y) || OnGum(spot.x, spot.y))
+            if (NearOtherUnit(spot.x, spot.y, gap) || TooCloseToBigUnit(spot.x, spot.y) || HillRefusedNear(spot.x, spot.y) || OnGum(spot.x, spot.y) || InGriffinZone(spot.x, spot.y))
                 continue
             best := spot, bestD := d
         }

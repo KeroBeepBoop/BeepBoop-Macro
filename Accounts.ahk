@@ -53,7 +53,6 @@ global SLOW_S      := 90                ; an order not read after this: somethin
 global MACRO_CLOSED := "Its macro is closed.", WINDOW_CLOSED := "Its window is closed: the macro cannot play."
 global NEXT_DESKTOP_MS := 45000         ; Start All: a desktop that opens takes the PC for a while
 global MACRO_WAIT_S := 180              ; Start All: then its macro has this long to open (FIRST_S the first time)
-global REST_FREE_MS := 15000            ; nobody plays for so long: the desktops that waited for it close
 global STATE_GREEN := "9ECE6A", STATE_BLUE := "7AA2F7", STATE_ORANGE := "E0AF68", STATE_RED := "F7768E", STATE_GRAY := "6B7394"
 global ui := { win: 0, logoColor: LOGO_COLORS[Random(1, LOGO_COLORS.Length)] }      ; Popup.ahk, Look.ahk
 global panel := { p: 0, rows: [], memory: 0, link: 0, remote: 0 }
@@ -312,7 +311,9 @@ AccountState(a, sessions) {
         return waiting && !slow ? S("Opening its desktop...", STATE_BLUE, , "Show") : S(WINDOW_CLOSED, STATE_ORANGE, "start", "Open")
     if MinimizedBlind(a)
         return S("Minimized: the macro sees nothing. Press Show, then Hide.", STATE_ORANGE, , "Show")
-    m := MacroState(a.folder, desk.id)
+    m := MacroState(a.folder, desk.id), rests := Waits(a) && !(waiting && waiting.what = "start")
+    if (rests && !m.running)
+        return S("Stopped. Its desktop closes when the others have stopped.", STATE_GRAY, "start", "Show")
     if !m.open {
         if m.alive
             return S("Its macro does not answer.", STATE_ORANGE, , "Show")
@@ -333,8 +334,6 @@ AccountState(a, sessions) {
         return waiting.what = "stop" ? S("Stopping...", STATE_BLUE, , "Show") : S("Starting...", STATE_BLUE, "stop", "Show")
     if m.running
         return S("Running - " m.text, STATE_GREEN, "stop", "Show")
-    if a.restAt
-        return S("Stopped. Its desktop closes when the others have stopped.", STATE_GRAY, "start", "Show")
     if (m.note ~= "^First")
         return S(m.note, STATE_ORANGE, , "Show")
     if (m.note != "")
@@ -413,6 +412,8 @@ SessionOf(a, sessions := 0) {
 }
 
 StartAccount(a, ask := true) {
+    if WindowWaits(a)
+        TellWindow(a, false)
     a.closeAt := a.restAt := 0
     Forget(startQueue, a)
     if !DesktopActive(a) {
@@ -431,6 +432,8 @@ StartAccount(a, ask := true) {
 StopAccount(a, now := false) {
     Forget(startQueue, a)
     if (!now && (others := RobloxBesides(a.user, Resting())) != "") {
+        if TellWindow(a, true)
+            return
         SendOrder(a.folder, "stop", a.user, "Rest=1")
         a.restAt := A_TickCount, a.freeAt := 0
         AddToLog(a.name ": stop, its desktop stays open: Roblox is open in " others)
@@ -441,11 +444,23 @@ StopAccount(a, now := false) {
     AddToLog(a.name ": stop, close its desktop")
 }
 
+; To its window, which then does the waiting. false: not there, or an old one
+TellWindow(a, waits) {
+    if !(hwnd := OwnWindow(a) ? WindowOf(a) : 0)
+        return false
+    try return SendMessage(WM_LATER, waits, 0, , hwnd, , , , 2000) = 1
+    return false
+}
+
+WindowWaits(a) => (hwnd := OwnWindow(a) ? WindowOf(a) : 0) && DllCall("GetPropW", "Ptr", hwnd, "Str", WAITS_PROP, "Ptr") != 0
+
+Waits(a) => a.restAt || WindowWaits(a)
+
 ; The accounts whose desktop only waits for the others
 Resting() {
     list := Map()
     for a in accounts
-        if a.restAt
+        if Waits(a)
             list[StrLower(a.user)] := true
     return list
 }
@@ -565,11 +580,13 @@ CloseAccount(a) {
             AddToLog(a.name ": closed by Windows: " (SignOutAsAdmin(a.user) ? "asked" : "no"))
         return
     }
-    others := RobloxBesides(a.user, Resting())
-    if (Popup("Close the desktop of " a.name "?`n`nIts macro, Roblox and all that is open in it are closed."
-        . (others = "" ? "" : "`n`nRoblox crashes when a desktop closes: it would close too in " others ". Stop does it without that."), PANEL_TITLE, 0x134) != "Yes")
+    others := RobloxBesides(a.user, Resting()), again := Waits(a)
+    if (Popup(others != "" && !again
+        ? "Close the desktop of " a.name "?`n`nIts macro and Roblox close now. The desktop itself closes when " others " has stopped: now, Roblox would crash there."
+        : "Close the desktop of " a.name " now?`n`nIts macro, Roblox and all that is open in it are closed."
+        . (others = "" ? "" : "`n`nRoblox would crash in " others ". Left alone, it closes by itself when they have stopped."), PANEL_TITLE, 0x134) != "Yes")
         return
-    StopAccount(a, true)
+    StopAccount(a, others = "" || again)
 }
 
 RenameAccount(a) {

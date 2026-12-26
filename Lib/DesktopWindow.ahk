@@ -551,17 +551,29 @@ KeysToDesktop(wParam, lParam, msg, hwnd) {
 OnSysCommand(wParam, lParam, msg, hwnd) {
     if (!win || hwnd != win.Hwnd || (wParam & 0xFFF0) != 0xF020)       ; SC_MINIMIZE
         return
-    if !now.hidden {
-        win.GetPos(&x, &y)
-        now.x := x, now.y := y, now.hidden := true
-        KeepOut()
-        far := SysGet(76) + SysGet(78) + 200                           ; right of all the screens
-        active := WinActive(hwnd)                                      ; not when the Accounts window hides it
-        DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", 1, "Int", far, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x11)
-        if active
-            SetTimer(FocusNextWindow, -10)
-    }
+    GoOffScreen()
     return 0
+}
+
+GoOffScreen() {
+    if now.hidden
+        return
+    win.GetPos(&x, &y)
+    now.x := x, now.y := y, now.hidden := true
+    KeepOut()
+    far := SysGet(76) + SysGet(78) + 200                               ; right of all the screens
+    active := WinActive(win.Hwnd)                                      ; not when the Accounts window hides it
+    DllCall("SetWindowPos", "Ptr", win.Hwnd, "Ptr", 1, "Int", far, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x11)
+    if active
+        SetTimer(FocusNextWindow, -10)
+}
+
+; Its button in the taskbar
+TaskbarButton(there) {
+    try {
+        bars := ComObject("{56FDF344-FD6D-11D0-958A-006097C9A090}", "{56FDF342-FD6D-11D0-958A-006097C9A090}")      ; ITaskbarList
+        ComCall(3, bars), ComCall(there ? 4 : 5, bars, "Ptr", win.Hwnd)                                            ; HrInit, AddTab / DeleteTab
+    }
 }
 
 ShowWindow() {

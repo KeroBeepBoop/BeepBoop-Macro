@@ -283,7 +283,7 @@ BuildUnitsTab(g) {
         BindList(g, "x1120 y" y " w122", UNIT_TARGETS,      ["Units", slot, "Target"])
     }
 
-    SectionTitle(g, "x832 y352 w410 h18", "Upgrade Priority Order")
+    SectionTitle(g, "x832 y352 w210 h18", "Upgrade Priority Order")
     BindCheck(g, "x832 y374 w160 h22",  "Use Priority Order",       "PriorityUpgrade")
     BindCheck(g, "x1006 y374 w190 h22", "Upgrade Equally (1 by 1)", "UpgradeEqually")
     loop 6 {
@@ -292,6 +292,9 @@ BuildUnitsTab(g) {
         g.Add("Text", "x" x " y" (y + 3) " w42 h20", A_Index ". Slot:")
         BindList(g, "x" (x + 44) " y" y " w75", ["1", "2", "3", "4", "5", "6"], ["UpgradeOrder", A_Index], true)
     }
+
+    ui.chrolloBox := [g.Add("Text", "x1048 y352 w118 h18", "Chrollo steals slot:"),
+        BindList(g, "x1168 y348 w74", STEAL_SLOTS, "ChrolloSlot")]        ; Chrollo.ahk
 
     ; Options of one kind of unit: only when that unit is in a slot switched on (user 25/12/2026)
     ui.megumiBox := [SectionTitle(g, "x832 y476 w410 h18", "Megumi / Mahoraga Form && Adaptation"),
@@ -330,6 +333,8 @@ ShowUnitOptions(*) {
         return
     megumi := SlotsOf("Megumi").Length > 0, buffers := SlotsOf("Buffer"), y := megumi ? 558 : 476
     SetVisible(ui.farmsApart, SlotsOf("Farm").Length > 0)
+    for ctrl in ui.chrolloBox
+        SetVisible(ctrl, SlotsOf("Chrollo").Length > 0)
     for ctrl in ui.megumiBox
         SetVisible(ctrl, megumi)
     ui.bufferTitle.Move(, y), SetVisible(ui.bufferTitle, buffers.Length > 0)
@@ -433,7 +438,7 @@ BuildDungeonTab(g) {
             . "Candy Buckets are these boosts: 50,000 tickets for 100, bought during the vote."))
 
     ; --- Play options (21/12/2026): Matchmaking / Replay for each stage of the
-    ; main activity (Settings.ahk, PlayItemsOf). 3 rows at most (Legend Stage
+    ; main activity (Settings.ahk, PlayItemsOf). 6 rows at most (Legend Stage
     ; 1, 2, 3), filled by FillPlayView with the stages of the main activity.
     play := ui.dungeonViews["Play"] := []
     ui.playTitle := SectionTitle(g, "x832 y108 w410 h20", "Play Options")
@@ -442,7 +447,7 @@ BuildDungeonTab(g) {
         g.Add("Text", "x1040 y136 w100 h18", "Matchmaking"),
         g.Add("Text", "x1160 y136 w80 h18", "Replay"))
     SetFont(g)
-    loop 3 {
+    loop 6 {
         y := 158 + (A_Index - 1) * 30
         row := { item: "",
                  label: g.Add("Text", "x832 y" (y + 3) " w200 h20", ""),
@@ -966,13 +971,14 @@ AddActivityPicker(g, y, catX, catW, subX, subW, path, dungeonView := "") {
     picker := {
         category: g.Add("DropDownList", "x" catX " y" y " w" catW, ACTIVITY_CATEGORIES),
         activity: g.Add("DropDownList", "x" subX " y" y " w" subW, ["Dungeon"]),
-        stage: g.Add("DropDownList", "x1191 y" y " w50", STAGE_CHOICES),
+        stage: g.Add("DropDownList", "x1191 y" y " w50", ["All"]),
         subX: subX, narrowW: subW, wideW: subW + 54,
         items: [], hasActivity: false, hasStage: false,
         path: path, dungeonView: dungeonView
     }
+    SendMessage(0x160, 230, 0, picker.activity)       ; CB_SETDROPPEDWIDTH: the open list shows the long names whole
     picker.category.OnEvent("Change", (*) => (FillActivityPicker(picker), SaveActivityPicker(picker)))
-    picker.activity.OnEvent("Change", (*) => SaveActivityPicker(picker))
+    picker.activity.OnEvent("Change", (*) => (FillStagePicker(picker, picker.stage.Text), SaveActivityPicker(picker)))
     picker.stage.OnEvent("Change", (*) => SaveActivityPicker(picker))
     ui.pickers.Push(picker)
     AddSync(() => ShowActivityInPicker(picker))
@@ -995,7 +1001,12 @@ FillActivityPicker(picker, activity := "", stage := "") {
     if !ChooseText(picker.activity, picker.items, activity)
         picker.activity.Choose(1)
 
-    stages := StageChoicesOf(category)
+    FillStagePicker(picker, stage)
+}
+
+; The stages of the activity chosen (some raids have only one: no list)
+FillStagePicker(picker, stage := "") {
+    stages := StageChoicesOf(picker.category.Text, picker.activity.Text)
     picker.hasStage := IsObject(stages)
     picker.hasActivity := picker.items.Length > 1
     if picker.hasActivity
@@ -1065,7 +1076,7 @@ ActivityView() {
 ; Play options view <- the stages of the main activity (rows not needed: hidden)
 FillPlayView() {
     items := PlayItemsOf(AppConfig.Mode)
-    ui.playTitle.Text := "Play Options: " RegExReplace(AppConfig.Mode, " Legend Stage (1-2-3|1|2|3)$", " Legend Stages")
+    ui.playTitle.Text := "Play Options: " RegExReplace(AppConfig.Mode, " Legend Stage [-\d]+$", " Legend Stages")
     for i, row in ui.playRows {
         has := i <= items.Length
         row.item := has ? items[i][1] : ""
@@ -1080,12 +1091,13 @@ FillPlayView() {
     infinite := RegExMatch(AppConfig.Mode, " Infinite$") > 0
     for ctrl in ui.playLeave
         SetVisible(ctrl, infinite)
+    ui.playHelp.Move(, 254 + Max(0, items.Length - 3) * 30)
     ui.playHelp.Text := "Find Match: matchmaking with other players. Off: Play Here (solo).`n"
         . "Replay: at the end of the match, play again right away (Replay, or Find Match). "
         . "Off: back to the lobby, then the activity is started again from there."
         . (infinite ? "`nLeave at wave: back to the lobby when that wave starts, then the infinite is started again. "
         . "Unchecked: it is played until it is lost. The infinites of the quests are left at wave 40." : "")
-        . (InStr(AppConfig.Mode, "Legend Stage 1-2-3") ? "`nStage 1-2-3: back to the lobby after each match, "
+        . (InStr(AppConfig.Mode, "Legend Stage 1-2-3") ? "`nStage All: back to the lobby after each match, "
         . "to go to the next stage (Replay not used)." : "")
 }
 

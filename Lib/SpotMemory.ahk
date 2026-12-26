@@ -74,7 +74,7 @@ SpotKeyOnDisk(key) => SubStr(key, 1, 7) != "Normal "
 SpotOption(option) => option = "Farm" && AppConfig.FarmsApart ? "Farm corner" : option = "Vego" ? "Vego middle" : option
 
 ; Units of the same kind can take each other's spots: same size, same sort of place
-SpotKind(opt) => opt = "Carrot" ? "Hill" : opt = "Hill" || opt = "Fat" || opt = "Farm" || opt = "Farm corner" ? opt : "unit"
+SpotKind(opt) => opt = "Carrot" ? "Hill" : opt = "Hill" || opt = "Fat" || opt = "Farm" || opt = "Farm corner" || opt = "Griffin" ? opt : "unit"
 
 ; Start of the placements: home = the units' start point.
 ; sources: what is known of this map (SpotSource), left: the spots of each slot, in the order
@@ -168,8 +168,9 @@ ListKnownSpots() {
 
 SpotListId(slot, opt) => slot "|" opt
 
-; Another player is in the match: known by the way it was started, else seen on the minimap
-PlaysWithOthers() => (InStadiumMatch() ? stadiumJoins : lastStartSolo != "" && !lastStartSolo) || OthersOnMinimap()
+; Another player is in the match: read in the vote box (VoteCount.ahk), else known by the way it
+; was started, or seen on the minimap
+PlaysWithOthers() => (votePlayers ? votePlayers > 1 : InStadiumMatch() ? stadiumJoins : lastStartSolo != "" && !lastStartSolo) || OthersOnMinimap()
 
 ; Other players' arrows and units: blue. No unit selected then: its range is blue too
 OthersOnMinimap(dx := 0, dy := 0, shot := true) {
@@ -200,6 +201,8 @@ NextRememberedSpot(slot, option, group := 0) {
 
 KnownSpotFree(spot, option, group) {
     x := spot.x, y := spot.y
+    if (option = "Griffin")                     ; far from the others (Griffin.ahk)
+        return !spot.source.off && GriffinSpotOk(x, y)
     if (spot.source.off || !UnitSpotOk(x, y, IsHillOption(option) ? HILL_BOUNDS : LOTUS_BOUNDS) || CoordAlreadyTested(x, y)
         || TooCloseToBigUnit(x, y) || NearOtherUnit(x, y, Floor(SPOT_ROOM * UnitGap())))
         return false

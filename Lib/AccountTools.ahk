@@ -130,6 +130,12 @@ OwnWindow(a) => a.rdp = "" || a.own = 1
 ; Title of the window that shows its desktop, when it is ours (AccountWindow.ahk)
 OwnWindowTitle(user) => "BeepBoop Desktop - " user
 
+; To that window (1): stop, its desktop closes once the others have stopped; (0):
+; it stays. It answers 1; one opened before 25/12/2026 does not know it
+global WM_LATER := 0x8002
+global WAITS_PROP := "BeepBoopWaits"         ; on that window meanwhile
+global REST_FREE_MS := 15000                 ; nobody plays for so long: the desktops that waited for it close
+
 ; Window of that class with this title (start: that begins with it), 0 = none
 FindWindow(class_, title, start := false) {
     for hwnd in WinGetList("ahk_class " class_) {

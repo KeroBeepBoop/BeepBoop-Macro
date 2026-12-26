@@ -69,6 +69,8 @@ Leave the role on Other for a normal unit. These units need their own role:
 | Enel | Uses Sky Ark |
 | Vego and Carrot | One slot each. They are fused when both are maxed. Carrot goes on a hill. |
 | Magician | Puts his gums on the path |
+| Griffin | Placed alone, then fed with your Buffers until he is reborn |
+| Chrollo | For Lucil. He steals the ability of the slot you choose in "Chrollo steals slot", on the same tab. |
 
 "Farms far away" keeps your farms away from the other units. With "Use Priority Order", units are upgraded in the order you set below it.
 

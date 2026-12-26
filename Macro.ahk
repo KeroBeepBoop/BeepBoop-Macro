@@ -14,9 +14,9 @@
 ; ==============================================================================
 
 #Requires AutoHotkey v2.0
-#SingleInstance Force
+#SingleInstance Off        ; only one all the same: OnlyThisMacro(), below
 
-global MACRO_VERSION := "v2.6"  ; shown in the title bar of the macro
+global MACRO_VERSION := "v2.7"  ; shown in the title bar of the macro
 
 SendMode("Event")
 SetWorkingDir(A_ScriptDir)
@@ -52,6 +52,7 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\Tasks.ahk
 #Include %A_ScriptDir%\Lib\Navigation.ahk
 #Include %A_ScriptDir%\Lib\Match.ahk
+#Include %A_ScriptDir%\Lib\VoteCount.ahk     ; players in the match, read in the Vote start box
 #Include %A_ScriptDir%\Lib\Stadium.ahk
 #Include %A_ScriptDir%\Lib\StadiumWalls.ahk
 #Include %A_ScriptDir%\Lib\SurvivalWaves.ahk   ; Survival: wave reached, boosts at the best one
@@ -67,6 +68,8 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\Megumi.ahk        ; option Megumi: Mahoraga, Megumi placed again
 #Include %A_ScriptDir%\Lib\Fusion.ahk        ; options Vego and Carrot: next to each other, then one unit
 #Include %A_ScriptDir%\Lib\Gums.ahk          ; option Magician (Hisoka): his gums on the path
+#Include %A_ScriptDir%\Lib\Griffin.ahk       ; option Griffin (Griffith): fed with Buffers until he is reborn
+#Include %A_ScriptDir%\Lib\Chrollo.ahk       ; option Chrollo: steals the passive of a unit, placed again after
 #Include %A_ScriptDir%\Lib\TimeStop.ahk      ; Heaven's Stadium: the time stop charm
 #Include %A_ScriptDir%\Lib\Buffer.ahk
 #Include %A_ScriptDir%\Lib\Rukia.ahk
@@ -79,11 +82,13 @@ global isRunning := false
 global modeOverride := ""        ; activity used instead of the UI one (e.g. low HP in dungeon)
 global boundHotkeys := Map()
 
+OnlyThisMacro()                  ; the ones opened before are closed, all of them (Lib/Core.ahk)
 InitSettings()
 LoadRemoteSettings()             ; Discord "Send with" (Lib/Remote.ahk), shown by the System tab
 LoadPlaylist()                   ; shown by the Main tab
 LoadAccount()                    ; its name, in the title bar
 LogFileHeader()
+CheckScreenScale()               ; not 100 %: only an error message, the macro does not open (Lib/Core.ahk)
 BuildGui()
 BindAllHotkeys()
 InitRemote()

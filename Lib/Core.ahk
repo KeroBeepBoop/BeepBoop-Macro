@@ -795,11 +795,16 @@ RobloxGeometryText(hwnd) {
     return text " - Roblox refuses this size: the game UI is drawn at another scale and the pictures may not match."
 }
 
+; Pictures of things known to work, about 2 out of 3 of the forced ones: only taken with
+; DEBUG_CAPTURES on (user 26/12/2026: "limite les screenshots plus très utiles").
+; Left: the start and the end of the walls, what goes wrong, what was never seen yet.
+global ROUTINE_CAPTURE := "^(?:Stadium(?:Cannon|Gummy|CannonTurn|GummyTurn|MineTurn|Boosts|Deep)|KnownSpotRefused|SurvivalPortal_\w+|Gum(?:InHand|Placed)|Fusion(?:Before|Done)|Griffin(?:Panel|Before|After|Fed)|Chrollo(?:Before|Pick|After))$"
+
 ; Takes a picture of the Roblox client area into the Debug folder (or one of
 ; its subfolders). Returns the path ("" = none: DEBUG_CAPTURES off, unless
 ; forced, as the Snapshot button).
 SaveDebugCapture(label, subDir := "", force := false) {
-    if (!DEBUG_CAPTURES && !force)
+    if (!DEBUG_CAPTURES && (!force || RegExMatch(label, ROUTINE_CAPTURE)))
         return ""
     if !(hwnd := RobloxHwnd()) || !SafeWinGetClientPos(&x, &y, &w, &h, hwnd)
         return ""
@@ -815,7 +820,7 @@ SaveDebugCapture(label, subDir := "", force := false) {
 ; Snapshots and the other pictures are never touched.
 global STADIUM_CAPTURES_KEPT := 300
 global CAPTURES_TRIM_MAX     := 15
-global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey)_(\d{8}_\d{6}_\d{3})\.png$"
+global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey)_(\d{8}_\d{6}_\d{3})\.png$"
 
 OldStadiumCaptures(dir, kept, most) {
     list := "", count := 0, old := []
@@ -851,6 +856,78 @@ CaptureRectPng(x, y, w, h, path) {
     return ok
 }
 
+; One macro at a time (26/12/2026), instead of #SingleInstance Force: it closes one macro at
+; most, and none that opens at the same moment; the icon opened 4 times in 10 s on a busy PC left 4 of them,
+; 3 hidden under the last one. They came back in front at each click on Roblox (user: "when I
+; click on roblox the system tab opens") and could take F2. The last one opened stays, closes
+; all the others, and only then reads the settings. They save theirs when they close: one by
+; one, the oldest first, so those of the last one used are kept.
+global REPLACED_PROP := "BeepBoopReplaced"
+OnlyThisMacro() {
+    me := DllCall("GetCurrentProcessId", "UInt"), mine := ProcessBirth(me), old := []
+    before := DetectHiddenWindows(true)
+    for hwnd in WinGetList("ahk_class AutoHotkey") {
+        try {
+            if (hwnd = A_ScriptHwnd || InStr(WinGetTitle(hwnd), A_ScriptFullPath " - AutoHotkey") != 1)
+                continue
+            pid := WinGetPID(hwnd), birth := ProcessBirth(pid)
+        } catch
+            continue                                       ; closed meanwhile
+        if (birth > mine || (birth = mine && pid > me))
+            ExitApp()                                      ; opened after this one: that one stays
+        at := 1
+        while (at <= old.Length && (old[at].birth < birth || (old[at].birth = birth && old[at].pid < pid)))
+            at += 1
+        old.InsertAt(at, { hwnd: hwnd, pid: pid, birth: birth })
+    }
+    for one in old {
+        DllCall("SetPropW", "Ptr", one.hwnd, "Str", REPLACED_PROP, "Ptr", 1)      ; RemoteOnExit
+        try PostMessage(0x111, 65307, 0, , one.hwnd)       ; "Exit" of its tray menu: it saves its settings
+        if ProcessWaitClose(one.pid, 3)                    ; still there: stuck
+            try ProcessClose(one.pid), ProcessWaitClose(one.pid, 2)
+    }
+    DetectHiddenWindows(before)
+}
+
+; When a process was opened (0: not known)
+ProcessBirth(pid) {
+    birth := 0
+    if (h := DllCall("OpenProcess", "UInt", 0x1000, "Int", false, "UInt", pid, "Ptr")) {
+        DllCall("GetProcessTimes", "Ptr", h, "Int64*", &birth, "Int64*", &x := 0, "Int64*", &y := 0, "Int64*", &z := 0)
+        DllCall("CloseHandle", "Ptr", h)
+    }
+    return birth
+}
+
+; Display scale of Windows, in %: of the screen the macro is on, else of the main one
+; (A_ScreenDPI, as it was when the macro opened). Another than 100 on either of them
+; and the picture of Roblox and the clicks no longer have their size.
+ScreenScale() {
+    before := 0, dpi := 0
+    try {
+        before := DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")      ; else Windows answers with the main screen
+        screen := DllCall("MonitorFromWindow", "Ptr", ui.win ? ui.win.Hwnd : 0, "UInt", ui.win ? 2 : 1, "Ptr")      ; its screen, 1: the main one
+        DllCall("Shcore\GetDpiForMonitor", "Ptr", screen, "Int", 0, "UInt*", &dpi, "UInt*", &dpiY := 0)
+    }
+    if before
+        DllCall("SetThreadDpiAwarenessContext", "Ptr", before, "Ptr")
+    return Round((dpi && dpi != 96 ? dpi : A_ScreenDPI) / 96 * 100)
+}
+
+; When the macro opens, before its window (user 26/12/2026: "dont open the macro app if its
+; not 100 scale only put the error"). The desktops of the accounts are always at 100 %.
+CheckScreenScale() {
+    if ((scale := ScreenScale()) = 100)
+        return
+    LogToFile("Windows display scale is " scale "%: the macro did not open, it only works at 100%.")
+    if (Popup("The macro can't open: your Windows display scale is " scale "%. It only works at 100%.`n`n"
+        . "Set Scale to 100% in Windows Settings > System > Display, then open the macro again. "
+        . "Already at 100%? Sign out of Windows and sign in again.`n`nOpen these settings now?",
+        "BeepBoop Macro - Display scale", 0x14) = "Yes")
+        try Run("ms-settings:display")
+    ExitApp()
+}
+
 ; A detection check failed although the player says the game is in the right
 ; place: finds out why and says what to do (log + returned text).
 DiagnoseDetection(label, pattern, region) {
@@ -858,8 +935,8 @@ DiagnoseDetection(label, pattern, region) {
     if !(hwnd := RobloxHwnd())
         return "Roblox window not found."
     lines.Push(RobloxGeometryText(hwnd))
-    if (A_ScreenDPI != 96)
-        lines.Push("Windows display scale is " Round(A_ScreenDPI / 96 * 100) "%: set it to 100%.")
+    if ((scale := ScreenScale()) != 100)
+        lines.Push("Windows display scale is " scale "%: set it to 100%.")
 
     tol := AppConfig.FindTextTolerance
     if FindText(&x, &y, 0, 0, A_ScreenWidth, A_ScreenHeight, tol, tol, pattern) {

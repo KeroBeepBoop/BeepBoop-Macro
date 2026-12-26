@@ -13,7 +13,10 @@
 ; open in the window of Windows (mstsc), moves to this one, nothing in it stops.
 ; Its file is not changed; the password kept in it is never read.
 ;   X         asks, then AccountAgent.ahk signs the desktop out. Not done: Windows
-;             does it, with the user's approval. X again: leaves it open
+;             does it, with the user's approval. X again: leaves it open.
+;             Another account plays: signed out now, it would make Roblox crash
+;             there. Its macro and Roblox stop, this window goes off the screen
+;             and signs it out once nobody plays (CloseLater)
 ; Same way in as Windows' own Remote Desktop (mstsc): Remote Desktop must be on,
 ; and Windows able to open several desktops (RemoteDesktop.ahk).
 ; ==============================================================================
@@ -40,6 +43,8 @@ if (open := FindWindow("AutoHotkeyGUI", OwnWindowTitle(whose.user))) {
     ExitApp()
 }
 whose.rdp := IniRead(ACCOUNTS_INI, whose.user, "Rdp", "")
+now.later := 0, now.freeAt := 0              ; waits for the others since, nobody plays since
+OnMessage(WM_LATER, OnLater)
 bar.name := whose.name, bar.folder := NewAccount(whose.user).folder
 BuildWindow(OwnWindowTitle(whose.user))
 Connect()
@@ -170,20 +175,82 @@ Failed(why) {
 
 ; X of the window
 AskClose(*) {
-    if (now.leaving || !now.connected)
+    if now.later
+        TaskbarButton(false), GoOffScreen()                                  ; it still waits
+    else if (now.leaving || !now.connected)
         Finish()
     else {
         others := RobloxBesides(whose.user)
-        ShowPage("Close the desktop of " whose.name "?", "Its macro, Roblox and all that is open in it are closed.`n"
-            . (others = "" ? "" : "Roblox crashes when a desktop closes: it would close too in " others ".`n")
-            . "To let it play, minimize this window instead ( - ).", [["Go Back", ShowDesktop], ["Close It", CloseIt]])
+        ShowPage("Close the desktop of " whose.name "?", (others = "" ? "Its macro, Roblox and all that is open in it are closed.`n"
+            : "Its macro and Roblox close now, and this window. The desktop itself closes when " others " has stopped: now, Roblox would crash there.`n")
+            . "To let it play, minimize this window instead ( - ).", [["Go Back", ShowDesktop], ["Close It", CloseLater]])
     }
     return true
+}
+
+; Its macro and Roblox now, the desktop once nobody plays (at once if nobody does)
+CloseLater() {
+    if ((others := RobloxBesides(whose.user)) = "") {
+        CloseIt()
+        return
+    }
+    try SendOrder(bar.folder, "stop", whose.user, "Rest=1")
+    catch as e
+        AddToLog(whose.name ": order not written: " e.Message)
+    AddToLog(whose.name ": stop, its desktop closes later: Roblox is open in " others)
+    SetLater(A_TickCount)
+    ShowPage(whose.name " is stopped", "Its desktop closes by itself when " others " has stopped: now, Roblox would crash there.`n"
+        . "You can close this window.", [["Go Back", GoBack], ["Close It Now", CloseIt]])
+    TaskbarButton(false)
+    GoOffScreen()
+}
+
+; since: 0 = it no longer waits
+SetLater(since) {
+    now.later := since, now.freeAt := 0
+    DllCall("SetPropW", "Ptr", win.Hwnd, "Str", WAITS_PROP, "Ptr", since ? 1 : 0)
+    SetTimer(LookOthers, since ? 2000 : 0)
+}
+
+; Closes once nobody plays, for a while: a macro that restarts does not say that it runs
+LookOthers() {
+    sessions := WindowsSessions(), user := StrLower(whose.user)
+    if !sessions.Has(user) {
+        AddToLog(whose.name ": closed")
+        Finish()
+    }
+    m := MacroState(bar.folder, sessions[user].id)
+    if (m.open && m.running && A_TickCount - now.later > 30000)              ; started again from the inside
+        StopWaiting()
+    else if (RobloxBesides(whose.user) != "")
+        now.freeAt := 0
+    else if !now.freeAt
+        now.freeAt := A_TickCount
+    else if (A_TickCount - now.freeAt >= REST_FREE_MS)
+        CloseIt()
+}
+
+; Started again: its desktop stays
+StopWaiting() {
+    if !now.later
+        return
+    SetLater(0)
+    TaskbarButton(true)
+    ShowDesktop()
+}
+
+; "Stop" and "Start" of the Accounts window
+OnLater(wParam, lParam, msg, hwnd) {
+    if (!win || hwnd != win.Hwnd || !now.connected)
+        return 0
+    SetTimer(wParam ? CloseLater : StopWaiting, -10)
+    return 1
 }
 
 ; AccountAgent.ahk signs the desktop out. In a new Windows account it is not
 ; there before Windows has made the account ready: the order waits for it
 CloseIt() {
+    SetLater(0)
     a := NewAccount(whose.user), first := NeverOpened(a)
     try SendOrder(a.folder, "close", a.user)
     catch as e
@@ -208,11 +275,15 @@ CloseNow() {
 }
 
 NotClosed() {
+    ShowWindow()
+    TaskbarButton(true)
     ShowPage(whose.name " is still open", "Windows can close it now: it asks for your approval.`nTo leave it open, use the X of this window: it keeps using memory.",
              [["Close It Now", CloseNow], ["Go Back", GoBack]])
 }
 
 GoBack() {
+    SetLater(0)
+    TaskbarButton(true)
     now.leaving := false
     SetTimer(LookClosed, 0)
     try FileDelete(NewAccount(whose.user).folder "\Lib\Settings\command.ini")      ; not to close by itself later

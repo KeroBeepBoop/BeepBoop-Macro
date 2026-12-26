@@ -1084,6 +1084,7 @@ CloseStadiumMenus() {
 ; were under the vote box get their walls at once.
 StadiumVoteNow() {
     global wallVoteGone
+    VotePlayersLook()
     AddToLog("Heaven's Stadium: walls placed, vote Yes now")
     start := A_TickCount
     loop {

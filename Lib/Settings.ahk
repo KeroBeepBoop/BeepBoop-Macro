@@ -23,7 +23,7 @@ global CONFIG_VERSION  := 9
 global SAVE_DELAY_MS   := 400
 
 ; ---------- Choices shown in the UI ----------
-global UNIT_OPTIONS      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty", "Vego", "Carrot", "Magician"]  ; v1.7 order ("Other" = "none"), new ones at the end
+global UNIT_OPTIONS      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty", "Vego", "Carrot", "Magician", "Griffin", "Chrollo"]  ; v1.7 order ("Other" = "none"), new ones at the end
 global UNIT_TARGETS      := ["First", "Flying", "Strongest", "Closest", "Last", "Farthest", "Weakest", "Shields", "Spitters", "Bombers", "Wall Breakers"]   ; the last 4: list of the Stadium (user 19/12/2026)
 global UNIT_MAX_UPGRADES := ["max", "1", "2", "3", "4", "5", "6", "7", "8", "9"]   ; level cap
 global UNIT_COUNTS       := ["1", "2", "3", "4", "5", "6", "7", "8"]
@@ -102,8 +102,30 @@ KnownCards(names) {
 ; ---------- Activities ----------
 global ACTIVITY_CATEGORIES := ["Dungeon", "Legend Stages", "Infinites", "Raids", "Infinity Castle",
                                "Misty", "Heaven's Stadium", "Summer Event", "Portals", "Artifacts"]
-global LEGEND_STAGE_MAPS := ["Dungeon Throne", "Magic Hills"]
-global STAGE_CHOICES     := ["All", "1", "2", "3"]
+; Legend Stages and raids, in the order of the game's "Select World" lists, with their number
+; of stages ("Levels Cleared"; user's captures 26/12/2026, UPD 21.6.0). Where they are in the
+; list: LEGEND_WORLDS and RAID_WORLDS (Navigation.ahk)
+global LEGEND_STAGE_MAPS := ["Magic Hills", "Spirit Invasion", "Space Center", "Fabled Kingdom (Generals)",
+                             "Ruined City (Midnight)", "Virtual Dungeon (Bosses)", "Dungeon Throne", "Rain Village"]
+global LEGEND_STAGE_COUNT := Map("Spirit Invasion", 6, "Ruined City (Midnight)", 6)       ; the others: 3
+global RAID_MAPS := ["Ant Kingdom (Midnight)", "Sacred Planet", "Strange Town", "Ruined City (The Menace)", "Cursed Festival",
+                     "Future City (Tyrant's Invasion)", "Storm Hideout", "Future City", "Nightmare Train", "Sand Village"]
+global RAID_ACT_COUNT := Map("Sacred Planet", 5, "Strange Town", 5, "Cursed Festival", 5,
+                             "Future City (Tyrant's Invasion)", 5, "Storm Hideout", 5)    ; the others: 1
+global LEGEND_NAME := "^(.+?) Legend Stage ([1-6]|1-2-3|1-2-3-4-5-6)$"      ; activity name: map, stage or all of them
+LegendStages(map) => LEGEND_STAGE_COUNT.Get(map, 3)
+LegendAll(map) => LegendStages(map) = 6 ? "1-2-3-4-5-6" : "1-2-3"           ; "All" in the window: one after the other
+RaidActs(map) => RAID_ACT_COUNT.Get(map, 1)
+RaidName(map, act) => RaidActs(map) > 1 ? map " Act" act : map
+
+; "Sacred Planet Act4", "Sand Village"... -> { map, act }; "" = not a raid
+ParseRaid(name) {
+    for world in RAID_MAPS
+        loop RaidActs(world)
+            if (name = RaidName(world, A_Index))
+                return { map: world, act: A_Index }
+    return ""
+}
 global ARTIFACT_STAGES   := ["1", "2"]
 global SURVIVAL_NO_KEYS  := ["Join Players", "Stadium Fight"]   ; Stadium Survival with no Host Key left
 global SURVIVAL_HOST_KEYS := ["Use first", "Never"]            ; Stadium Survival: own Host Keys used, or only other players joined (user 21/12/2026)
@@ -139,6 +161,7 @@ global SETTINGS_SCHEMA := [
     ["Megumi",  "Adapt1",            "MegumiAdapt1",      "str"],
     ["Megumi",  "Adapt2",            "MegumiAdapt2",      "str"],
     ["Megumi",  "Adapt3",            "MegumiAdapt3",      "str"],
+    ["Chrollo", "StealSlot",         "ChrolloSlot",       "str"],      ; STEAL_SLOTS (Chrollo.ahk, user 25/12/2026)
     ["Dungeon", "ReplayDungeon",     "ReplayDungeon",     "bool"],
     ["Dungeon", "BuyKeys",           "BuyKeys",           "bool"],
     ["Dungeon", "StopAt2HP",         "StopAt2HP",         "bool"],
@@ -190,7 +213,7 @@ DefaultConfig() {
         AutoAbility: true, DoQuests: false, DoChallenges: false,
         PriorityUpgrade: true, UpgradeEqually: true, UpgradeOrder: [1, 2, 3, 4, 5, 6],
         FarmsApart: true, InGameTeam: "Don't change",
-        MegumiForm: "Atk", MegumiAdapt1: "Divine Wings", MegumiAdapt2: "Heavenly Force", MegumiAdapt3: "AdaptedSlash",
+        MegumiForm: "Atk", MegumiAdapt1: "Divine Wings", MegumiAdapt2: "Heavenly Force", MegumiAdapt3: "AdaptedSlash", ChrolloSlot: "None",
                 ReplayDungeon: true, BuyKeys: false, StopAt2HP: true,
         StopAt2HPMap: "Shibuya Portal", NoKeysMap: "Shibuya Portal",
         InfiniteLeave: true, InfiniteLeaveWave: 40,
@@ -241,14 +264,17 @@ DefaultConfig() {
 PlayItems() {
     items := []
     for map in LEGEND_STAGE_MAPS {
-        loop 3
+        loop LegendStages(map)
             items.Push(map " Legend Stage " A_Index)
     }
     if IsSet(INFINITE_STAGES) {              ; Navigation.ahk, included after this file
         for stage in INFINITE_STAGES
             items.Push(stage[1] " Infinite")
     }
-    for name in ["Sacred Planet Act4", "Ruined City (The Menace)", "Infinity Castle",
+    for map in RAID_MAPS
+        loop RaidActs(map)
+            items.Push(RaidName(map, A_Index))
+    for name in ["Infinity Castle",
                  "Misty Village - Day", "Misty Village - Night", "Misty Village - Blood Moon", "Misty Tower",
                  "Summer Event", "Artifacts", "Artifacts2"]
         items.Push(name)
@@ -276,10 +302,14 @@ PlayReplay(item) {
 }
 
 ; Items shown in the Activity tab for an activity name: [item, label]
-; (Legend Stages: the 3 stages of the map, also for "1-2-3"; Artifacts: both)
+; (Legend Stages: all the stages of the map; Artifacts: both)
 PlayItemsOf(mode) {
-    if RegExMatch(mode, "^(.+?) Legend Stage (1-2-3|1|2|3)$", &m)
-        return [[m[1] " Legend Stage 1", "Stage 1"], [m[1] " Legend Stage 2", "Stage 2"], [m[1] " Legend Stage 3", "Stage 3"]]
+    if RegExMatch(mode, LEGEND_NAME, &m) {
+        items := []
+        loop LegendStages(m[1])
+            items.Push([m[1] " Legend Stage " A_Index, "Stage " A_Index])
+        return items
+    }
     if (mode = "Artifacts" || mode = "Artifacts2")
         return [["Artifacts", "Stage 1"], ["Artifacts2", "Stage 2"]]
     for item in PlayItems() {
@@ -810,7 +840,7 @@ ImportLegacyConfig(txtPath) {
 }
 
 ; ==============================================================================
-; Activity names: "<Map> Legend Stage 1-2-3|1|2|3", "Artifacts" / "Artifacts2",
+; Activity names: "<Map> Legend Stage 1|2|3|1-2-3" (LEGEND_NAME), "<Raid>" or "<Raid> Act4" (RaidName), "Artifacts" / "Artifacts2",
 ; "<Stage> Infinite" or one of the names below.
 ; ==============================================================================
 ActivitiesOf(category) {
@@ -822,7 +852,7 @@ ActivitiesOf(category) {
             for stage in INFINITE_STAGES
                 names.Push(stage[1] " Infinite")
             return names
-        case "Raids":           return ["Sacred Planet Act4", "Ruined City (The Menace)"]
+        case "Raids":           return RAID_MAPS
         case "Infinity Castle": return ["Infinity Castle"]
         case "Misty":           return ["Misty Village - Day", "Misty Village - Night", "Misty Village - Blood Moon", "Misty Tower"]
         case "Heaven's Stadium": return [STADIUM_CLIMB, STADIUM_FIGHT, STADIUM_SURVIVAL]
@@ -833,17 +863,34 @@ ActivitiesOf(category) {
     }
 }
 
-StageChoicesOf(category) {
+; Stages to choose for an activity of the window, "" = none
+StageChoicesOf(category, activity := "") {
+    list := (category = "Legend Stages") ? ["All"] : []
     switch category {
-        case "Legend Stages": return STAGE_CHOICES
+        case "Legend Stages":
+            loop LegendStages(activity)
+                list.Push(String(A_Index))
+            return list
+        case "Raids":
+            loop RaidActs(activity)
+                list.Push(String(A_Index))
+            return list.Length > 1 ? list : ""
         case "Artifacts":     return ARTIFACT_STAGES
         default:              return ""
     }
 }
 
 BuildActivityName(category, activity := "", stage := "") {
-    if (category = "Legend Stages")
-        return ((activity != "") ? activity : LEGEND_STAGE_MAPS[1]) " Legend Stage " ((stage = "" || stage = "All") ? "1-2-3" : stage)
+    if (category = "Legend Stages") {
+        if (activity = "")
+            activity := LEGEND_STAGE_MAPS[1]
+        return activity " Legend Stage " (IsInteger(stage) && stage <= LegendStages(activity) ? stage : LegendAll(activity))
+    }
+    if (category = "Raids") {
+        if (activity = "")
+            activity := RAID_MAPS[1]
+        return RaidName(activity, IsInteger(stage) && stage <= RaidActs(activity) ? stage : 1)
+    }
     if (category = "Artifacts")
         return (stage = "2") ? "Artifacts2" : "Artifacts"
     return (activity != "") ? activity : ActivitiesOf(category)[1]
@@ -851,12 +898,14 @@ BuildActivityName(category, activity := "", stage := "") {
 
 ; Returns {category, activity, stage} for an activity name
 ParseActivityName(name) {
-    if RegExMatch(name, "^(.+?) Legend Stage (1-2-3|1|2|3)$", &m)
-        return { category: "Legend Stages", activity: m[1], stage: (m[2] = "1-2-3") ? "All" : m[2] }
+    if RegExMatch(name, LEGEND_NAME, &m)
+        return { category: "Legend Stages", activity: m[1], stage: IsInteger(m[2]) ? m[2] : "All" }
+    if IsObject(raid := ParseRaid(name))
+        return { category: "Raids", activity: raid.map, stage: RaidActs(raid.map) > 1 ? String(raid.act) : "" }
     if (name = "Artifacts" || name = "Artifacts2")
         return { category: "Artifacts", activity: "Artifacts", stage: (name = "Artifacts2") ? "2" : "1" }
     for category in ACTIVITY_CATEGORIES {
-        if (category = "Legend Stages" || category = "Artifacts")
+        if (category = "Legend Stages" || category = "Raids" || category = "Artifacts")
             continue
         for activity in ActivitiesOf(category) {
             if (activity = name)

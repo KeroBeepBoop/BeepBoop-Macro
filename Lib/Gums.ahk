@@ -13,6 +13,9 @@
 ;   toward the base, one circle after the other, a path without a gum first;
 ; - never on a unit: a gum takes the clicks, the unit under it can't be opened any more.
 ;   The units placed later avoid the gums too;
+; - in the Stadium, all the units want the same end of the path: the spots of the 3 gums,
+;   one after the other along it, are kept free before the first unit (user 25/12/2026: only
+;   2 of 3 placed, one on the base; "follow the path"): PlanStadiumGums;
 ; - the game tells the rest: "Gum placed!" (green) = done; "Gum limit reached" (red) or
 ;   his button gray after a gum = finished for the whole match, for all of them; none of
 ;   these after a click = refused there, the next spot along the path.
@@ -29,7 +32,10 @@ global GUM_STEP           := 0.5      ; radiuses from a refused spot to the next
 global GUM_UNIT_GAP       := 45       ; px between a unit and a gum (a Vego 12 px from its center could not be opened any more, another 20 px away could)...
 global GUM_UNIT_GAP_MIN   := 32       ; ...when there is no other spot...
 global GUM_GAP_UNIT       := 30       ; ...and between a gum and a unit placed later
-global GUM_OUTSIDE        := 70       ; Stadium: px outside the way in at most
+global GUM_OUTSIDE        := 115      ; Stadium: px outside the way in at most (his range at the way in: about 135)...
+global GUM_BASE           := 64       ; ...and px from the core at least
+global GUM_PLAN_FAR       := 1.9      ; radiuses between two of the spots kept for them at most...
+global GUM_PLAN_NEAR      := 0.9      ; ...and at least: a shorter path has fewer
 global GUM_TRIES          := 8        ; spots tried at most each time...
 global GUM_TIME_MAX       := 15000    ; ...and ms
 global GUM_REFUSED_MAX    := 12       ; spots refused in a match: no more tries
@@ -66,7 +72,7 @@ global MINIMAP_FIT_MIN    := 0.3      ; part of the dots that must fall where th
 ; shots: pictures taken
 global gums := NoGums()
 
-NoGums() => { mini: 0, heading: 0, path: [], measured: false, guess: 0, empty: Map(), at: [], refused: [], rounds: 0, next: 0, done: false, shots: 0 }
+NoGums() => { mini: 0, heading: 0, path: [], measured: false, guess: 0, empty: Map(), at: [], plan: [], refused: [], rounds: 0, next: 0, done: false, shots: 0 }
 
 ; Start of the placements: the minimap is read now, the units will be over its path
 ResetGums() {
@@ -74,8 +80,8 @@ ResetGums() {
     if !SlotWithOption("Magician")
         return
     if InStadiumMatch() {
-        gums.path := StadiumGumPath()
-        AddToLog("Magician: " (gums.path.Length ? "path known by the arrows" : "path not known, gum placed near him"))
+        gums.path := StadiumGumPath(), gums.plan := PlanStadiumGums()
+        AddToLog("Magician: " (gums.path.Length ? "path known by the arrows, " gums.plan.Length " spot(s) kept for the gums" GumPlanText() : "path not known, gum placed near him"))
         return
     }
     zone := R_MINIMAP.Clone(), heading := MinimapArrowHeading(&zone), m := MINIMAP_INSIDE
@@ -240,6 +246,9 @@ NextGumSpot() {
     r := GumRadius(), onPath := Map()
     if !gums.path.Length
         return SpotNearMagician(r)
+    for s in gums.plan
+        if GumSpotFree(s[1], s[2], r, 0.8 * GUM_PLAN_NEAR, GUM_GAP_UNIT)
+            return s
     for at in gums.at {
         there := Map()
         for pt in gums.path
@@ -278,7 +287,7 @@ SpotNearMagician(r) {
 }
 
 ; A unit placed there would be under a gum
-OnGum(x, y) => NearPoint(gums.at, x, y, GUM_GAP_UNIT)
+OnGum(x, y) => NearPoint(gums.at, x, y, GUM_GAP_UNIT) || (!gums.done && NearPoint(gums.plan, x, y, GUM_GAP_UNIT))
 
 NearPoint(list, x, y, r) {
     for pt in list
@@ -350,12 +359,42 @@ StadiumGumPath() {
         return []
     pts := [], g := stadiumWallGrid, far := (x, y) => Sqrt((x - g.cx) ** 2 + (y - g.cy) ** 2), out := far(stadiumWayIn[1], stadiumWayIn[2]) + GUM_OUTSIDE
     for pt in WayInPath(g, stadiumPathsKept, stadiumWayIn)
-        if (far(pt[1], pt[2]) <= out)
+        if (far(pt[1], pt[2]) <= out && far(pt[1], pt[2]) >= GUM_BASE)
             pts.Push([Round(pt[1]), Round(pt[2]), 1])
     line := MiddleOfPath(pts, 20, 10)
     for pt in line
         pt.x := Round(pt.x), pt.y := Round(pt.y), pt.from := out - far(pt.x, pt.y)
     return line
+}
+
+; The spots of the gums [x, y, px from the entrance]: from the end of the path the farthest
+; from the base that can be clicked, one circle after the other toward the base
+PlanStadiumGums() {
+    r := GUM_RADIUS_STADIUM, pts := [], first := 9999, last := 0, plan := []
+    for pt in gums.path
+        if UnitSpotOk(pt.x, pt.y, HILL_BOUNDS)
+            pts.Push(pt), first := Min(first, pt.from), last := Max(last, pt.from)
+    if !pts.Length
+        return plan
+    step := Max(GUM_PLAN_NEAR * r, Min(GUM_PLAN_FAR * r, (last - first) / (GUM_MAX - 1)))
+    loop GUM_MAX {
+        want := first + (A_Index - 1) * step, best := 0
+        if (want > last + 0.3 * r)
+            break
+        for pt in pts
+            if ((!best || Abs(pt.from - want) < Abs(best.from - want)) && !NearPoint(plan, pt.x, pt.y, 0.8 * GUM_PLAN_NEAR * r))
+                best := pt
+        if best
+            plan.Push([best.x, best.y, best.from])
+    }
+    return plan
+}
+
+GumPlanText() {
+    text := ""
+    for s in gums.plan
+        text .= (A_Index = 1 ? ": " : " ") s[1] "," s[2]
+    return text
 }
 
 ; Other maps: { x, y (the player), pts: [{ x, y, c, from }] (middle of the lines, client; from:

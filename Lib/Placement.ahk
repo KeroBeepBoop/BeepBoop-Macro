@@ -305,7 +305,8 @@ OnUnitPlaced(x, y, slot, option) {
         enel.hasEnel := true, enel.unit := successfulCoordinates[successfulCoordinates.Length]
         enel.x := x, enel.y := y
         enel.next := A_TickCount + SKY_ARK_EVERY     ; the first one was just used (SetupPlacedUnit)
-    }
+    } else if (option = "Griffin" && !IsObject(griffin.unit))
+        GriffinPlaced(successfulCoordinates[successfulCoordinates.Length])
 }
 
 ; Opens the unit and presses T (in-game auto upgrade).
@@ -865,9 +866,10 @@ StadiumEntryHome(c) {
 
 ; Places every unit, then upgrades them (ends with MatchOver)
 TryPlacingUnits() {
-    global stadiumUnitsPlaced
+    global stadiumUnitsPlaced, defenseNext
     SpiralLotusPlacement()
     stadiumUnitsPlaced := true        ; Stadium: the missing walls can be bought (BuyMissingWalls)
+    defenseNext := 0                  ; ... and the defenses that waited for the units placed (StadiumDefenseTick)
     UpgradeUnits()
 }
 
@@ -884,6 +886,8 @@ SpiralLotusPlacement() {
     ResetHills()
     ResetFusion()
     ResetGums()
+    ResetGriffin()
+    ResetChrollo()
     ResetTimeStop()
     limitTold.Clear()
     successfulCoordinates := []
@@ -898,6 +902,7 @@ SpiralLotusPlacement() {
     if (lotus.homes.Length > 1)
         AddToLog("Heaven's Stadium: units on 8 points around the middle circle (octagon)")
     SpotMemoryStart(lotus.home)                ; same map as before: its spots first (SpotMemory.ahk)
+    PlanGriffin(lotus.home)                    ; the place kept for him (Griffin.ahk)
     farms := { corners: 0, turn: 1, at: [], bad: [], ring: 1, miss: 0 }          ; PlaceFarmUnits
 
     for slot in [1, 2, 3, 4, 5, 6] {           ; always in this order (user 23/12/2026: Carrot went before a Vego of a slot above his)
@@ -910,6 +915,7 @@ SpiralLotusPlacement() {
         switch s.option {
             case "Hill", "Carrot": placed := PlaceHillUnits(slot, s, lotus.home)
             case "Buffer": placed := PlaceBufferUnits(slot, s, lotus)
+            case "Griffin": placed := PlaceGriffin(slot, s)             ; Griffin.ahk: out of reach of the others
             case "Rukia":  placed := PlaceRukiaUnits(slot, s, lotus)    ; Rukia.ahk: all placed, then ability, ON 21 s apart
             case "Farm":
                 if AppConfig.FarmsApart {
@@ -925,9 +931,12 @@ SpiralLotusPlacement() {
         RememberSlotSpots(slot, s.option)
         AddToLog("Completed " placed " placements for Slot " slot ".")
         GumTick(true)                          ; a Magician is there: his gums (Gums.ahk)
+        ChrolloSlotPlaced(slot)                ; Chrollo upgraded to his ability, his theft (Chrollo.ahk)
     }
     PlaceLateHillUnits(lotus.home)             ; no hill was found in their turn (Hill.ahk)
     PlaceLeftSlots(lotus)
+    SellSpareBuffers()                         ; Griffin will eat others (Griffin.ahk)
+    ChrolloSlotPlaced(0)                       ; the units placed late can be stolen too
     SpotMemoryDone()
     AddToLog("All slot placements completed.")
 }
@@ -1493,7 +1502,7 @@ global SPIRAL_SKIP_MAX := 40     ; spiral spots already tried skipped in a row, 
 global DEFENSE_UNIT_GAP := 12    ; px: no unit closer than this to our own decoys, towers and cannons (~16 px wide)
 
 CoordAlreadyTested(x, y) {
-    if (InStadiumCircle(x, y) || OnOwnDefense(x, y) || OnGum(x, y))     ; no unit there: never tried
+    if (InStadiumCircle(x, y) || OnOwnDefense(x, y) || OnGum(x, y) || InGriffinZone(x, y))     ; no unit there: never tried
         return true
     for t in TestedCoord {
         if (Abs(x - t[1]) <= SAME_SPOT && Abs(y - t[2]) <= SAME_SPOT)

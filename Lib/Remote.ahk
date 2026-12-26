@@ -9,7 +9,7 @@
 ; bot's channel and the macro reads that channel every few seconds: commands
 ; typed there by the owner (his Discord user ID) are run (BOT_COMMANDS).
 ;
-; Restarts: the macro starts a new copy of itself (#SingleInstance Force closes
+; Restarts: the macro starts a new copy of itself (which closes
 ; this one) with "--resume" (start the activity again), "--rejoin" (relaunch
 ; Roblox first), "--why=..." (said on Discord). Asked by !restart / !rejoin,
 ; after an error during a run, or when the macro looks stuck. Lib/Watchdog.ahk
@@ -587,7 +587,7 @@ ParseRestartArgs() {
     return a
 }
 
-; Starts a new copy of the macro: #SingleInstance Force closes this one
+; Starts a new copy of the macro: it closes this one (OnlyThisMacro, Core.ahk)
 RestartMacro(args) {
     WriteWatchdogState(Map("Exit", 0))
     SetTimer(SavePreset, 0)
@@ -795,6 +795,6 @@ StartWatchdog() {
 RemoteOnExit(reason) {
     SetTimer(RemoteHeartbeat, 0)
     SetTimer(BotPoll, 0)
-    if !(reason = "Reload" || reason = "Single")
+    if !(reason = "Reload" || reason = "Single" || DllCall("GetPropW", "Ptr", A_ScriptHwnd, "Str", REPLACED_PROP, "Ptr"))
         WriteWatchdogState(Map("Exit", 1))
 }
