@@ -214,12 +214,12 @@ CheckPendingWebhooks() {
                 WebhookSucceeded(item.http, item.HasOwnProp("who") ? item.who : "Webhook")
                 pendingWebhooks.RemoveAt(i)
             } else if (A_TickCount - item.start > WEBHOOK_TIMEOUT_MS) {
-                AddToLog("Webhook timed out.")
+                AddToLogQuiet("Webhook timed out.")
                 try item.http.Abort()
                 pendingWebhooks.RemoveAt(i)
             }
         } catch {
-            AddToLog("Webhook failed (network error).")
+            AddToLogQuiet("Webhook failed (network error).")
             pendingWebhooks.RemoveAt(i)
         }
         i--
@@ -236,7 +236,7 @@ WebhookSucceeded(http, who := "Webhook") {
     global lastDiscordError
     try status := http.Status
     catch {
-        AddToLog(who " failed (network error).")
+        AddToLogQuiet(who " failed (network error).")
         return false
     }
     if (status >= 200 && status < 300)
@@ -253,7 +253,7 @@ WebhookSucceeded(http, who := "Webhook") {
         hint := " The bot needs these permissions in its channel: View Channel, Send Messages, Embed Links, Attach Files."
     else if (who = "Webhook" && status = 404)
         hint := " This webhook was deleted: make a new one (System tab)."
-    AddToLog(who " refused by Discord (HTTP " status (reason != "" ? ": " reason : "") (code != "" ? ", code " code : "") ")." hint)
+    AddToLogQuiet(who " refused by Discord (HTTP " status (reason != "" ? ": " reason : "") (code != "" ? ", code " code : "") ")." hint)
     return false
 }
 

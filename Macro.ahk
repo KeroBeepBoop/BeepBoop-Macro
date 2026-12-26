@@ -16,7 +16,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 
-global MACRO_VERSION := "v2.5"  ; shown in the title bar of the macro
+global MACRO_VERSION := "v2.6"  ; shown in the title bar of the macro
 
 SendMode("Event")
 SetWorkingDir(A_ScriptDir)
@@ -40,6 +40,7 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\Core.ahk
 #Include %A_ScriptDir%\Lib\SafeWin.ahk       ; window calls that never fail on a closed window
 #Include %A_ScriptDir%\Lib\LogFile.ahk       ; the log kept in Logs\ (one file a day)
+#Include %A_ScriptDir%\Lib\Web.ahk           ; JSON, zip, fingerprint of a file
 #Include %A_ScriptDir%\Lib\Webhook.ahk
 #Include %A_ScriptDir%\Lib\Remote.ahk        ; Discord bot commands, restarts, stuck alert
 #Include %A_ScriptDir%\Lib\Playlist.ahk      ; several presets one after the other
@@ -47,23 +48,32 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\SecondDesktop.ahk ; the macro in a second desktop of the same PC
 #Include %A_ScriptDir%\Lib\SecondDesktopCheck.ahk ; why Windows does not open it
 #Include %A_ScriptDir%\Lib\AccountInside.ahk ; several accounts at once: this one's side
+#Include %A_ScriptDir%\Lib\RobloxSetup.ahk   ; Roblox installed in the desktop of an account
 #Include %A_ScriptDir%\Lib\Tasks.ahk
 #Include %A_ScriptDir%\Lib\Navigation.ahk
 #Include %A_ScriptDir%\Lib\Match.ahk
 #Include %A_ScriptDir%\Lib\Stadium.ahk
 #Include %A_ScriptDir%\Lib\StadiumWalls.ahk
-#Include %A_ScriptDir%\Lib\SurvivalWaves.ahk   ; Survival: wave reached, boosts near the best one
+#Include %A_ScriptDir%\Lib\SurvivalWaves.ahk   ; Survival: wave reached, boosts at the best one
+#Include %A_ScriptDir%\Lib\Candy.ahk         ; Stadium Survival: Candy Buckets bought with the tickets left over
 #Include %A_ScriptDir%\Lib\MinimapArrow.ahk
 #Include %A_ScriptDir%\Lib\MapSetups.ahk
 #Include %A_ScriptDir%\Lib\Cards.ahk
 #Include %A_ScriptDir%\Lib\Placement.ahk
+#Include %A_ScriptDir%\Lib\GroundShift.ahk   ; how far the view moved since another match on the same map
 #Include %A_ScriptDir%\Lib\SpotMemory.ahk    ; unit spots kept for the same map
 #Include %A_ScriptDir%\Lib\Hill.ahk
 #Include %A_ScriptDir%\Lib\Upgrade.ahk
+#Include %A_ScriptDir%\Lib\Megumi.ahk        ; option Megumi: Mahoraga, Megumi placed again
+#Include %A_ScriptDir%\Lib\Fusion.ahk        ; options Vego and Carrot: next to each other, then one unit
+#Include %A_ScriptDir%\Lib\Gums.ahk          ; option Magician (Hisoka): his gums on the path
+#Include %A_ScriptDir%\Lib\TimeStop.ahk      ; Heaven's Stadium: the time stop charm
 #Include %A_ScriptDir%\Lib\Buffer.ahk
 #Include %A_ScriptDir%\Lib\Rukia.ahk
 #Include %A_ScriptDir%\Lib\Dungeon.ahk
+#Include %A_ScriptDir%\Lib\PictureFile.ahk   ; the pictures of imageForCS.ahk, and those of the user
 #Include %A_ScriptDir%\Lib\Recapture.ahk
+#Include %A_ScriptDir%\Lib\Update.ahk        ; a newer version, from the GitHub page
 
 global isRunning := false
 global modeOverride := ""        ; activity used instead of the UI one (e.g. low HP in dungeon)
@@ -79,6 +89,8 @@ BindAllHotkeys()
 InitRemote()
 SecondDesktopStart()             ; opened in the second desktop: opens Roblox
 InitAccount()                    ; orders of the Accounts window
+InitUpdate({ found: ShowNewVersion, playing: (*) => isRunning,          ; a newer version? (Lib/Update.ahk)
+    again: (*) => RestartMacro((isRunning ? "--resume --why=update " : "") "--updated=" MACRO_VERSION) })
 AddToLog("You can pause/unpause with " AppConfig.KeyPause ".")
 
 ; ==============================================================================
@@ -173,8 +185,9 @@ CheckDetection() {
 
 StartMacro() {
     global isRunning
-    if isRunning
+    if (isRunning || newVersion.busy)                                   ; busy: being updated (Lib/Update.ahk)
         return
+    CloseOffer()                     ; what is new: not in front of the game
     if !AlignRoblox()
         return
     if !IsInLobby() {

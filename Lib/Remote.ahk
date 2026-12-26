@@ -173,7 +173,7 @@ BotPoll() {
         remote.nextPoll := A_TickCount + BOT_POLL_MS
         try BotPollAnswer(http)
         catch as err
-            AddToLog("Discord bot: " err.Message)
+            AddToLogQuiet("Discord bot: " err.Message)
         return
     }
     if (A_TickCount < remote.nextPoll)
@@ -191,12 +191,12 @@ BotPollAnswer(http) {
     status := http.Status
     if (status = 401) {
         remote.badToken := true
-        AddToLog("Discord bot: the token is refused (401). System tab > Bot Setup.")
+        AddToLogQuiet("Discord bot: the token is refused (401). System tab > Bot Setup.")
         return
     }
     if (status = 403 || status = 404) {
         remote.nextPoll := A_TickCount + 60000
-        AddToLog("Discord bot: no access to the channel (" status "). Check the Channel ID and the bot's permissions.")
+        AddToLogQuiet("Discord bot: no access to the channel (" status "). Check the Channel ID and the bot's permissions.")
         return
     }
     if (status = 429) {
@@ -207,7 +207,7 @@ BotPollAnswer(http) {
     }
     if (status != 200)
         return
-    messages := JsonParse(BotText(http))
+    messages := JsonParse(HttpText(http))
     if !(messages is Array) || !messages.Length
         return
     ; newest first: run them oldest first
@@ -226,7 +226,7 @@ BotPollAnswer(http) {
             ; a wrong user ID gave no sign at all (22/12/2026): said once per account
             if (author.Has("id") && !remote.ignored.Has(author["id"]) && BotCommandName(text) != "") {
                 remote.ignored[author["id"]] := true
-                AddToLog("Discord bot: command ignored, " DiscordName(author) " is not the account of 'Your user ID'. If it is you, your ID is " author["id"] " (Bot Setup).")
+                AddToLogQuiet("Discord bot: command ignored, " DiscordName(author) " is not the account of 'Your user ID'. If it is you, your ID is " author["id"] " (Bot Setup).")
             }
             continue
         }
@@ -240,16 +240,6 @@ BotPollAnswer(http) {
     }
 }
 
-; Answer as UTF-8 (WinHttp's ResponseText may read it as another charset)
-BotText(http) {
-    try {
-        body := http.ResponseBody
-        size := body.MaxIndex() + 1
-        pData := NumGet(ComObjValue(body), 8 + A_PtrSize, "Ptr")
-        return StrGet(pData, size, "UTF-8")
-    }
-    return http.ResponseText
-}
 
 ; ==============================================================================
 ; Commands
@@ -284,7 +274,7 @@ RunBotCommand(text, msgId) {
     cmd := BotCommandName(text)
     if (cmd = "")
         return
-    AddToLog("Discord command: !" cmd)
+    AddToLogQuiet("Discord command: !" cmd)
     switch cmd {
         case "help":
             lines := "**BeepBoop Macro commands**"
@@ -470,7 +460,7 @@ BotGet(path) {
         http := BotOpen("GET", path, true)
         http.Send()
         answer := { status: http.Status, data: "" }
-        try answer.data := JsonParse(BotText(http))
+        try answer.data := JsonParse(HttpText(http))
         return answer
     }
     return { status: 0, data: "" }
@@ -534,12 +524,12 @@ TestBot(&ok := false) {
         http.Send()
         if (http.Status = 401)
             return "The bot token is wrong (Discord refused it)."
-        me := JsonParse(BotText(http)), name := me["username"]
+        me := JsonParse(HttpText(http)), name := me["username"]
         http := BotOpen("GET", "/channels/" remote.channel, true)
         http.Send()
         if (http.Status != 200)
             return "Bot " name ": no access to the channel (HTTP " http.Status "). Is the bot on your server, can it see this channel?"
-        channel := JsonParse(BotText(http))
+        channel := JsonParse(HttpText(http))
     } catch as err {
         return "Network error: " err.Message
     }
@@ -603,7 +593,7 @@ RestartMacro(args) {
     SetTimer(SavePreset, 0)
     try SavePreset()
     loop RESTART_TRIES {
-        if ((why := MacroLoadError()) = "") {
+        if ((why := LoadError(A_ScriptFullPath)) = "") {
             pid := 0
             try Run('"' A_AhkPath '" "' A_ScriptFullPath '" ' args, A_ScriptDir, , &pid)
             catch as err
@@ -620,26 +610,6 @@ RestartMacro(args) {
     }
     RemoteNotify("❌ Restart failed", why "`nThe macro was not restarted (" RESTART_TRIES " tries). Check it.", true)
     return false
-}
-
-; Would a new copy load? "" = yes, else the error (a missing / damaged file).
-; Loaded only, not run, no window (/validate).
-MacroLoadError() {
-    if !FileExist(A_ScriptFullPath)
-        return "Macro.ahk was not found"
-    try {
-        check := ComObject("WScript.Shell").Exec('"' A_AhkPath '" /ErrorStdOut /validate "' A_ScriptFullPath '"')
-        if !WaitUntil(() => check.Status, 20000, 100) {      ; waits on a warning window
-            ProcessClose(check.ProcessID)
-            return ""
-        }
-        text := check.StdErr.ReadAll()
-        if (check.ExitCode = 0 || InStr(text, "Script file not found"))
-            return ""
-    } catch
-        return ""                        ; not checked: the start itself will tell
-    text := StrReplace(Trim(RegExReplace(text, "\s+", " ")), A_ScriptDir "\")
-    return "the macro does not load" (text != "" ? ": " SubStr(text, 1, 200) : "")
 }
 
 ; Windows session of this process (another account, a remote desktop: another number)
@@ -674,7 +644,8 @@ CountRestart() {
 ; New copy started by a restart
 ResumeAfterRestart(args) {
     static reasons := Map("command", "asked on Discord", "rejoin", "asked on Discord (rejoin)", "error", "after an error",
-                          "stuck", "the macro looked stuck", "crash", "the macro was closed (crash)", "hung", "the macro was frozen")
+                          "stuck", "the macro looked stuck", "crash", "the macro was closed (crash)", "hung", "the macro was frozen",
+                          "update", "new version")
     why := reasons.Has(args.why) ? reasons[args.why] : args.why
     AddToLog("Restarted" (why != "" ? " (" why ")" : ""))
     ; the playlist goes on where it was, unless another preset was asked (Playlist.ahk)
@@ -695,13 +666,15 @@ ResumeAfterRestart(args) {
 ; In the lobby? (an error / freeze may have happened in a match) Else, or with
 ; rejoin, Roblox launched again: RESTART_TRIES times at most. True: in the lobby.
 ReachLobby(rejoin := false) {
+    WaitForScreen()                      ; nothing can be seen for now (Core.ahk): no reason to close Roblox
     if (!rejoin && RobloxHwnd() && AlignRoblox() && WaitUntil(IsInLobby, 8000, 500))
         return true
     loop RESTART_TRIES {
         AddToLog("Relaunching Roblox..." (A_Index > 1 ? " (try " A_Index " of " RESTART_TRIES ")" : ""))
         ; not in the lobby: one minute more before Roblox is closed again
         if (RejoinGame() || (A_Index < RESTART_TRIES
-            && WaitUntil(() => RobloxHwnd() && (KeepRobloxPlaced(), IsInLobby()), 60000, 2000)))
+            && WaitUntil(() => RobloxHwnd() && (KeepRobloxPlaced(), IsInLobby()), 60000, 2000))
+            || (WaitForScreen() && RobloxHwnd() && AlignRoblox() && WaitUntil(IsInLobby, 8000, 500)))
             return true
     }
     return false
@@ -742,8 +715,10 @@ OnMacroError(err, mode) {
 
 ; Message for the user: the bot in Bot mode, else the webhook (even with
 ; "Results & Alerts" off: it is about the macro itself)
-RemoteNotify(title, text, screenshot := false, wait := false) {
-    AddToLog(title (text != "" ? ": " StrReplace(text, "`n", " ") : ""))
+; quiet: see AddToLogQuiet
+RemoteNotify(title, text, screenshot := false, wait := false, quiet := false) {
+    line := title (text != "" ? ": " StrReplace(text, "`n", " ") : "")
+    quiet ? AddToLogQuiet(line) : AddToLog(line)
     embed := MakeEmbed(title, text, COLOR_ALERT, [Field("Activity", CurrentMode())])
     if BotReady()
         return BotSendEmbed(embed, screenshot, wait)
@@ -754,6 +729,8 @@ RemoteNotify(title, text, screenshot := false, wait := false) {
 ; Heartbeat (watchdog) & stuck alert
 ; ==============================================================================
 WriteWatchdogState(values) {
+    if (accountElsewhere != "")                              ; the file says what the macro of that account does
+        return
     for key, value in values
         try IniWrite(value, WATCHDOG_INI, "State", key)
 }
@@ -789,8 +766,10 @@ CheckStuck() {
     }
     if !remote.stuckAlerted {
         remote.stuckAlerted := true
+        ; its own line is no sign of life: it put the count back to zero, the
+        ; restart never came (23/12/2026)
         RemoteNotify("⚠️ Macro stuck?", "No new log line for " Round(quiet / 60000) " min.`nLast line: " lastLogLine
-            . (remote.watchdog ? "`nRestart in " STUCK_RESTART_AFTER_MIN " min if nothing changes." : ""), true)
+            . (remote.watchdog ? "`nRestart in " STUCK_RESTART_AFTER_MIN " min if nothing changes." : ""), true, , true)
         return
     }
     if (remote.watchdog && quiet >= limit + STUCK_RESTART_AFTER_MIN * 60000)
@@ -806,7 +785,7 @@ NoteLogLine(text) {
 ; Watchdog process (Lib/Watchdog.ahk)
 ; ==============================================================================
 StartWatchdog() {
-    if !FileExist(WATCHDOG_FILE)
+    if (!FileExist(WATCHDOG_FILE) || accountElsewhere != "")
         return
     try Run('"' A_AhkPath '" "' WATCHDOG_FILE '"', A_ScriptDir "\Lib", "Hide")
 }
@@ -818,107 +797,4 @@ RemoteOnExit(reason) {
     SetTimer(BotPoll, 0)
     if !(reason = "Reload" || reason = "Single")
         WriteWatchdogState(Map("Exit", 1))
-}
-
-; ==============================================================================
-; Minimal JSON reader (Discord answers): Map / Array / string; numbers as
-; strings (ids are too big), true = 1, false = 0, null = ""
-; ==============================================================================
-JsonParse(text) {
-    pos := 1
-    return JsonValue(text, &pos)
-}
-
-JsonSkip(t, &p) {
-    while (p <= StrLen(t) && InStr(" `t`r`n", SubStr(t, p, 1)))
-        p++
-}
-
-JsonValue(t, &p) {
-    JsonSkip(t, &p)
-    c := SubStr(t, p, 1)
-    if (c = "{") {
-        obj := Map(), p++
-        JsonSkip(t, &p)
-        if (SubStr(t, p, 1) = "}") {
-            p++
-            return obj
-        }
-        loop {
-            JsonSkip(t, &p)
-            key := JsonStr(t, &p)
-            JsonSkip(t, &p)
-            if (SubStr(t, p, 1) != ":")
-                throw Error("Bad JSON (no colon at " p ")")
-            p++
-            obj[key] := JsonValue(t, &p)
-            JsonSkip(t, &p)
-            c := SubStr(t, p, 1), p++
-            if (c = "}")
-                return obj
-            if (c != ",")
-                throw Error("Bad JSON (object at " p ")")
-        }
-    }
-    if (c = "[") {
-        arr := [], p++
-        JsonSkip(t, &p)
-        if (SubStr(t, p, 1) = "]") {
-            p++
-            return arr
-        }
-        loop {
-            arr.Push(JsonValue(t, &p))
-            JsonSkip(t, &p)
-            c := SubStr(t, p, 1), p++
-            if (c = "]")
-                return arr
-            if (c != ",")
-                throw Error("Bad JSON (array at " p ")")
-        }
-    }
-    if (c = '"')
-        return JsonStr(t, &p)
-    if RegExMatch(t, "-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", &m, p) && m.Pos = p {
-        p += m.Len
-        return m[0]
-    }
-    for word in ["true", "false", "null"] {
-        if (SubStr(t, p, StrLen(word)) == word) {
-            p += StrLen(word)
-            return word = "true" ? 1 : (word = "false" ? 0 : "")
-        }
-    }
-    throw Error("Bad JSON at " p)
-}
-
-JsonStr(t, &p) {
-    if (SubStr(t, p, 1) != '"')
-        throw Error("Bad JSON (string at " p ")")
-    p++
-    out := ""
-    loop {
-        q := RegExMatch(t, '["\\]', &m, p)
-        if !q
-            throw Error("Bad JSON (open string)")
-        out .= SubStr(t, p, q - p)
-        if (m[0] = '"') {
-            p := q + 1
-            return out
-        }
-        e := SubStr(t, q + 1, 1)
-        switch e, true {
-            case "n": out .= "`n"
-            case "r": out .= "`r"
-            case "t": out .= "`t"
-            case "b": out .= "`b"
-            case "f": out .= "`f"
-            case "u":
-                try out .= Chr(Integer("0x" SubStr(t, q + 2, 4)))
-                p := q + 6
-                continue
-            default: out .= e
-        }
-        p := q + 2
-    }
 }

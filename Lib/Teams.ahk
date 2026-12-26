@@ -67,6 +67,7 @@ EquipPresetTeam() {
     }
     AddToLog("In-game team: loading Team " team)
     loop 2 {
+        FindWeeklyPopUp()                        ; over the scroll bar of the list (22/12/2026: "Team 5 was not found", Navigation.ahk)
         why := LoadTeam(team, A_Index > 1)
         path := why = "" ? "" : SaveDebugCapture("Team", , true)
         CloseTeamWindows()
@@ -204,10 +205,12 @@ TeamWindowFrom(px) {
         c := px(TEAM_BAR_X, y), r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
         return r >= 100 && r <= 170 && Abs(r - g) <= 6 && Abs(g - b) <= 6
     }
-    ; the X of each window: red, white cross in the middle
-    if (red(610, 112) && red(594, 127) && red(626, 127) && !red(610, 127))
+    ; the X of each window: red, white cross in the middle. Points that are red at
+    ; both its sizes: once clicked, it stays smaller (x 0.8) the next time its
+    ; window opens (22/12/2026 20:33: "the units window did not open")
+    if (red(610, 114) && red(594, 127) && red(626, 127) && !red(610, 127))
         t.open := "teams"
-    else if (red(662, 178) && red(648, 191) && red(676, 191) && !red(662, 191))
+    else if (red(662, 181) && red(650, 191) && red(674, 191) && !red(662, 191))
         t.open := "units"
     if (t.open != "teams")
         return t

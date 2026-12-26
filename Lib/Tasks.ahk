@@ -60,6 +60,7 @@ RunTask(task) {
 CheckScheduledTasks() {
     CheckChallengeAvailable()
     CheckBuyKeys()
+    TimeStopTick()        ; Heaven's Stadium: the time stop charm (TimeStop.ahk)
     BufferTick()          ; buffer activations due soon (Buffer.ahk)
     RukiaTick()           ; Rukia auto ability ON, 21 s apart (Rukia.ahk)
     BufferTick()          ; a cast that let a Rukia go first
@@ -125,6 +126,7 @@ CheckBuyKeys() {
 ; ==============================================================================
 CheckQuests() {
     Sleep(100)
+    FindWeeklyPopUp()                   ; over the Quests button (Navigation.ahk)
     ClickWait(PT_QUESTS[1], PT_QUESTS[2], 1000)
     ClaimQuestReward()
 

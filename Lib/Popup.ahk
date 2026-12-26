@@ -192,7 +192,8 @@ PopupAskText(prompt, title, value, width) {
 ; ==============================================================================
 ; Guide: short numbered steps (21/12/2026, user: "make the guide easier to
 ; read"). steps: [[title, details], ...] (details: "" or lines). extra:
-; [[label, fn], ...] buttons left of OK (fn keeps the guide open).
+; [[label, fn], ...] buttons left of OK (fn keeps the guide open). false: closed
+; with the X or Escape, not with OK.
 ; ==============================================================================
 PopupGuide(title, intro, steps, owner := 0, extra := []) {
     try return PopupGuideWindow(title, intro, steps, owner, extra)
@@ -202,6 +203,7 @@ PopupGuide(title, intro, steps, owner := 0, extra := []) {
         for i, s in steps
             text .= (text = "" ? "" : "`n`n") i ". " s[1] (s.Length > 1 && s[2] != "" ? "`n" s[2] : "")
         MsgBox(text, title, 0x40 (owner ? " Owner" owner : ""))
+        return true
     }
 }
 
@@ -224,8 +226,9 @@ PopupGuideWindow(title, intro, steps, owner, extra) {
             g.Add("Text", Format("x{} y{} w{} h1 Background{}", tx, y - 9, tw, POP_LINE))
         }
     }
-    Done(*) => PopupClose(p)
-    p.onEnter := Done, p.onEscape := Done
+    p.done := false
+    Done(*) => (p.done := true, PopupClose(p))
+    p.onEnter := Done, p.onEscape := (*) => PopupClose(p)
     specs := []
     for b in extra
         specs.Push([b[1], false, b[2]])
@@ -236,6 +239,7 @@ PopupGuideWindow(title, intro, steps, owner, extra) {
     PopupFooterButtons(p, y, w, specs)
     PopupShow(p, w, y + POP_FOOT_H)
     PopupWait(p)
+    return p.done
 }
 
 ; ==============================================================================

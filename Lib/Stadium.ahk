@@ -465,19 +465,25 @@ GoToStadiumFight(fight := false, survival := false) {
             ; 13/12/2026 (user): the card opens the "Stadium Elevator" popup, its
             ; "Go to Floors N" button teleports. Fixed click: the picture only
             ; shortens the wait, the button is clicked even when it is not seen.
-            if !WaitUntil(StadiumGoToFloorsSeen, STADIUM_STEP_WAIT, 200)
+            floors := WaitUntil(StadiumGoToFloorsSeen, STADIUM_STEP_WAIT, 200)
+            if CloseGameWindows()                ; these clicks went under it: from the start
+                return
+            if !floors
                 AddToLog("Heaven's Stadium: 'Go to Floors' not seen, clicked anyway")
             AddToLog("Heaven's Stadium: Stadium Elevator, Go to Floors")
             ClickPoint(PT_STADIUM_GO_FLOORS)
         }
         ReleaseKeys("shift", "w", "a", "s", "d")
         AddToLog("Heaven's Stadium: teleporting")
-        if !WaitUntil(StadiumTeleported, STADIUM_TELEPORT_WAIT, 500) {
+        covered := false
+        if !WaitUntil(() => StadiumTeleported() || (covered := CloseGameWindows()), STADIUM_TELEPORT_WAIT, 500) {
             path := SaveDebugCapture("StadiumTeleport")
             AddToLog("Heaven's Stadium lobby not seen after " STADIUM_TELEPORT_WAIT // 1000 " s"
                 . (path != "" ? " (capture: " path ")" : ""))
             return
         }
+        if covered                           ; it came up late, over the elevator: from the start
+            return
         AddToLog("Heaven's Stadium lobby")
         Sleep(1000)                          ; welcome popup / UI drawn
     }
@@ -1148,7 +1154,7 @@ StadiumDontUse() {
         } until ExtraRewardsSeen()
     }
     ForgetStadiumWalls()                 ; end screen: no wall click over it
-    if (SurvivalUsesBoosts() && SurvivalUseBoosts())       ; Survival, near the best wave (SurvivalWaves.ahk)
+    if (SurvivalUsesBoosts() && SurvivalUseBoosts())       ; Survival, at the best wave (SurvivalWaves.ahk)
         return true
     loop 3 {
         AddToLog("Extra Rewards: Don't Use")
@@ -1287,6 +1293,7 @@ global PT_STADIUM_SHOP_MATCH := [50, 258]   ; "Stadium Shop" button of the match
 global PT_SHOP_UPGRADES      := [204, 351]  ; "Upgrades" category
 global PT_SHOP_GUM           := [425, 292]  ; "Texture Gum" item
 global SHOP_BUY_X            := 563         ; "Buy" / "Buy xN" of its panel (both 487-639)
+global SHOP_BUY_LEFT         := 487         ; their left edge
 global SHOP_BUY_ROWS         := [320, 440]  ; first and last row where they are looked for
 global PT_SHOP_NEUTRAL       := [380, 430]  ; empty part of "Items for Sale": passes the item received (PT_REWARD_SKIP is on "Defense Upgrades" here)
 global SHOP_OPEN_WAIT        := 3000        ; ms: Stadium Shop clicked -> shop open
@@ -1329,9 +1336,13 @@ StadiumBuyGums() {
         stadiumGumsUsed := 0, stadiumGumsChecked := true
         AddToLog(bought ? "Stadium Shop: " bought " purchase(s), nothing left to buy" : "Stadium Shop: nothing to buy (already 15/15?)")
     }
-    ; closed for sure: one click on the X could leave it open (user 17/12:
-    ; the shop stayed over the end screen, Next Floor / Replay not seen, the
-    ; macro went back to the lobby)
+    CloseStadiumShop()
+}
+
+; Closed for sure: one click on the X could leave it open (user 17/12: the shop
+; stayed over the end screen, Next Floor / Replay not seen, the macro went back
+; to the lobby)
+CloseStadiumShop() {
     loop SHOP_CLOSE_TRIES {
         ClickWait(PT_SHOP_CLOSE[1], PT_SHOP_CLOSE[2], 600)
         if !StadiumShopOpen()
@@ -1378,10 +1389,10 @@ StadiumBuyAllGums() {
 }
 
 ; Waits for green Buy buttons, seen twice at the same place (the panel slides in)
-ShopBuyWait(waitMs) {
+ShopBuyWait(waitMs, x := SHOP_BUY_LEFT) {
     start := A_TickCount, last := ""
     loop {
-        rows := ShopBuyButtons(), key := ""
+        rows := ShopBuyButtons(x), key := ""
         for rowY in rows
             key .= rowY ","
         if (key != "" && key = last)
@@ -1395,16 +1406,17 @@ ShopBuyWait(waitMs) {
 
 ; Middle rows (client) of the green Buy buttons of the shop's panel, from top
 ; to bottom (fresh capture). Read left and right of their text; a greyed
-; button is darker (green under 120) and does not count.
-ShopBuyButtons() {
+; button is darker (green under 120) and does not count. x: left edge of the buttons
+; (the panel is beside its item).
+ShopBuyButtons(x0 := SHOP_BUY_LEFT) {
     ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y, rows := [], first := 0
     y := SHOP_BUY_ROWS[1]
-    ft.ScreenShot(490 + sx, y + sy, 636 + sx, SHOP_BUY_ROWS[2] + sy)
+    ft.ScreenShot(x0 + 3 + sx, y + sy, x0 + 149 + sx, SHOP_BUY_ROWS[2] + sy)
     while (y <= SHOP_BUY_ROWS[2] + 1) {
         n := 0
         if (y <= SHOP_BUY_ROWS[2]) {
-            for x in [492, 498, 504, 510, 616, 622, 628, 634] {
-                c := ft.GetColor(x + sx, y + sy, 0), r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
+            for x in [5, 11, 17, 23, 129, 135, 141, 147] {
+                c := ft.GetColor(x0 + x + sx, y + sy, 0), r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
                 n += g >= 140 && g - r >= 70 && g - b >= 90
             }
         }

@@ -11,6 +11,8 @@
 ;                 Name: shown in the title bar and on Discord. All the accounts
 ;                 can share a bot and its channel: "!stop" is for all of them,
 ;                 "!<name> stop" for this one. Ready = 0: first steps to show.
+;                 User: its Windows account. The same folder opened by another
+;                 one is a macro alone: no order, nothing said to that window
 ;   command.ini   an order of that window (name, start, stop, restart): read
 ;                 every second, deleted, then done. close: AccountAgent.ahk
 ;   watchdog.ini  Text, Note: what that window says about this account. Place:
@@ -27,14 +29,24 @@ global ACCOUNT_INI    := SETTINGS_DIR "\account.ini"
 global COMMAND_INI    := SETTINGS_DIR "\command.ini"
 global COMMAND_OLD_S  := 600          ; an order not read for so long (macro closed, paused) is forgotten
 global ACCOUNT_AGENT  := A_ScriptDir "\Lib\AccountAgent.ahk"
-global ROBLOX_GET_URL := "https://www.roblox.com/download"
 global accountName := ""              ; "" = the macro alone
+global accountElsewhere := ""         ; the Windows account whose macro this is, when it is not this one
 global accountNote := ""              ; what a start asked by that window is doing, or why it did not work
 global ACCOUNT_OPENING := "Opening Roblox..."
 
 ; Before the window is built (its title)
 LoadAccount() {
-    global accountName := Trim(IniRead(ACCOUNT_INI, "Account", "Name", ""))
+    global accountElsewhere := "", accountName := Trim(IniRead(ACCOUNT_INI, "Account", "Name", ""))
+    whose := Trim(IniRead(ACCOUNT_INI, "Account", "User", ""))
+    if (whose != "" && whose != A_UserName && WindowsUserHere(whose))
+        accountElsewhere := whose, accountName := ""
+}
+
+; A Windows account of this PC (deleted, or the folder copied from another PC: no)
+WindowsUserHere(user) {
+    sid := Buffer(68, 0), size := 68, domain := Buffer(512, 0), length := 256, use := 0
+    return DllCall("advapi32\LookupAccountNameW", "Ptr", 0, "Str", A_ComputerName "\" user, "Ptr", sid, "UInt*", &size,
+                   "Ptr", domain, "UInt*", &length, "Int*", &use) && use = 1
 }
 
 InitAccount() {
@@ -44,8 +56,10 @@ InitAccount() {
             accountNote := ACCOUNT_OPENING
             SetTimer(AccountStart, -2500)
         }
-    WriteWatchdogState(Map("Note", AccountNoteText(), "Text", accountName != "" ? AccountText() : ""))
+    WriteWatchdogState(Map("Note", AccountNoteText(), "Text", accountName != "" ? AccountText() : "", "Need", ""))
     SetTimer(AccountPoll, 1000)       ; always: that window may name this macro later
+    if (accountElsewhere != "")
+        AddToLog("This macro is the one of another Windows account (Accounts window). Opened here, it plays here: to start that account, use Start in the Accounts window.")
     if (accountName = "")
         return
     StartAccountAgent()
@@ -71,12 +85,15 @@ AccountPoll() {
     if !FileExist(COMMAND_INI)
         return
     order := IniRead(COMMAND_INI, "Command", "Do", ""), at := IniRead(COMMAND_INI, "Command", "At", "")
+    if ((whose := IniRead(COMMAND_INI, "Command", "User", "")) != "" && whose != A_UserName)
+        return                        ; for the same folder in another desktop
     age := at ~= "^\d{14}$" ? Abs(DateDiff(A_NowUTC, at, "Seconds")) : COMMAND_OLD_S + 1
     if (order ~= "^clos" && age <= COMMAND_OLD_S) {      ; done by AccountAgent.ahk: nothing here can hold it back
         if (order = "close" && age >= 5 && A_TickCount - asked > 10000)
             asked := A_TickCount, StartAccountAgent()    ; it is not there
         return
     }
+    rest := IniRead(COMMAND_INI, "Command", "Rest", 0) = 1
     try FileDelete(COMMAND_INI)
     catch
         return                        ; still there: later, never done twice
@@ -91,12 +108,20 @@ AccountPoll() {
         case "start":
             SetTimer(AccountStart, -50)
         case "stop":
-            AddToLog("Stop asked by the Accounts window")
-            SetTimer(StopMacro, -50)
+            AddToLog("Stop asked by the Accounts window" (rest ? ": Roblox closed, this desktop stays open while the others play" : ""))
+            SetTimer(rest ? AccountRest : StopMacro, -50)
         case "restart":
             AddToLog("New files: restart asked by the Accounts window")
             SetTimer(() => RestartMacro("--start"), -50)
     }
+}
+
+; Stopped while another account plays: the desktop stays (closed, it would make
+; Roblox crash in the other one), Roblox gives its memory back
+AccountRest() {
+    if SafeWinClose(RobloxWin())
+        Sleep(700)
+    StopMacro()
 }
 
 ; Where this window is on its desktop, "" = minimized
@@ -119,7 +144,7 @@ AccountStart() {
     AccountSays(ACCOUNT_OPENING)
     trouble := "Not started: error, see its log."
     try {
-        trouble := !RobloxInstalled() ? "Not started: Roblox is not installed there."
+        trouble := !RobloxInstalled() ? InstallThenSignIn()
                  : !ReachLobby() ? "Not started: no lobby. Is Roblox signed in there?" : ""
     } finally {
         going := false
@@ -130,6 +155,14 @@ AccountStart() {
         SetTimer(AccountGo, -50)
     else
         RemoteNotify("❌ Not started", trouble, RobloxHwnd() != 0)
+}
+
+; Start in a new account: Roblox first. It then waits for the user, who signs in once
+InstallThenSignIn() {
+    if (InstallRoblox() != "")
+        return "Not started: Roblox was not installed, see its log."
+    OpenGameHere()
+    return "Not started: sign in to Roblox there, then Start."
 }
 
 ; The note stays unwritten when it starts (AccountNoteText): StartMacro comes
@@ -161,32 +194,42 @@ AccountFirstSteps() {
     if shown
         return
     shown := true, ready := RobloxInstalled()
-    steps := ready ? [] : [["Install Roblox", "Button below. Install it here, in this desktop."]]
+    steps := ready ? [] : [["Install Roblox", "Button below: it does it all, in a few minutes. Its progress is in the log of the macro."]]
     steps.Push(["Sign in to Roblox", "With the account that plays here. Open the game and wait for the lobby."],
                ["Check the settings", "They are a copy of your other macro: preset, units, keys. The in-game team is to choose again."],
                ["Press Start", "Next time, Start in the Accounts window does it all: Roblox, the lobby, the macro."])
     PopupGuide("BeepBoop Macro - New account", "The desktop of " accountName ", with its own copy of the macro. To do once:",
-        steps, 0, [ready ? ["Open the Game", (*) => OpenGameHere()] : ["Get Roblox", (*) => OpenRobloxPage()]])
+        steps, 0, [ready ? ["Open the Game", (*) => OpenGameHere()] : ["Install Roblox", (*) => SetTimer(InstallFromGuide, -10)]])
     try IniWrite(1, ACCOUNT_INI, "Account", "Ready")
     shown := false
     RemoteHeartbeat()
 }
 
+; Its links open a Roblox that is there
 RobloxInstalled() {
-    try return RegRead("HKCR\roblox\shell\open\command") != ""
+    try return RegExMatch(RegRead("HKCR\roblox\shell\open\command"), '^"([^"]+)"', &m) && FileExist(m[1]) != ""
     return false
+}
+
+InstallFromGuide() {
+    if RobloxInstalled() {
+        OpenGameHere()
+        return
+    }
+    why := InstallRoblox()
+    AccountSays("")
+    if (why = "it is being installed")
+        return
+    if (why = "")
+        OpenGameHere()
+    Popup(why = "" ? "Roblox is installed. It opens now: sign in with the account that plays here."
+        : "Roblox was not installed: " why ".", "BeepBoop Macro - Install Roblox", why = "" ? 0x40 : 0x30)
 }
 
 OpenGameHere() {
     try LaunchRoblox()
     catch as e
         AddToLog("Roblox not launched: " e.Message)
-}
-
-OpenRobloxPage() {
-    try Run(ROBLOX_GET_URL)
-    catch as e
-        AddToLog("Page not opened (" ROBLOX_GET_URL "): " e.Message)
 }
 
 ; System tab > Several Accounts

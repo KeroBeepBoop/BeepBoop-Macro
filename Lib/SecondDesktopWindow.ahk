@@ -108,7 +108,7 @@ Disconnected(reason) {
     }
     why := reason = 516 ? SecondDesktopTrouble(true) : ""       ; 516: nobody answers
     if (why = "")
-        try why := Trim(RegExReplace(rdp.GetErrorDescription(reason, rdp.ExtendedDisconnectReason), "\s*\R\s*", "`n"))
+        try why := Trim(RegExReplace(rdp.GetErrorDescription(reason, rdp.ExtendedDisconnectReason), "[ \t]*[\r\n]\s*", "`n"), " `t`n")
     Failed((why != "" ? why : "Disconnected.") "`nCode " reason)
 }
 

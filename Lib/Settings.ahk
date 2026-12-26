@@ -23,7 +23,7 @@ global CONFIG_VERSION  := 9
 global SAVE_DELAY_MS   := 400
 
 ; ---------- Choices shown in the UI ----------
-global UNIT_OPTIONS      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty"]  ; v1.7 order ("Other" = "none"), new ones at the end
+global UNIT_OPTIONS      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty", "Vego", "Carrot", "Magician"]  ; v1.7 order ("Other" = "none"), new ones at the end
 global UNIT_TARGETS      := ["First", "Flying", "Strongest", "Closest", "Last", "Farthest", "Weakest", "Shields", "Spitters", "Bombers", "Wall Breakers"]   ; the last 4: list of the Stadium (user 19/12/2026)
 global UNIT_MAX_UPGRADES := ["max", "1", "2", "3", "4", "5", "6", "7", "8", "9"]   ; level cap
 global UNIT_COUNTS       := ["1", "2", "3", "4", "5", "6", "7", "8"]
@@ -107,7 +107,7 @@ global STAGE_CHOICES     := ["All", "1", "2", "3"]
 global ARTIFACT_STAGES   := ["1", "2"]
 global SURVIVAL_NO_KEYS  := ["Join Players", "Stadium Fight"]   ; Stadium Survival with no Host Key left
 global SURVIVAL_HOST_KEYS := ["Use first", "Never"]            ; Stadium Survival: own Host Keys used, or only other players joined (user 21/12/2026)
-global SURVIVAL_BOOSTS   := ["Never", "Near best wave"]        ; Survival: "Use Boosts" at the end of a match (SurvivalWaves.ahk, user 22/12/2026)
+global SURVIVAL_BOOSTS   := ["Never", "Best wave"]             ; Survival: "Use Boosts" at the end of a match (SurvivalWaves.ahk, user 22/12/2026)
 global STADIUM_UNITS_AT  := ["Middle circle", "Path entry", "Deep in the path"]     ; Heaven's Stadium: where the units go (Placement.ahk, PlacementHomes)
 
 ; v1.7 config.txt saved the index of this list (IdleMap, lowHpMap, NoKeysMap)
@@ -144,12 +144,16 @@ global SETTINGS_SCHEMA := [
     ["Dungeon", "StopAt2HP",         "StopAt2HP",         "bool"],
     ["Dungeon", "StopAt2HPMap",      "StopAt2HPMap",      "str"],
     ["Dungeon", "NoKeysMap",         "NoKeysMap",         "str"],
+    ["Infinite", "Leave",            "InfiniteLeave",     "bool"],   ; infinite left at a wave (LeaveWave, Match.ahk; user 24/12/2026), off = never
+    ["Infinite", "LeaveWave",        "InfiniteLeaveWave", "int"],
     ["Survival", "HostKeys",         "SurvivalHostKeys",  "str"],    ; SURVIVAL_HOST_KEYS
     ["Survival", "NoKeys",           "SurvivalNoKeys",    "str"],
     ["Survival", "WaitFull",         "SurvivalWaitFull",  "bool"],   ; own lobby started at 4/4 (Stadium.ahk, SurvivalWaitFull)
     ["Survival", "Boosts",           "SurvivalBoosts",    "str"],    ; SURVIVAL_BOOSTS
+    ["Survival", "BuyCandy",         "SurvivalBuyCandy",  "bool"],   ; Candy Buckets by 100 above 50,000 tickets (Candy.ahk)
     ["Survival", "SearchSeconds",    "SurvivalSearchSec", "int"],
     ["Stadium", "UnitsAt",           "StadiumUnitsAt",    "str"],    ; STADIUM_UNITS_AT (user 21/12/2026)
+    ["Stadium", "TimeStop",          "StadiumTimeStop",   "bool"],   ; time stop charm (TimeStop.ahk)
     ["Cards",   "Priority",          "CardPriority",      "list"],
     ["System",  "WebhookURL",        "WebhookURL",        "str"],
     ["System",  "WebhookEnabled",    "WebhookEnabled",    "bool"],
@@ -163,7 +167,8 @@ global SETTINGS_SCHEMA := [
     ["System",  "FindTextTolerance", "FindTextTolerance", "float"],
     ["System",  "RobustDetection",   "RobustDetection",   "bool"],
     ["System",  "RememberRobust",    "RememberRobust",    "bool"],
-    ["Buffer",  "Curse",             "BuffCurse",         "float"]
+    ["Buffer",  "Curse",             "BuffCurse",         "float"],
+    ["Buffer",  "Curse2",            "BuffCurse2",        "float"]    ; the second Buffer slot (one physical, one magic; user 25/12/2026)
 ]
 ; Map settings saved as a whole section: [AppConfig property, value type]
 global MAP_SETTINGS := [["DungeonScores", "int"], ["ShopBuy", "bool"], ["ShrineScores", "int"],
@@ -188,8 +193,10 @@ DefaultConfig() {
         MegumiForm: "Atk", MegumiAdapt1: "Divine Wings", MegumiAdapt2: "Heavenly Force", MegumiAdapt3: "AdaptedSlash",
                 ReplayDungeon: true, BuyKeys: false, StopAt2HP: true,
         StopAt2HPMap: "Shibuya Portal", NoKeysMap: "Shibuya Portal",
-        SurvivalHostKeys: "Use first", SurvivalNoKeys: "Join Players", SurvivalSearchSec: 60, SurvivalWaitFull: true, SurvivalBoosts: "Near best wave",     ; Stadium Survival with no Host Key left (SURVIVAL_NO_KEYS)
+        InfiniteLeave: true, InfiniteLeaveWave: 40,
+        SurvivalHostKeys: "Use first", SurvivalNoKeys: "Join Players", SurvivalSearchSec: 60, SurvivalWaitFull: true, SurvivalBoosts: "Best wave", SurvivalBuyCandy: true,     ; Stadium Survival with no Host Key left (SURVIVAL_NO_KEYS)
         StadiumUnitsAt: "Path entry",                              ; Heaven's Stadium units: octagon point by the way in, or the way in (STADIUM_UNITS_AT)
+        StadiumTimeStop: true,
         DungeonScores: Map(
             "Shop", 50, "Shrine", 80, "Hoard", 30, "Chest", 20, "RareChest", 100,
             "Explosive", -10, "Flying", -15, "Health", -200, "HoardDrop", -30, "Shield", -22,
@@ -217,7 +224,7 @@ DefaultConfig() {
         FindTextTolerance: 0,
         RobustDetection: true,
         RememberRobust: true,      ; keep the pictures found by Robust detection (System tab > Image Tools)
-        BuffCurse: 0.0,
+        BuffCurse: 0.0, BuffCurse2: 0.0,
         Matchmaking: PlayDefaults("mm"),   ; Activity tab, Play options: item -> Find Match (else Play Here)
         Replay: PlayDefaults("replay")     ;   item -> play again at the end (else back to the lobby)
     }
@@ -497,6 +504,15 @@ PresetSections() {
     return sections
 }
 
+; The slots switched on with that role, in slot order
+SlotsOf(option) {
+    slots := []
+    for slot, unit in AppConfig.Units
+        if (unit["Enabled"] && unit["Option"] = option)
+            slots.Push(slot)
+    return slots
+}
+
 LoadPreset(presetNum) {
     global AppConfig, loadingConfig, customSetupList
     path := PresetPath(presetNum)
@@ -516,7 +532,11 @@ LoadPreset(presetNum) {
         raw := IniRead(path, row[1], row[2], "`a")      ; `a = key missing -> keep default
         if (raw != "`a")
             ConfigSet(row[3], FromIni(raw, row[4], ConfigGet(row[3])))
+        else if (row[3] = "BuffCurse2")                 ; before 25/12/2026: one curse for every Buffer
+            AppConfig.BuffCurse2 := AppConfig.BuffCurse
     }
+    if (AppConfig.SurvivalBoosts = "Near best wave")    ; its name before 25/12/2026
+        AppConfig.SurvivalBoosts := "Best wave"
     for entry in MAP_SETTINGS {
         name := entry[1]
         values := AppConfig.%name%

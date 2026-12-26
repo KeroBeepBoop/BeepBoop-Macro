@@ -2,147 +2,233 @@
 ; code (by a person or an AI) requires crediting @kero.exe. See Macro.ahk.
 
 ; ==============================================================================
-; Lib/Hill.ahk - Placement of "Hill" units
+; Lib/Hill.ahk - Units that only go on hills (options "Hill" and "Carrot")
 ; ==============================================================================
-; How hills are found (before EVERY placement):
-;   1. unit deselected  -> capture a grid of pixels of the map   ("before")
-;   2. unit selected    -> capture the same grid                 ("after")
-;   3. a grid point is a hill point if it is green in "after" AND it was not
-;      green / changed a lot compared to "before". Grass, green UI, health
-;      bars... are green in both captures, so they are ignored.
-;   4. hill points are grouped into blobs; tiny blobs are noise.
-;   5. we click the free point (inside a blob, away from its border and from
-;      units already placed) closest to the center of the screen.
-; Only hill points are ever clicked: no spiral, no Lotus candidates.
+; The game colors the hills green while such a unit is selected. They are looked
+; for once in a match, 4 pictures (about 1 s):
+;   unit not selected / selected / selected, a moment later / not selected again
+; A hill point is green on the 2 pictures in the middle and not on the 2 others:
+; grass and buttons are green on all of them, health bars and effects are not at
+; the same place on 2 of them. Then the points are grouped into hills; what is
+; tiny or thin is not one.
+; Spots: well inside a hill first, the closest to the start point of the units.
+; A spot that is refused rules out what is close to it, a hill that refuses
+; several in a row is left. No spot left: the hills are looked for once more.
+; No hill at all: this slot is tried again after the others (effects over the
+; hills, no money to select the unit).
+; Before (user 23/12/2026: "it was not well made"): 2 pictures before EVERY unit,
+; a health bar or an effect could be a hill, and one refused spot ruled out a
+; whole small hill.
 ; ==============================================================================
 
 #Requires AutoHotkey v2.0
 
-global HILL_SCAN_BOUNDS   := { minX: 120, minY: 90, maxX: 680, maxY: 480 }  ; client coords
-global HILL_SCAN_STEP     := 6     ; px between two tested pixels
-global HILL_MIN_POINTS    := 6     ; smaller green blobs are noise (6 points ~ 200 px²)
-global HILL_MIN_GREEN     := 170   ; "green" = G >= 170, R <= 100, B <= 150,
-global HILL_MAX_RED       := 100   ;           G - R >= 90 and G - B >= 60
-global HILL_MAX_BLUE      := 150
-global HILL_MIN_CHANGE    := 40    ; R+G+B difference when the pixel was already green
-global HILL_SPOT_RADIUS   := 23    ; no click closer than this to a unit / refused spot
-global HILL_SELECT_DELAY  := 400   ; ms for the highlight to appear
-global HILL_SCAN_TRIES    := 3     ; scans before deciding there is no hill
-global HILL_MONEY_RETRIES := 20    ; seconds waiting for money on one spot
+global HILL_BOUNDS       := { minX: 60, minY: 64, maxX: 735, maxY: 500 }   ; client: hills are looked for there (the game's buttons are left out)
+global HILL_STEP         := 5      ; px between two points
+global HILL_MIN_POINTS   := 14     ; smaller: not a hill (14 points = 19 x 19 px)
+global HILL_MIN_DEEP     := 2      ; points from the border: thinner everywhere = not a hill (a bar, a line)
+global HILL_GOOD_DEEP    := 3      ; a spot this far from the border is fine, closer = tried later...
+global HILL_SHALLOW_PX   := 40     ; ...as if it were this many px farther, per missing point
+global HILL_MIN_GREEN    := 170    ; the bright green of the game: G >= 170, R <= 100, B <= 150,
+global HILL_MAX_RED      := 100    ;   G - R >= 90 and G - B >= 60
+global HILL_MAX_BLUE     := 150
+global HILL_MIN_CHANGE   := 40     ; R + G + B, for a point that was already green
+global HILL_GAIN         := 30     ; nothing found: greener than before by this much (a pale, see-through green)
+global HILL_MAX_PART     := 0.6    ; ...but not on more than this part of the screen (the light changed)
+global HILL_SETTLE       := 200    ; ms: the green goes away once the unit is not selected any more
+global HILL_SELECT_DELAY := 400    ; ms: ...and comes when it is selected (longer at each try)
+global HILL_AGAIN_AFTER  := 180    ; ms between the 2 pictures with the unit selected
+global HILL_TRIES        := 3      ; looks before "no hill"
+global HILL_SCANS_MAX    := 3      ; times the hills are looked for in a match, per slot
+global HILL_UNIT_GAP     := 23     ; px between two units (x UnitGap())
+global HILL_REFUSED_R    := 12     ; px around a refused spot
+global HILL_GIVE_UP      := 4      ; spots refused in a row on the same hill: this hill is left
+global HILL_REFUSED_MAX  := 14     ; refused spots for one slot: the slot is left
+global HILL_CAPTURES     := true   ; a picture in Debug when no hill is found (one per match, old ones are removed)
+global PT_HILL_MOUSE     := [400, 584]   ; client, on the XP bar: the unit at the mouse must not cover a hill
 
-; Places the hill units of a slot. Returns the new placement count.
-PlaceHillUnits(slot, s, placed := 0) {
-    refused := []        ; spots the game refused: never clicked again
-    moneyWaits := 0
-    while (placed < s.count) {
-        CheckScheduledTasks()
-        enableSkyArk()
-        if cardSelectorOpened()
-            cardSelector()
+; This match: spots [{x, y, deep, hill}], refused [[x, y]], bad: hill -> refused in a
+; row, scans: slot -> looks, later: slots to try again at the end
+global hills := { spots: [], refused: [], bad: Map(), scans: Map(), later: [], n: 0, shot: false }
 
-        spots := FindHillSpots(slot)
-        spot := ClosestFreeHillSpot(spots, refused)
-        if !IsObject(spot) {
-            SendAlert(spots.Length ? "Every hill is taken (slot " slot ")." : "No hill found (slot " slot ").", true)
-            return placed
-        }
+ResetHills() {
+    global hills := { spots: [], refused: [], bad: Map(), scans: Map(), later: [], n: 0, shot: false }
+}
 
-        if PlaceUnit(spot[1], spot[2], slot, s.target) {
-            placed++
-            moneyWaits := 0
-            AddToLog("Hill unit placed at X:" spot[1] " Y:" spot[2])
-            OnUnitPlaced(spot[1], spot[2], slot, s.option)
-        } else if CardsCameDuringTry() {
-            ; not refused: the same spot is picked again
-        } else if CheckInfinitePlacement() {
-            AddToLog("Placement limit reached for slot " slot ".")
-            return s.count
-        } else if (NotEnoughMoneyVisible() && moneyWaits < HILL_MONEY_RETRIES) {
-            moneyWaits++     ; wait for money, the same spot will be picked again
-            Sleep(1000)
-        } else {
-            AddToLog("Hill spot refused at X:" spot[1] " Y:" spot[2])
-            refused.Push(spot)
-            moneyWaits := 0
-        }
-        PlacementChecks()
+IsHillOption(option) => option = "Hill" || option = "Carrot"
+
+; Places the units of a slot on the hills. home: the closest spots to it first.
+; Returns the number of units placed. last: no other try after this one.
+PlaceHillUnits(slot, s, home, last := false) {
+    n := { refused: 0 }
+    placed := PlaceOnSpots(slot, s, 0, () => n.refused >= HILL_REFUSED_MAX ? 0 : NextHillSpot(slot, home), HillTried, &none)
+    HillTried(x, y, ok) {
+        n.refused := ok ? 0 : n.refused + 1
+        HillSpotDone(x, y, ok)
+        AddToLog(ok ? "Hill unit placed at X:" x " Y:" y : "Hill spot refused at X:" x " Y:" y)
     }
+    if (!none || placed >= s.count)
+        return placed
+    if (n.refused >= HILL_REFUSED_MAX)
+        SendAlert("Slot " slot ": " n.refused " spots refused in a row on the hills, slot left (" placed " of " s.count " placed).", true)
+    else if (!placed && !last && !hills.spots.Length) {
+        AddToLog("Slot " slot ": no hill found, tried again after the other slots")
+        hills.later.Push(slot)
+    } else
+        SendAlert(hills.spots.Length ? "Every hill is taken (slot " slot ": " placed " of " s.count " placed)." : "No hill found (slot " slot ").", true)
     return placed
 }
 
-; Returns the hill points (client coords) visible while the unit is selected
-FindHillSpots(slot) {
-    loop HILL_SCAN_TRIES {
-        MouseMove(PT_PARK_MOUSE[1], PT_PARK_MOUSE[2])   ; unit preview must not cover the map
+; Slots that found no hill in their turn: once more, all the other units are placed
+PlaceLateHillUnits(home) {
+    for slot in hills.later.Clone() {
+        s := SlotSettings(slot)
+        AddToLog("Slot " slot ": hills looked for again")
+        hills.scans[slot] := 0
+        placed := PlaceHillUnits(slot, s, home, true)
+        RememberSlotSpots(slot, s.option)
+        AddToLog("Completed " placed " placements for Slot " slot ".")
+    }
+    hills.later := []
+}
+
+; The best spot left [x, y], 0 when there is none (the hills are looked for when
+; nothing is known, or nothing is left)
+NextHillSpot(slot, home) {
+    loop {
+        best := 0, bestD := 0, gap := HILL_UNIT_GAP * UnitGap()
+        for spot in hills.spots {
+            if (hills.bad.Has(spot.hill) && hills.bad[spot.hill] >= HILL_GIVE_UP)
+                continue
+            d := Sqrt((spot.x - home[1]) ** 2 + (spot.y - home[2]) ** 2) + Max(0, HILL_GOOD_DEEP - spot.deep) * HILL_SHALLOW_PX
+            if (best && d >= bestD)
+                continue
+            if (NearOtherUnit(spot.x, spot.y, gap) || TooCloseToBigUnit(spot.x, spot.y) || HillRefusedNear(spot.x, spot.y) || OnGum(spot.x, spot.y))
+                continue
+            best := spot, bestD := d
+        }
+        if best
+            return [best.x, best.y]
+        done := hills.scans.Has(slot) ? hills.scans[slot] : 0
+        if (done >= HILL_SCANS_MAX || (done && !hills.spots.Length))
+            return 0
+        hills.scans[slot] := done + 1
+        if !FindHills(slot)
+            return 0
+    }
+}
+
+HillRefusedNear(x, y) {
+    for t in hills.refused
+        if ((x - t[1]) ** 2 + (y - t[2]) ** 2 < HILL_REFUSED_R ** 2)
+            return true
+    return false
+}
+
+; A spot tried: taken or refused, counted for its hill
+HillSpotDone(x, y, ok) {
+    if !ok
+        hills.refused.Push([x, y])
+    for spot in hills.spots
+        if (spot.x = x && spot.y = y) {
+            hills.bad[spot.hill] := ok ? 0 : (hills.bad.Has(spot.hill) ? hills.bad[spot.hill] : 0) + 1
+            return
+        }
+}
+
+; ==============================================================================
+; Looking for the hills
+; ==============================================================================
+
+; The hills shown while the unit of this slot is selected, kept in hills.spots.
+; Returns the number of spots.
+FindHills(slot) {
+    b := HILL_BOUNDS, cols := (b.maxX - b.minX) // HILL_STEP + 1, rows := (b.maxY - b.minY) // HILL_STEP + 1
+    look() => GridColors(b.minX, b.minY, cols, rows, HILL_STEP)
+    hills.spots := [], hills.bad := Map(), try_ := 1
+    while (try_ <= HILL_TRIES) {
+        PlacementChecks()                    ; cards, end of the match
+        CloseOpenPanel()
+        HoverPoint(PT_HILL_MOUSE[1], PT_HILL_MOUSE[2])
         SendGameKey("q")
-        Sleep(150)
-        before := ScanGridColors()
+        Sleep(HILL_SETTLE)
+        off1 := look()
         SendInput(String(slot))
-        Sleep(HILL_SELECT_DELAY * A_Index)   ; a bit longer at each try
-        after := ScanGridColors()
+        Sleep(HILL_SELECT_DELAY * try_)
+        on1 := look()
+        Sleep(HILL_AGAIN_AFTER)
+        on2 := look()
+        noMoney := NotEnoughMoneyVisible()
+        pale := false, found := HillSpots(off1, on1, on2, off1, cols, rows, false)
+        if !found.Length
+            pale := true, found := HillSpots(off1, on1, on2, off1, cols, rows, true)
+        if (HILL_CAPTURES && !hills.shot && !noMoney && (pale || !found.Length) && (found.Length || try_ = HILL_TRIES))
+            hills.shot := true, SaveDebugCapture(found.Length ? "HillPale" : "HillNotFound", , true)   ; the unit is still selected
         SendGameKey("q")
-        Sleep(100)
-
-        spots := HillSpotsFromScans(before, after)
-        if (spots.Length > 0) {
-            AddToLog("Hill scan: " spots.Length " possible spots.")
-            return spots
+        Sleep(HILL_SETTLE)
+        if found.Length {
+            found := HillSpots(off1, on1, on2, look(), cols, rows, pale)       ; still green without the unit: not a hill
+            if found.Length {
+                hills.spots := found
+                AddToLog("Hills: " hills.n (pale ? " (pale green)" : "") ", " found.Length " possible spots")
+                return found.Length
+            }
         }
-    }
-    return []
-}
-
-; Colors of the scan grid. Key = col * 1000 + row (see GridPoint)
-ScanGridColors() {
-    b := HILL_SCAN_BOUNDS
-    ft := FindText()
-    ft.ScreenShot(b.minX + SCREEN_TO_CLIENT_X, b.minY + SCREEN_TO_CLIENT_Y,
-                  b.maxX + SCREEN_TO_CLIENT_X, b.maxY + SCREEN_TO_CLIENT_Y)
-    colors := Map()
-    cols := (b.maxX - b.minX) // HILL_SCAN_STEP
-    rows := (b.maxY - b.minY) // HILL_SCAN_STEP
-    loop cols + 1 {
-        col := A_Index - 1
-        loop rows + 1 {
-            row := A_Index - 1
-            pt := GridPoint(col * 1000 + row)
-            colors[col * 1000 + row] := ft.GetColor(pt[1] + SCREEN_TO_CLIENT_X, pt[2] + SCREEN_TO_CLIENT_Y, 0) & 0xFFFFFF
-        }
-    }
-    return colors
-}
-
-GridPoint(key) {
-    return [HILL_SCAN_BOUNDS.minX + (key // 1000) * HILL_SCAN_STEP,
-            HILL_SCAN_BOUNDS.minY + Mod(key, 1000) * HILL_SCAN_STEP]
-}
-
-HillSpotsFromScans(before, after) {
-    hillPoints := Map()
-    for key, color in after {
-        if IsHillGreen(color) && (!IsHillGreen(before[key]) || ColorDistance(color, before[key]) >= HILL_MIN_CHANGE)
-            hillPoints[key] := true
-    }
-
-    spots := []
-    for blob in GroupGridPoints(hillPoints) {
-        if (blob.Length < HILL_MIN_POINTS)
+        if noMoney {                         ; it could not be selected: the same try again
+            SleepWithBufferTick(1000)
             continue
-        ; points whose 4 neighbours are also hill = safely inside the hill
-        inside := []
-        for key in blob {
-            if hillPoints.Has(key - 1) && hillPoints.Has(key + 1) && hillPoints.Has(key - 1000) && hillPoints.Has(key + 1000)
-                inside.Push(key)
         }
-        if (inside.Length = 0)
-            inside.Push(BlobMiddle(blob))
-        for key in inside {
-            pt := GridPoint(key)
-            if !IsOnGameUI(pt[1], pt[2])
-                spots.Push(pt)
+        try_++
+    }
+    return 0
+}
+
+; Spots of the hills seen on these 4 pictures (lists of colors, GridColors).
+; pale: greener than before is enough. hills.n: number of hills.
+HillSpots(off1, on1, on2, off2, cols, rows, pale) {
+    points := [], n := 0, points.Length := cols * rows
+    loop cols * rows {
+        i := A_Index
+        points[i] := HillPoint(on1[i], off1[i], pale) && HillPoint(on2[i], off1[i], pale) && HillPoint(on2[i], off2[i], pale)
+        n += points[i]
+    }
+    spots := [], hills.n := 0
+    if (n < HILL_MIN_POINTS || (pale && n > HILL_MAX_PART * cols * rows))
+        return spots
+    ; the buttons over the map are not a part of the hills
+    loop rows {
+        r := A_Index
+        loop cols {
+            i := (r - 1) * cols + A_Index
+            if (points[i] && !UnitSpotOk(HILL_BOUNDS.minX + (A_Index - 1) * HILL_STEP, HILL_BOUNDS.minY + (r - 1) * HILL_STEP, HILL_BOUNDS))
+                points[i] := false
         }
+    }
+    deep := HillDepths(points, cols, rows), group := []
+    group.Length := cols * rows
+    loop cols * rows {
+        if (!points[A_Index] || group.Has(A_Index))
+            continue
+        list := HillGroup(A_Index, points, group, cols, rows), top := 0
+        for i in list
+            top := Max(top, deep[i])
+        if (list.Length < HILL_MIN_POINTS || top < HILL_MIN_DEEP)
+            continue
+        hills.n++
+        for i in list
+            if (deep[i] >= Min(HILL_MIN_DEEP, top))
+                spots.Push({ x: HILL_BOUNDS.minX + Mod(i - 1, cols) * HILL_STEP, y: HILL_BOUNDS.minY + (i - 1) // cols * HILL_STEP
+                           , deep: deep[i], hill: hills.n })
     }
     return spots
+}
+
+; This point is green with the unit selected (on), and was not without it (off)
+HillPoint(on, off, pale) {
+    if !pale
+        return IsHillGreen(on) && (!IsHillGreen(off) || ColorDistance(on, off) >= HILL_MIN_CHANGE)
+    r := (on >> 16) & 0xFF, g := (on >> 8) & 0xFF, b := on & 0xFF, more := g - Max(r, b)
+    return more >= 15 && g >= 70 && more - (((off >> 8) & 0xFF) - Max((off >> 16) & 0xFF, off & 0xFF)) >= HILL_GAIN
 }
 
 IsHillGreen(color) {
@@ -156,78 +242,40 @@ ColorDistance(c1, c2) {
          + Abs((c1 & 0xFF) - (c2 & 0xFF))
 }
 
-; Connected groups (8 neighbours) of grid points
-GroupGridPoints(points) {
-    blobs := []
-    seen := Map()
-    for start in points {
-        if seen.Has(start)
-            continue
-        blob := []
-        queue := [start]
-        seen[start] := true
-        while (queue.Length > 0) {
-            key := queue.Pop()
-            blob.Push(key)
-            for offset in [-1001, -1000, -999, -1, 1, 999, 1000, 1001] {
-                next := key + offset
-                if points.Has(next) && !seen.Has(next) {
-                    seen[next] := true
-                    queue.Push(next)
-                }
-            }
+; How many points each one is from the border of its hill (1 = on the border):
+; two passes over the grid
+HillDepths(points, cols, rows) {
+    deep := [], deep.Length := cols * rows
+    at(c, r) => (c < 1 || r < 1 || c > cols || r > rows) ? 0 : deep[(r - 1) * cols + c]
+    loop rows {
+        r := A_Index
+        loop cols {
+            i := (r - 1) * cols + A_Index
+            deep[i] := points[i] ? 1 + Min(at(A_Index - 1, r), at(A_Index, r - 1), at(A_Index - 1, r - 1), at(A_Index + 1, r - 1)) : 0
         }
-        blobs.Push(blob)
     }
-    return blobs
+    loop rows {
+        r := rows - A_Index + 1
+        loop cols {
+            c := cols - A_Index + 1, i := (r - 1) * cols + c
+            if points[i]
+                deep[i] := Min(deep[i], 1 + Min(at(c + 1, r), at(c, r + 1), at(c + 1, r + 1), at(c - 1, r + 1)))
+        }
+    }
+    return deep
 }
 
-; Point of the blob closest to its average position (always inside the blob)
-BlobMiddle(blob) {
-    sumX := 0, sumY := 0
-    for key in blob {
-        pt := GridPoint(key)
-        sumX += pt[1], sumY += pt[2]
+; The points touching this one, from one to the next (8 neighbours)
+HillGroup(start, points, group, cols, rows) {
+    list := [], queue := [start], group[start] := true
+    while queue.Length {
+        i := queue.Pop(), list.Push(i)
+        c := Mod(i - 1, cols) + 1, r := (i - 1) // cols + 1
+        for d in [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]] {
+            c2 := c + d[1], r2 := r + d[2], j := (r2 - 1) * cols + c2
+            if (c2 >= 1 && r2 >= 1 && c2 <= cols && r2 <= rows && points[j] && !group.Has(j))
+                group[j] := true, queue.Push(j)
+        }
     }
-    midX := sumX / blob.Length, midY := sumY / blob.Length
-    best := blob[1], bestDist := ""
-    for key in blob {
-        pt := GridPoint(key)
-        d := (pt[1] - midX) ** 2 + (pt[2] - midY) ** 2
-        if (bestDist = "" || d < bestDist)
-            best := key, bestDist := d
-    }
-    return best
-}
-
-; Closest spot to the center that is not near a placed unit or a refused spot
-ClosestFreeHillSpot(spots, refused) {
-    center := PlacementCenter()
-    best := "", bestDist := ""
-    for pt in spots {
-        if IsNearPoint(pt, refused) || IsNearPlacedUnit(pt) || TooCloseToBigUnit(pt[1], pt[2])
-            continue
-        d := (pt[1] - center[1]) ** 2 + (pt[2] - center[2]) ** 2
-        if (bestDist = "" || d < bestDist)
-            best := pt, bestDist := d
-    }
-    return best
-}
-
-IsNearPoint(pt, points) {
-    for other in points {
-        if (pt[1] - other[1]) ** 2 + (pt[2] - other[2]) ** 2 < HILL_SPOT_RADIUS ** 2
-            return true
-    }
-    return false
-}
-
-; Clicking an existing unit opens its upgrade panel, which looks like a
-; successful placement: never pick a spot on top of a unit.
-IsNearPlacedUnit(pt) {
-    for unit in successfulCoordinates {
-        if (pt[1] - unit.x) ** 2 + (pt[2] - unit.y) ** 2 < HILL_SPOT_RADIUS ** 2
-            return true
-    }
-    return false
+    return list
 }

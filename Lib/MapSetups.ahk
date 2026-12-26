@@ -172,6 +172,11 @@ ParseZone(text, label, minX, minY, maxX, maxY) {
     return z
 }
 
+; Keys a setup may press. A preset can come from someone else: with the Windows
+; key and Enter, its key script could run any command on the PC (25/12/2026).
+; Names only: "vk5B" or "sc15B" (the Windows key too) are refused.
+IsWalkKey(name) => name ~= "i)^(?:[a-z0-9]|space|[lr]?shift|left|right|up|down)$"
+
 ; One step per line: "d down", "d up" or a wait in ms. Throws on a bad line.
 ParseKeySteps(text) {
     steps := []
@@ -187,8 +192,8 @@ ParseKeySteps(text) {
         }
         if !RegExMatch(line, "i)^(\S+)\s+(down|up)$", &m)
             throw Error("Keys, line " A_Index ": '" line "' should be like 'd down', 'd up' or 500")
-        if !GetKeyVK(m[1]) && !GetKeySC(m[1])
-            throw Error("Keys, line " A_Index ": unknown key '" m[1] "'")
+        if !IsWalkKey(m[1])
+            throw Error("Keys, line " A_Index ": '" m[1] "' is not allowed (letters, numbers, space, shift and arrows only)")
         steps.Push(m[1] " " StrLower(m[2]))
     }
     return steps
@@ -368,8 +373,9 @@ class KeyRecorder {
         if !this.isRecording()
             return
         ; a letter: the US one at that place (what Roblox reads, see GameKey in Core.ahk)
-        name := (k := UsKeyAt(sc)) != "" ? k : StrLower(GetKeyName(Format("vk{:X}sc{:X}", vk, sc)))
-        if (name = "" || this.skip.Has(name))
+        ; Same for the numbers of the top row (0x02-0x0B): "&", "é"... on a French keyboard
+        name := (k := UsKeyAt(sc)) != "" ? k : (sc >= 2 && sc <= 11) ? String(Mod(sc - 1, 10)) : StrLower(GetKeyName(Format("vk{:X}sc{:X}", vk, sc)))
+        if (!IsWalkKey(name) || this.skip.Has(name))        ; Alt, Ctrl, Windows... are not part of a walk
             return
         this.rec.Add(name, dir, KeyRecordNow())
     }

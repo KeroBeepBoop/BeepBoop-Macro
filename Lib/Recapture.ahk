@@ -10,13 +10,12 @@
 ; old picture, writes it into Lib\imageForCS.ahk and reloads.
 ;   Add Variant : old + new are both accepted (safe: old Roblox / new Roblox)
 ;   Replace     : only the new picture is kept
-; The original file is copied once to Lib\imageForCS.backup.ahk.
+; The original file is copied once per version to Lib\imageForCS.backup.ahk; an
+; update puts the user's pictures in the new file (PictureFile.ahk).
 ; ==============================================================================
 
 #Requires AutoHotkey v2.0
 
-global PATTERN_FILE   := A_ScriptDir "\Lib\imageForCS.ahk"
-global PATTERN_BACKUP := A_ScriptDir "\Lib\imageForCS.backup.ahk"
 global RECAPTURE_SHADE := 70       ; darkness of the overlay while drawing (0-255)
 global RECAPTURE_PREVIEW_W     := 400       ; max width of the picture preview (px)
 global RECAPTURE_PREVIEW_SCALE := 4         ; max zoom of small pictures in the preview
@@ -32,34 +31,13 @@ global robustFindsSaved := 0                ; A_TickCount of the last save
 
 ; Names of the pictures of imageForCS.ahk, sorted (for the picker)
 PatternNames() {
-    try text := FileRead(PATTERN_FILE)
+    try text := FileRead(PATTERN_FILE, "UTF-8")
     catch
         return []
     list := ""
     for entry in PatternEntries(text)
         list .= entry.name "`n"
     return StrSplit(Sort(RTrim(list, "`n"), "U"), "`n")
-}
-
-; Every 'name := "|<...>..."' of the file that is not inside a /* */ comment
-PatternEntries(text) {
-    comments := [], pos := 1
-    while (pos := RegExMatch(text, "s)/\*.*?\*/", &c, pos)) {
-        comments.Push([c.Pos, c.Pos + c.Len])
-        pos := c.Pos + c.Len
-    }
-    entries := [], pos := 1
-    while (pos := RegExMatch(text, 'm)^(\w+)[ \t]*:=[ \t]*\R?[ \t]*"(\|<[^"]*|)"', &m, pos)) {
-        inComment := false
-        for range in comments {
-            if (m.Pos >= range[1] && m.Pos < range[2])
-                inComment := true
-        }
-        if !inComment
-            entries.Push({ name: m[1], value: m[2], pos: m.Pos(2), len: m.Len(2) })
-        pos := m.Pos + m.Len
-    }
-    return entries
 }
 
 ; Small window to choose a picture: type to filter, double-click or Enter = choose
@@ -122,7 +100,7 @@ RecapturePattern(name, mode) {
     }
     if (name = "")
         return
-    text := FileRead(PATTERN_FILE)
+    text := FileRead(PATTERN_FILE, "UTF-8")
     entry := 0
     for e in PatternEntries(text) {
         if (e.name = name) {
@@ -205,21 +183,16 @@ RecapturePattern(name, mode) {
     if (answer != "Yes")
         return
 
-    if !FileExist(PATTERN_BACKUP)
-        FileCopy(PATTERN_FILE, PATTERN_BACKUP)
+    KeepOriginal()
     text := SubStr(text, 1, entry.pos - 1) value SubStr(text, entry.pos + entry.len)
     WriteText(PATTERN_FILE, text)
     for zone in outside
         WidenZone(zone, [x1, y1, x2, y2])
+    if outside.Length
+        NoteZone(name, [x1, y1, x2, y2])
     AddToLog("Picture '" name "' " (adding ? "variant added" : "replaced") ", reloading.")
     Sleep(300)
     Reload()
-}
-
-WriteText(path, text) {
-    file := FileOpen(path, "w", "UTF-8-RAW")
-    file.Write(text)
-    file.Close()
 }
 
 ; Shows a saved picture of Roblox exactly over the Roblox picture (1:1)
@@ -337,53 +310,6 @@ TakeSnapshot() {
         AddToLog("Snapshot failed (Roblox window not found?).")
     else
         AddToLog("Snapshot saved: " path)
-}
-
-; Zones a picture is searched in: every "Seen(Name, R_ZONE" of the Lib files,
-; with the [x1, y1, x2, y2] of "global R_ZONE := [...]".
-PatternZones(name) {
-    sources := []
-    loop files A_ScriptDir "\Lib\*.ahk" {
-        if !RegExMatch(A_LoopFileName, "i)^(FindText|Gdip_All|imageForCS|imageForCS\.backup)\.ahk$")
-            sources.Push({ path: A_LoopFileFullPath, text: FileRead(A_LoopFileFullPath) })
-    }
-    zoneNames := Map()
-    for src in sources {
-        pos := 1
-        ; Seen / SeenAny / SeenExact / SeenAnyExact(Name, R_ZONE  or  pattern: Name, region: R_ZONE (map intros)
-        while (pos := RegExMatch(src.text, "(?:\bSeen(?:Any)?(?:Exact)?\(\s*|\bpattern:\s*)" name
-                                 . "\s*,\s*(?:region:\s*)?(R_\w+)", &m, pos)) {
-            zoneNames[m[1]] := true
-            pos += m.Len
-        }
-    }
-    zones := []
-    for zoneName in zoneNames {
-        for src in sources {
-            if RegExMatch(src.text, "m)^global\s+" zoneName "\s*:=\s*\[\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\]", &z) {
-                zones.Push({ name: zoneName, path: src.path, box: [Integer(z[1]), Integer(z[2]), Integer(z[3]), Integer(z[4])] })
-                break
-            }
-        }
-    }
-    return zones
-}
-
-BoxInside(box, zone, margin) {
-    return box[1] >= zone[1] - margin && box[2] >= zone[2] - margin
-        && box[3] <= zone[3] + margin && box[4] <= zone[4] + margin
-}
-
-; Grows a zone constant in its source file so that it contains box (+ 6 px)
-WidenZone(zone, box) {
-    pad := 6
-    z := zone.box
-    newBox := [Min(z[1], box[1] - pad), Min(z[2], box[2] - pad), Max(z[3], box[3] + pad), Max(z[4], box[4] + pad)]
-    text := FileRead(zone.path)
-    text := RegExReplace(text, "m)^(global\s+" zone.name "\s*:=\s*)\[[^\]]*\]",
-                         "${1}[" newBox[1] ", " newBox[2] ", " newBox[3] ", " newBox[4] "]", , 1)
-    WriteText(zone.path, text)
-    AddToLog(Format("Zone {} widened to {},{} - {},{}.", zone.name, newBox*))
 }
 
 ; Darkens the Roblox picture and lets the player draw a box with the mouse.
@@ -574,7 +500,7 @@ ShowRobustFinds() {
 
     values := Map()
     try {
-        for entry in PatternEntries(FileRead(PATTERN_FILE))
+        for entry in PatternEntries(FileRead(PATTERN_FILE, "UTF-8"))
             values[entry.name] := entry.value
     }
 
@@ -669,7 +595,7 @@ ApplyRobustFinds(names, mode) {
                "BeepBoop Macro - Robust Finds", 0x24) != "Yes")
         return false
 
-    text := FileRead(PATTERN_FILE)
+    text := FileRead(PATTERN_FILE, "UTF-8")
     entries := PatternEntries(text)
     changed := 0
     loop entries.Length {                 ; from the end: positions before stay valid
@@ -694,8 +620,7 @@ ApplyRobustFinds(names, mode) {
         Popup("Nothing to change (already in imageForCS.ahk).", "BeepBoop Macro", 0x40)
         return true
     }
-    if !FileExist(PATTERN_BACKUP)
-        FileCopy(PATTERN_FILE, PATTERN_BACKUP)
+    KeepOriginal()
     WriteText(PATTERN_FILE, text)
     AddToLog(changed " picture(s) " (mode = "add" ? "got a new variant" : "replaced") " from Robust Finds, reloading.")
     Sleep(300)

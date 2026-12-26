@@ -7,9 +7,9 @@
 ; Started by the Accounts window (SetUpAsAdmin), Windows asks for the approval.
 ; Job file: [Job] User, Name, Folder, Ahk, Password (hidden, taken out at once;
 ; "" = the Windows account is there already). Answer: [Result] Done / Why.
-;   1. makes the Windows account: a normal one, not an administrator, that may
-;      sign in over Remote Desktop, its password never expires. Never changes
-;      an account that is already there.
+;   1. makes the Windows account: a normal one, not an administrator, its
+;      password never expires. One that is there already: nothing of it changes
+;      but the right to sign in over Remote Desktop (LetIn: also on Windows Home)
 ;   2. makes its profile folder, as its first sign-in would
 ;   3. a new account: turns off what the macro does not need (LightenAccount)
 ;   4. puts the macro in its Startup folder and on its desktop
@@ -17,6 +17,8 @@
 ; Do = delete (22/12/2026, user: "be able to delete a whole account"): closes
 ; its desktop, then deletes its folder in C:\Users, the Windows account and its
 ; macro. Only an account made here: its description in Windows says so.
+; Do = signout: closes a desktop, on a Windows that has no logoff.exe.
+; Do = remote / unremote: RDP Wrapper and Remote Desktop (RemoteDesktopSetup.ahk).
 ; ==============================================================================
 
 #Requires AutoHotkey v2.0
@@ -24,11 +26,15 @@
 #NoTrayIcon
 #Include %A_ScriptDir%\SecondDesktopCheck.ahk
 #Include %A_ScriptDir%\AccountTools.ahk
+#Include %A_ScriptDir%\RemoteDesktop.ahk
+#Include %A_ScriptDir%\RemoteDesktopSetup.ahk
 
+MACRO_DIR := RegExReplace(A_ScriptDir, "i)\\Lib$")       ; AccountTools.ahk: this script is in Lib itself
 global JOB_FILE := A_Args.Length ? A_Args[1] : ""
-if (JOB_FILE = "" || !FileExist(JOB_FILE))
+global JOBS := Map("", DoJob, "delete", DeleteJob, "signout", SignOutJob, "remote", RemoteJob, "unremote", RemoteJob)
+if (JOB_FILE = "" || !FileExist(JOB_FILE) || !JOBS.Has(what := IniRead(JOB_FILE, "Job", "Do", "")))
     ExitApp(2)
-ExitApp((IniRead(JOB_FILE, "Job", "Do", "") = "delete" ? DeleteJob() : DoJob()) ? 0 : 1)
+ExitApp(JOBS[what]() ? 0 : 1)
 
 DoJob() {
     Job(key) => IniRead(JOB_FILE, "Job", key, "")
@@ -40,10 +46,11 @@ DoJob() {
                 throw Error("There is already a Windows account " user ".")
             MakeUser(user, Unhide(password), Job("Name"))
             made := true
-            for sid in ["S-1-5-32-545", "S-1-5-32-555"]            ; Users, Remote Desktop Users
-                AddToGroup(user, sid)
+            AddToGroup(user, SID_USERS)
         } else if (WindowsAccount(user).sid = "")
             throw Error("There is no Windows account " user ".")
+        did := LetIn(user)
+        IniWrite(did (did != "" ? OpenOnce() : ""), JOB_FILE, "Result", "Did")
         profile := MakeProfile(user)
         if made
             IniWrite(LightenAccount(profile), JOB_FILE, "Result", "Light")
@@ -53,7 +60,9 @@ DoJob() {
         return true
     } catch as e {
         if made {
-            try DeleteProfile(user, WindowsAccount(user).sid)
+            sid := WindowsAccount(user).sid
+            try DeleteProfile(user, sid)
+            ForgetRights(sid)
             try ThisPc().Delete("user", user)
         }
         IniWrite(RegExReplace(Trim(e.Message), "\s+", " "), JOB_FILE, "Result", "Why")
@@ -78,6 +87,7 @@ DeleteJob() {
                 throw Error("The Windows account " user " is the one in use.")
             SignOut(user)
             DeleteProfile(user, who.sid)
+            ForgetRights(who.sid)
             ThisPc().Delete("user", user)
         }
         if DirExist(copy)
@@ -92,6 +102,39 @@ DeleteJob() {
         IniWrite(RegExReplace(Trim(e.Message), "\s+", " "), JOB_FILE, "Result", "Why")
         return false
     }
+}
+
+; Windows Home: its Remote Desktop must be open to normal accounts, once. The
+; service restarts to read it: the desktops that are open come back by themselves
+OpenOnce() {
+    if (GroupName(SID_REMOTE) != "")
+        return ""
+    try {
+        if !OpenToUsers(true)
+            return ""
+        stopped := StopRemoteDesktop()
+        Sc("config TermService start= auto")
+        IniWrite(stopped ? 0 : 1, JOB_FILE, "Result", "Restart")
+        why := stopped ? StartRemoteDesktop() : "the service did not stop"
+        return ", connection open to normal accounts" (why != "" ? ": " why : "")
+    } catch as e
+        return ", connection not open to normal accounts: " e.Message
+}
+
+; Windows Home: the right given to that account alone goes with it
+ForgetRights(sid) {
+    if (sid != "" && GroupName(SID_REMOTE) = "")
+        try SignInRight(sid, false)
+}
+
+; What logoff.exe does. Never this desktop nor the main one
+SignOutJob() {
+    user := IniRead(JOB_FILE, "Job", "User", ""), all := WindowsSessions()
+    if (!all.Has(StrLower(user)) || user = A_UserName || user = SessionText(DllCall("WTSGetActiveConsoleSessionId", "UInt"), 5))
+        return false
+    ok := DllCall("Wtsapi32\WTSLogoffSession", "Ptr", 0, "UInt", all[StrLower(user)].id, "Int", 0)
+    IniWrite(ok ? 1 : 0, JOB_FILE, "Result", "Done")
+    return ok
 }
 
 SignOut(user) {
@@ -149,17 +192,6 @@ MakeUser(user, password, name) {
     account.SetInfo()
 }
 
-; A group of Windows by its SID: its name depends on the language
-AddToGroup(user, sid) {
-    ptr := 0, name := Buffer(512, 0), domain := Buffer(512, 0), a := 256, b := 256, use := 0
-    if !DllCall("advapi32\ConvertStringSidToSidW", "Str", sid, "Ptr*", &ptr)
-        throw OSError()
-    ok := DllCall("advapi32\LookupAccountSidW", "Ptr", 0, "Ptr", ptr, "Ptr", name, "UInt*", &a, "Ptr", domain, "UInt*", &b, "Int*", &use)
-    DllCall("LocalFree", "Ptr", ptr)
-    if !ok
-        throw OSError()
-    ComObjGet("WinNT://" A_ComputerName "/" StrGet(name, "UTF-16") ",group").Add("WinNT://" A_ComputerName "/" user ",user")
-}
 
 ; Its folder in C:\Users, made now if it never signed in
 MakeProfile(user) {

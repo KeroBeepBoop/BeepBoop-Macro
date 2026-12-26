@@ -216,10 +216,29 @@ GoToPlayWaitingRoom(roomNumber := 1) {
     Sleep(1000)
 }
 
+; "Don't Miss Out!" (this week's Tournament, today's Daily Challenge): a small
+; window of the lobby, at the right of the screen (client 590-770, 205-330). It
+; hides the stage lists, Quests and the scroll bar of the teams, and its green
+; Accept starts something else: closed with its red X. Known by its colors since
+; 23/12/2026: the picture of its X (WeekTournament) never matched since the new
+; font of 10/12/2026 (0 of 168 captures with this window).
 FindWeeklyPopUp() {
-    if Seen(WeekTournament) {
-        ClickWait(PT_WEEKLY_CLOSE[1], PT_WEEKLY_CLOSE[2], 500)
+    CloseGameWindows()                       ; the other windows the lobby opens by itself (Match.ahk)
+    if !WeeklyPopUpSeen()
+        return false
+    AddToLog("'Don't Miss Out!' window closed")
+    ClickWait(PT_WEEKLY_CLOSE[1], PT_WEEKLY_CLOSE[2], 500)
+    return true
+}
+
+; Its red X (white cross in the middle), and its dark left side twice
+WeeklyPopUpSeen() {
+    Lit(x, y, red) {
+        c := SafePixelGetColor(x, y), r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
+        return red ? r >= 190 && g <= 70 && b <= 75 : Max(r, g, b) <= 48
     }
+    return Lit(751, 216, true) && Lit(771, 216, true) && Lit(761, 208, true) && Lit(600, 250, false) && Lit(600, 320, false)
+        && PixelSeen(0xFFFFFF, 759, 214, 763, 218, 20)
 }
 
 SelectStage(n := 1) {
@@ -315,6 +334,7 @@ GoToRaid(raidName, solo := true) {
     Sleep(500)
     HoldKey("a", 5000)
     Sleep(500)
+    FindWeeklyPopUp()
     ClickWait(raid.map[1], raid.map[2], 500)
     SelectStage(raid.act)
     PlaySolo(solo)
@@ -386,6 +406,7 @@ GoToMistyVillage(stage := "Day", solo := "") {
         }
         if (stage = "BloodMoon") {
             Sleep(300)                       ; stage panel drawn
+            FindWeeklyPopUp()
             if BloodMoonListed() {
                 ClickWait(PT_BLOOD_MOON[1], PT_BLOOD_MOON[2], 300)
             } else {
@@ -453,6 +474,7 @@ GoToArtifacts(stage := 1, solo := true) {
     Sleep(100)
     ClickWait(PT_SKIP_DIALOGUE[1], PT_SKIP_DIALOGUE[2], 200)
     ClickWait(280, 475, 200)                     ; open menu
+    FindWeeklyPopUp()
     ClickWait(700, 230 + (stage - 1) * 60, 200)  ; select stage
     ClickWait(400, 435, 200)                     ; select
     ; Find Match (Play options, 21/12/2026; not checked in game yet): the

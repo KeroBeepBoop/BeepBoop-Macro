@@ -29,10 +29,10 @@ global opened := 0
 SplitPath(A_ScriptDir, , &MACRO_DIR)
 DetectHiddenWindows(true)
 SetTitleMatchMode(1)                        ; title starts with
-if (IniRead(COMMAND_INI, "Command", "Do", "") = "closing")      ; done: this is the next time
+if (IniRead(COMMAND_INI, "Command", "Do", "") = "closing" && OrderForMe())      ; done: this is the next time
     try FileDelete(COMMAND_INI)
 for arg in A_Args {
-    if (arg != "--open" || ReadOrder() = "close")
+    if (arg != "--open" || (ReadOrder() = "close" && OrderForMe()))
         continue
     if !MacroOpen()
         OpenMacro()
@@ -49,6 +49,13 @@ OpenMacro() {
     try Run('"' A_AhkPath '" "' MACRO_DIR '\Macro.ahk"', MACRO_DIR)
 }
 
+; The folder can be open in another Windows account too: only the one named in the
+; order takes it (25/12/2026)
+OrderForMe() {
+    who := IniRead(COMMAND_INI, "Command", "User", "")
+    return who = "" || who = A_UserName
+}
+
 ; "" = none, or too old
 ReadOrder() {
     at := IniRead(COMMAND_INI, "Command", "At", "")
@@ -60,6 +67,8 @@ ReadOrder() {
 LookForOrder() {
     if !FileExist(COMMAND_INI)
         return
+    if !OrderForMe()                        ; this desktop is not the one of the account: nothing to do here
+        ExitApp()
     order := ReadOrder()
     if (order = "close") {
         CloseDesktop()

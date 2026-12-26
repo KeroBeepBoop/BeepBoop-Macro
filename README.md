@@ -67,12 +67,14 @@ Leave the role on Other for a normal unit. These units need their own role:
 | Megumin | Uses her ability once, at level 6 |
 | Misty | Upgraded to level 2 as soon as he is placed |
 | Enel | Uses Sky Ark |
+| Vego and Carrot | One slot each. They are fused when both are maxed. Carrot goes on a hill. |
+| Magician | Puts his gums on the path |
 
 "Farms far away" keeps your farms away from the other units. With "Use Priority Order", units are upgraded in the order you set below it.
 
 ## The other tabs
 
-Activity shows the options of what you play: Find Match and Replay, dungeon shop and shrine choices, or where units go in Heaven's Stadium.
+Activity shows the options of what you play: Find Match and Replay, dungeon shop and shrine choices, or where units go in Heaven's Stadium. For an infinite, you can also choose the wave to leave at.
 
 Maps sets the camera and the walk at the start of each map. Most people never need to touch it.
 
@@ -102,7 +104,7 @@ Don't share your webhook URL, your bot token or the `Lib\Settings` folder. Both 
 
 `Accounts.ahk` runs the macro on several Roblox accounts on the same PC. Each account gets its own Windows account and its own desktop, so your mouse stays free.
 
-You need Remote Desktop turned on in Windows, and an add-on such as RDP Wrapper to open several desktops at once. RDP Wrapper is not made or supported by Microsoft. Each account uses about 3 GB of memory.
+You need Remote Desktop turned on in Windows, and RDP Wrapper to open several desktops at once. The "Install RDP" button sets up both. RDP Wrapper is not made or supported by Microsoft. Windows Home should work too, but this is still in beta. Each account uses about 3 GB of memory.
 
 1. Open `Accounts.ahk` and press "+ Add Account".
 2. In the new desktop, sign in to Roblox and check your settings. You only do this once.
@@ -118,7 +120,9 @@ You need Remote Desktop turned on in Windows, and an add-on such as RDP Wrapper 
 
 ## Update
 
-Download the new version and extract it into a new folder. To keep your presets and settings, copy the `Lib\Settings` folder from the old version into the new one.
+From v2.6 on, an "Update" button shows up in the title bar when a new version is out. One click installs it. Your settings, presets, webhook and recaptured images are kept.
+
+From v2.5 or older, download the new version by hand one last time and extract it into a new folder. To keep your presets and settings, copy the `Lib\Settings` folder from the old version into the new one.
 
 ## Credits
 

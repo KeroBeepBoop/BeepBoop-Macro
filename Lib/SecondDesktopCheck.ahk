@@ -78,12 +78,22 @@ RemoteDesktopAddOn() {
 }
 
 ; Windows' Remote Desktop service runs (true too when Windows does not say)
-RemoteDesktopRuns() {
+RemoteDesktopRuns() => ServiceState("TermService").state = 4
+
+; A Windows service. there: it exists. state: 1 stopped, 2 starts, 3 stops, 4
+; runs (4 too when Windows does not say). start: 2 with Windows, 3 when it is
+; needed, 4 never (disabled)
+ServiceState(name) {
+    found := { there: true, state: 4, start: RegRead("HKLM\SYSTEM\CurrentControlSet\Services\" name, "Start", 3) }
     all := DllCall("advapi32\OpenSCManagerW", "Ptr", 0, "Ptr", 0, "UInt", 1, "Ptr")
-    one := all ? DllCall("advapi32\OpenServiceW", "Ptr", all, "Str", "TermService", "UInt", 4, "Ptr") : 0
-    status := Buffer(28, 0), known := one && DllCall("advapi32\QueryServiceStatus", "Ptr", one, "Ptr", status)
+    one := all ? DllCall("advapi32\OpenServiceW", "Ptr", all, "Str", name, "UInt", 4, "Ptr") : 0
+    if (all && !one && A_LastError = 1060)              ; no service of this name
+        found.there := false
+    status := Buffer(28, 0)
+    if (one && DllCall("advapi32\QueryServiceStatus", "Ptr", one, "Ptr", status))
+        found.state := NumGet(status, 4, "UInt")
     for handle in [one, all]
         if handle
             DllCall("advapi32\CloseServiceHandle", "Ptr", handle)
-    return !known || NumGet(status, 4, "UInt") = 4      ; 4 = running
+    return found
 }

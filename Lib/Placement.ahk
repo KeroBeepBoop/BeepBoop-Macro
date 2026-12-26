@@ -5,7 +5,8 @@
 ; Lib/Placement.ahk - Spiral Lotus placement (v1.7 logic)
 ; ==============================================================================
 ; Spiral from the center, candidate spots around every placed unit, waits for
-; money, infinite placement backtracking. "Hill" units: see Hill.ahk.
+; money, infinite placement backtracking. "Hill" units: see Hill.ahk, Vego and
+; Carrot: Fusion.ahk.
 ; ==============================================================================
 
 #Requires AutoHotkey v2.0
@@ -32,7 +33,6 @@ UnitGap() => InStadiumMatch() ? STADIUM_UNIT_SCALE : 1
 
 ; Placement bounds (client coords). A point outside goes back to the center.
 global LOTUS_BOUNDS  := { minX: 120, minY: 120, maxX: 680, maxY: 480 }
-global REPLACE_BOUNDS := { minX: 190, minY: 150, maxX: 700, maxY: 520 }   ; ReplaceUnit (Megumi)
 
 ; Game UI rectangles where we must never click to place a unit. CLIENT coords,
 ; measured on captures (before 22/12/2026 they were screen coords, 35 / 46 px off).
@@ -109,6 +109,14 @@ SlotSettings(slot) {
     }
 }
 
+; First enabled slot with this option, 0 when there is none
+SlotWithOption(option) {
+    for slot, u in AppConfig.Units
+        if (u["Enabled"] && u["Option"] = option)
+            return slot
+    return 0
+}
+
 ; Farm & Fat units take more space: wider candidate grid in Spiral Lotus
 IsBigUnit(option) {
     return (option = "Farm" || option = "Fat")
@@ -138,6 +146,8 @@ PlaceUnit(x, y, slot, target := "First") {
         AddToLog("Spot " x "," y " is under a game button: not clicked")
         return false
     }
+    if (IsTimedOption(AppConfig.Units[slot]["Option"]) && (!panelNames.Has(slot) || AppConfig.Units[slot]["Option"] = "Enel"))
+        WaitClearPicture()            ; its name is read just after: not during a time stop (TimeStop.ahk)
     CloseDefensePanel()               ; left open by the try before: it would be read as the answer of this one
     redBefore := RedTextVisible()     ; red text of an older try (see IsPlacementSuccessful)
     SendInput(String(slot))
@@ -249,10 +259,35 @@ IsPlacementSuccessful(redBefore := true) {
     return false
 }
 
-; Red text on the right: this unit reached its placement limit
+; Red text on the right: this unit reached its placement limit. Seen twice in
+; a row; a picture of it is kept. Not just after a defense was placed: the game's
+; answers to it are as wide and at the same place (24/12/2026 00:25, on its picture: "You've
+; placed all 3 Crusader Decoys this match!", slot 6 given up with 0 of 1 units; 2 more on
+; 23/12/2026 came 2 and 3 s after a cannon and walls. The 11 others of 22-23/12/2026, on a
+; Buffer slot most of the time, are not explained: no picture of them)
+global DEFENSE_TEXT_TIME := 4500       ; ms after a defense's key or click
 CheckInfinitePlacement() {
-    return PixelSeen(COLOR_RED_TEXT, 600, 420, 620, 470)
+    global limitShots
+    if (A_TickCount - defenseKeyAt < DEFENSE_TEXT_TIME)
+        return false
+    if !(PlacementLimitText() && (Sleep(60), PlacementLimitText()))
+        return false
+    if (limitShots < 4 && (path := SaveDebugCapture("PlacementLimit", , true)))
+        limitShots++, AddToLog("   capture: " path)
+    return true
 }
+PlacementLimitText() => PixelSeen(COLOR_RED_TEXT, 600, 420, 620, 470) || RedTextInVeil(600, 420, 620, 470, 30)
+global limitShots := 0
+
+; One message on Discord per slot and match
+PlacementLimitAlert(slot, placed, count) {
+    text := "Slot " slot ": the game says its placement limit is reached, with " placed " of " count " units placed. Check the number of units of this slot, or if another player uses the same unit."
+    if limitTold.Has(slot)
+        return AddToLog(text)
+    limitTold[slot] := true
+    SendAlert(text, true)
+}
+global limitTold := Map()              ; slots told in this match (TryPlacingUnits)
 
 ; What happens right after a unit is placed
 OnUnitPlaced(x, y, slot, option) {
@@ -267,9 +302,9 @@ OnUnitPlaced(x, y, slot, option) {
         AddToLog("Misty: upgrading to level " level)
         UpgradeUnitToLevel(x, y, level)
     } else if (option = "Enel" && !enel.hasEnel) {
-        enel.hasEnel := true
-        enel.x := x
-        enel.y := y
+        enel.hasEnel := true, enel.unit := successfulCoordinates[successfulCoordinates.Length]
+        enel.x := x, enel.y := y
+        enel.next := A_TickCount + SKY_ARK_EVERY     ; the first one was just used (SetupPlacedUnit)
     }
 }
 
@@ -341,7 +376,7 @@ QuickPlacementChecks() {
 }
 
 ; ==============================================================================
-; Spiral movement (shared by Spiral Lotus and ReplaceUnit)
+; Spiral movement
 ; ==============================================================================
 NewSpiral() {
     return { dirIndex: 0, directionCount: 0, steps: SPIRAL_START_STEP }
@@ -376,7 +411,10 @@ TurnSpiral(spiral) {
 ; Never true on Enel's panel: a click on another unit can select Enel, and
 ; clicking its switch turns its auto ability ON.
 AbilityOffSeen() {
-    return SwitchOffSeen() && !EnelPanelOpen()
+    off := SwitchOffSeen()
+    if (off && enel.hasEnel && TimeStopped())        ; his name can't be read then
+        WaitClearPicture(), off := SwitchOffSeen()
+    return off && !EnelPanelOpen()
 }
 
 ; The switch of the open panel shows "Off" (whatever the unit)
@@ -618,7 +656,7 @@ LearnPanelName(slot) {
     prof := PanelNameProfile()
     Sleep(120)
     q := PanelNameProfile()
-    if (IsObject(prof) && IsObject(q) && PanelNameScore(prof, q) >= NAME_SAME)
+    if (IsObject(prof) && IsObject(q) && PanelNameScore(prof, q) >= NAME_SAME && !TimeStopped())
         panelNames[slot] := { p: q, hits: 0, fails: 0 }
 }
 
@@ -647,8 +685,9 @@ TimedUnitPanel(option) {
     if !slot
         return false
     o := SlotSettings(slot).option
-    return o != option && (o = "Buffer" || o = "Rukia" || o = "Megumin" || o = "Enel")
+    return o != option && IsTimedOption(o)
 }
+IsTimedOption(o) => o = "Buffer" || o = "Rukia" || o = "Megumin" || o = "Enel"
 
 ; "on" / "off" as soon as it is read, "" after ms
 SwitchStateWithin(ms) {
@@ -718,7 +757,7 @@ IsOnGameUI(x, y) {
         if IsInsideRect(rect, x, y)
             return true
     }
-    return InStadiumMatch() && (InZones(STADIUM_UI_ZONES, x, y) || OnMatchButton(x, y))
+    return OnMahoragaWheel(x, y) || (InStadiumMatch() && (InZones(STADIUM_UI_ZONES, x, y) || OnMatchButton(x, y)))
 }
 
 ; A spot the grid / the spiral may try: in the bounds, no button there
@@ -836,16 +875,20 @@ TryPlacingUnits() {
 ; Spiral Lotus
 ; ==============================================================================
 SpiralLotusPlacement() {
-    global successfulCoordinates, maxedCoordinates, hiddenUnits, CoordToTest, TestedCoord, RefusedCoord, enel
-    enel.hasEnel := false
-    enel.panel := ""          ; taken again in each match (13/12/2026: a wrong picture was kept for the whole run)
-    enel.misses := 0
+    global successfulCoordinates, maxedCoordinates, hiddenUnits, unitShots, CoordToTest, TestedCoord, RefusedCoord
+    ResetEnel()               ; his name too: taken again in each match (13/12/2026: a wrong picture was kept for the whole run)
     panelNames.Clear()        ; names of the units, by slot: taken again in each match
     ResetBufferChains()
     ResetRukia()
+    ResetMahoraga()
+    ResetHills()
+    ResetFusion()
+    ResetGums()
+    ResetTimeStop()
+    limitTold.Clear()
     successfulCoordinates := []
     maxedCoordinates := []
-    hiddenUnits := []
+    hiddenUnits := [], unitShots := 0
 
     lotus := NewLotus()
     for home in lotus.homes                    ; one candidate list per start point
@@ -855,9 +898,9 @@ SpiralLotusPlacement() {
     if (lotus.homes.Length > 1)
         AddToLog("Heaven's Stadium: units on 8 points around the middle circle (octagon)")
     SpotMemoryStart(lotus.home)                ; same map as before: its spots first (SpotMemory.ahk)
-    farms := { lotus: 0 }                      ; the Farms' own spiral (PlaceFarmUnits), made by the 1st Farm slot
+    farms := { corners: 0, turn: 1, at: [], bad: [], ring: 1, miss: 0 }          ; PlaceFarmUnits
 
-    for slot in [1, 2, 3, 4, 5, 6] {
+    for slot in [1, 2, 3, 4, 5, 6] {           ; always in this order (user 23/12/2026: Carrot went before a Vego of a slot above his)
         CheckScheduledTasks()
         s := SlotSettings(slot)
         if !s.enabled
@@ -865,12 +908,12 @@ SpiralLotusPlacement() {
         AddToLog("Starting placements for Slot " slot " with " s.count " placements.")
 
         switch s.option {
-            case "Hill":   placed := PlaceHillUnits(slot, s)
+            case "Hill", "Carrot": placed := PlaceHillUnits(slot, s, lotus.home)
             case "Buffer": placed := PlaceBufferUnits(slot, s, lotus)
             case "Rukia":  placed := PlaceRukiaUnits(slot, s, lotus)    ; Rukia.ahk: all placed, then ability, ON 21 s apart
             case "Farm":
                 if AppConfig.FarmsApart {
-                    placed := PlaceFarmUnits(slot, s, farms)   ; far from the other units
+                    placed := PlaceFarmUnits(slot, s, farms, lotus)   ; far from the other units
                 } else {
                     StartLotusSlot(lotus)
                     placed := PlaceLotusUnits(slot, s, lotus, 0, s.count)
@@ -881,18 +924,45 @@ SpiralLotusPlacement() {
         }
         RememberSlotSpots(slot, s.option)
         AddToLog("Completed " placed " placements for Slot " slot ".")
+        GumTick(true)                          ; a Magician is there: his gums (Gums.ahk)
     }
+    PlaceLateHillUnits(lotus.home)             ; no hill was found in their turn (Hill.ahk)
+    PlaceLeftSlots(lotus)
     SpotMemoryDone()
     AddToLog("All slot placements completed.")
 }
 
 ; Spiral state shared by every slot
 ; homes: start points (1, or 4 in Heaven's Stadium), cur: the one in use,
-; stacks: their candidate lists (CoordToTest is the one of cur)
+; stacks: their candidate lists (CoordToTest is the one of cur), left: slots
+; left after SPOTS_REFUSED_MAX refused spots
 NewLotus() {
     homes := PlacementHomes()
     return { home: homes[1], x: homes[1][1], y: homes[1][2], spiral: NewSpiral()
-        , homes: homes, cur: 1, stacks: [] }
+        , homes: homes, cur: 1, stacks: [], left: Map() }
+}
+
+; ------------------------------------------------------------------------------
+; Nothing but refused spots: no unit in this slot of the team, or a unit that only goes
+; on hills. The slot is left after SPOTS_REFUSED_MAX in a row, tried once more after the
+; others. Before 23/12/2026 the macro went on until the end of the match, and nothing was
+; upgraded. (user's matches of 22-23/12/2026: 27 refused at most, for all the slots)
+; ------------------------------------------------------------------------------
+global SPOTS_REFUSED_MAX   := 50
+global SPOTS_REFUSED_AGAIN := 20
+
+PlaceLeftSlots(lotus) {
+    for slot in lotus.left.Clone() {
+        s := SlotSettings(slot), units := SlotUnits(slot).Length
+        lotus.left.Delete(slot)
+        AddToLog("Slot " slot ": tried once more")
+        StartLotusSlot(lotus)
+        placed := PlaceLotusUnits(slot, s, lotus, units, s.count, , SPOTS_REFUSED_AGAIN)
+        RememberSlotSpots(slot, s.option)
+        if (placed < s.count)
+            SendAlert("Slot " slot ": every spot refused, " placed " of " s.count " units placed. Is there a unit in this slot of your team? A unit that only goes on hills needs the option Hill.", true)
+        AddToLog("Completed " placed " placements for Slot " slot ".")
+    }
 }
 
 ; Several start points: after each placed unit, the next one (its candidates,
@@ -917,93 +987,169 @@ StartLotusSlot(lotus) {
 }
 
 ; ------------------------------------------------------------------------------
-; Farms far away (21/12/2026, user): a Farm is big and does not attack, it
-; went among the other units and took their room. With "Farms far away"
-; (Units tab), the Farms go to the 4 corners of the screen, one Farm per
-; corner in turn, the corner farthest from the units already placed first.
-; The Farms have their own candidate list: before, the spots around a placed
-; unit were shared by every slot, the slots after a Farm would have gone to
-; the Farm's corner. Corners: inside LOTUS_BOUNDS, clear of the game's buttons
-; (left / right columns, HP panel and boosts top left, party top right,
-; units bar at the bottom; GAME_UI_RECTS too, see IsOnGameUI).
+; Farms far away (21/12/2026, user): a Farm is big and does not attack, it went among
+; the other units and took their room. With "Farms far away" (Units tab):
+; - the 4 corners of the screen in turn, one spot each, until one takes a Farm (the
+;   corner farthest from the units first);
+; - the next Farms around it, at the distance that works.
+; Before 23/12/2026: one Farm per corner, and the same corner until a spot worked (the
+; user's match on Planet Greenie: 29 s for one Farm, all refused in the first corner).
+; Corners: inside LOTUS_BOUNDS, clear of the game's buttons.
 ; ------------------------------------------------------------------------------
-global FARM_ROCK_GAP := 14     ; Stadium: px between a Farm's first spot and a rock (placed 9-19 px away on 22/12/2026)
-global FARM_CORNERS := [[220, 200], [600, 180], [220, 440], [600, 440]]   ; client: top left, top right, bottom left, bottom right
+global FARM_CORNERS     := [[220, 200], [600, 180], [220, 440], [600, 440]]   ; client: top left, top right, bottom left, bottom right
+global FARM_CORNER_STEP := 36      ; px between two spots of a corner...
+global FARM_CORNER_SIZE := 3       ; ...and how many on each side of it
+global FARM_RINGS       := [52, 69, 92, 115]   ; px between two Farms, the closest first...
+global FARM_RING_MISS   := 2       ; ...a distance refused this many times in a row is left
+global FARM_ROCK_GAP    := 14      ; Stadium: px between a Farm and a rock (placed 9-19 px away on 22/12/2026)
 
-FarmCorners() {
-    corners := []
-    for c in FARM_CORNERS
-        if (!IsOnGameUI(c[1], c[2]) && !InStadiumCircle(c[1], c[2]) && IsObject(c := OffRocks(c)))
-            corners.Push([c[1], c[2]])
-    if !corners.Length
-        corners.Push(PlacementCenter())
-    ; farthest from the units already placed (their closest one) first
-    others := []
-    for u in successfulCoordinates
-        if !IsBigUnit(SlotSettings(u.slot).option)
-            others.Push(u)
-    if !others.Length
-        return corners
-    far := Map()
-    for i, c in corners {
-        d := 0x7FFFFFFF
-        for u in others
-            d := Min(d, (c[1] - u.x) ** 2 + (c[2] - u.y) ** 2)
-        far[i] := d
+; farms: shared by the Farm slots of the match. corners: in the order they are tried, turn:
+; the next one, at: Farms placed around the same place, bad: refused spots, ring: index in
+; FARM_RINGS, miss: refused in a row there
+PlaceFarmUnits(slot, s, farms, lotus) {
+    global CoordToTest
+    if !IsObject(farms.corners)
+        farms.corners := FarmCorners()
+    mainList := CoordToTest, CoordToTest := []      ; the spots around a Farm are not for the other units (BacktrackPlacements)
+    try placed := PlaceOnSpots(slot, s, 0, () => NextFarmSpot(farms), (x, y, ok) => FarmSpotDone(farms, x, y, ok), &none)
+    finally CoordToTest := mainList
+    if (none && placed < s.count) {
+        AddToLog("Slot " slot ": no room left for a Farm in the corners, placed with the other units")
+        StartLotusSlot(lotus)
+        placed := PlaceLotusUnits(slot, s, lotus, placed, s.count)
     }
-    sorted := []
-    while sorted.Length < corners.Length {
-        best := 0
-        for i, c in corners
-            if far.Has(i) && (!best || far[i] > far[best])
-                best := i
-        sorted.Push(corners[best])
-        far.Delete(best)
-    }
-    return sorted
+    return placed
 }
 
-; Heaven's Stadium: a corner on a rock moved to the closest spot off the rocks
-; (22/12/2026: the bottom left one was on a rock in 6 matches of 6, refused each
-; time, then up to 8 random clicks around it). 0: none within 60 px.
-OffRocks(c) {
-    if !OnKnownRock(c[1], c[2], FARM_ROCK_GAP)
-        return c
-    best := 0, bestD := 0
-    loop 25 {
-        dx := (A_Index - 13) * 5
-        loop 25 {
-            dy := (A_Index - 13) * 5, x := c[1] + dx, y := c[2] + dy, d := dx * dx + dy * dy
-            if ((!best || d < bestD) && UnitSpotOk(x, y) && !InStadiumCircle(x, y) && !OnKnownRock(x, y, FARM_ROCK_GAP))
+; The corners, the farthest from the units already placed (their closest one) first
+FarmCorners() {
+    corners := [], far := []
+    for c in FARM_CORNERS {
+        d := 0x7FFFFFFF
+        for u in successfulCoordinates
+            if !IsBigUnit(SlotSettings(u.slot).option)
+                d := Min(d, (c[1] - u.x) ** 2 + (c[2] - u.y) ** 2)
+        at := 1
+        while (at <= far.Length && far[at] >= d)
+            at++
+        corners.InsertAt(at, c), far.InsertAt(at, d)
+    }
+    return corners
+}
+
+; The next spot for a Farm: around the ones already there, else the next corner. 0 = none left
+NextFarmSpot(farms) {
+    while (farms.at.Length && farms.ring <= FARM_RINGS.Length) {
+        if IsObject(spot := BesideFarms(farms))
+            return spot
+        farms.ring++, farms.miss := 0
+    }
+    loop farms.corners.Length
+        if IsObject(spot := CornerSpot(farms.corners[Mod(farms.turn + A_Index - 2, farms.corners.Length) + 1]))
+            return spot
+    return 0
+}
+
+FarmSpotDone(farms, x, y, ok) {
+    beside := farms.at.Length && farms.ring <= FARM_RINGS.Length
+    if ok {
+        if !beside                                  ; first one of this place
+            farms.at := [], farms.ring := 1
+        farms.at.Push([x, y]), farms.miss := 0
+        return
+    }
+    farms.bad.Push([x, y])
+    if !beside {                                    ; the corner after this one (a known spot may be in any of them)
+        near := 1
+        for i, c in farms.corners
+            near := (c[1] - x) ** 2 + (c[2] - y) ** 2 < (farms.corners[near][1] - x) ** 2 + (farms.corners[near][2] - y) ** 2 ? i : near
+        farms.turn := Mod(near, farms.corners.Length) + 1
+    } else if (++farms.miss >= FARM_RING_MISS)
+        farms.ring++, farms.miss := 0
+}
+
+; Around the Farms placed, at the distance tried now: close to the first one, away from the
+; other units and from the refused spots
+BesideFarms(farms) {
+    gap := Round(FARM_RINGS[farms.ring] * UnitGap()), first := farms.at[1], best := 0, bestD := 0
+    for at in farms.at
+        for way in [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] {
+            x := at[1] + way[1] * gap, y := at[2] + way[2] * gap
+            if !FarmSpotFree(x, y)
+                continue
+            room := 150
+            for u in successfulCoordinates
+                if !IsBigUnit(SlotSettings(u.slot).option)
+                    room := Min(room, Sqrt((u.x - x) ** 2 + (u.y - y) ** 2))
+            d := Sqrt((x - first[1]) ** 2 + (y - first[2]) ** 2) - 0.5 * room
+            for bad in farms.bad
+                d += Sqrt((bad[1] - x) ** 2 + (bad[2] - y) ** 2) < gap ? 60 : 0
+            if (!best || d < bestD)
+                best := [x, y], bestD := d
+        }
+    return best
+}
+
+; The free spot closest to this corner, rather away from the middle
+CornerSpot(corner) {
+    step := FARM_CORNER_STEP * UnitGap(), c := PlacementCenter(), best := 0, bestD := 0, n := 2 * FARM_CORNER_SIZE + 1
+    loop n {
+        dx := (A_Index - FARM_CORNER_SIZE - 1) * step
+        loop n {
+            dy := (A_Index - FARM_CORNER_SIZE - 1) * step, x := Round(corner[1] + dx), y := Round(corner[2] + dy)
+            d := Sqrt(dx * dx + dy * dy) - 0.1 * Sqrt((x - c[1]) ** 2 + (y - c[2]) ** 2)
+            if ((!best || d < bestD) && FarmSpotFree(x, y))
                 best := [x, y], bestD := d
         }
     }
     return best
 }
 
-; farms: { lotus } shared by the Farm slots of the match (0 before the 1st)
-PlaceFarmUnits(slot, s, farms) {
-    global CoordToTest
-    if !IsObject(farms.lotus) {
-        homes := FarmCorners()
-        farms.lotus := { home: homes[1], x: homes[1][1], y: homes[1][2], spiral: NewSpiral()
-            , homes: homes, cur: 1, stacks: [] }
-        for home in homes
-            farms.lotus.stacks.Push([[home[1], home[2]]])
-        txt := ""
-        for h in homes
-            txt .= (txt = "" ? "" : ", ") h[1] "," h[2]
-        AddToLog("Farms far away: corners " txt)
-    }
-    fl := farms.lotus
-    mainList := CoordToTest                     ; the other units' candidates
-    CoordToTest := fl.stacks[fl.cur]
-    fl.x := fl.home[1], fl.y := fl.home[2]
-    fl.spiral.steps := SPIRAL_START_STEP
-    try placed := PlaceLotusUnits(slot, s, fl, 0, s.count)
-    finally {
-        fl.stacks[fl.cur] := CoordToTest
-        CoordToTest := mainList
+FarmSpotFree(x, y) => UnitSpotOk(x, y) && !CoordAlreadyTested(x, y) && !TooCloseToBigUnit(x, y) && !OnKnownRock(x, y, FARM_ROCK_GAP)
+
+; Places the units of a slot on spots chosen as they are tried (Farms, hills). next(): the
+; best spot left [x, y], the same one again until it is done, 0 = none; done(x, y, ok): what
+; became of it. none: there was no spot left. Returns the number of units placed.
+PlaceOnSpots(slot, s, placed, next, done, &none := false) {
+    none := false
+    while (placed < s.count) {
+        CheckScheduledTasks()
+        enableSkyArk()
+        if cardSelectorOpened()
+            cardSelector()
+        remembered := IsObject(spot := NextRememberedSpot(slot, s.option))       ; same map as before (SpotMemory.ahk)
+        if (!remembered && !IsObject(spot := next())) {
+            none := true
+            return placed
+        }
+        x := spot[1], y := spot[2], again := false, noYen := false
+        if PlaceUnit(x, y, slot, s.target) {
+            placed++, done(x, y, true)
+            SpotTried(true, remembered)
+            OnUnitPlaced(x, y, slot, s.option)
+        } else if CardsCameDuringTry() {
+            again := true                    ; the cards stopped the try
+        } else if CheckInfinitePlacement() {
+            AddToLog("Placement limit reached for slot " slot)
+            placed := BacktrackPlacements(slot, s, placed, s.count)
+            if (placed < s.count)
+                PlacementLimitAlert(slot, placed, s.count)
+            return placed
+        } else if NotEnoughMoneyVisible() {
+            again := noYen := true
+            Sleep(1000)
+        } else if SpotNotAnswered(remembered) {
+            again := true
+        } else {
+            done(x, y, false)
+            SpotTried(false, remembered, slot)
+        }
+        SpotYenWait(noYen)
+        if !again
+            TestedCoord.Push([x, y])         ; no other unit there, and looked at if the limit is reached (BacktrackPlacements)
+        else if remembered
+            RememberedSpotAgain(slot)
+        QuickPlacementChecks()
     }
     return placed
 }
@@ -1054,7 +1200,7 @@ TakeNextCoord(home) {
         return CoordToTest.Pop()
     group := []
     for u in successfulCoordinates
-        if !IsBigUnit(SlotSettings(u.slot).option)
+        if (!IsBigUnit(option := SlotSettings(u.slot).option) && !IsHillOption(option))      ; not pulled toward the hills
             group.Push(u)
     best := 0, bestD := 0
     for i, pt in CoordToTest {
@@ -1091,15 +1237,16 @@ TakeClosestCoord(group) {
 ; closest to the ones already placed (Buffers, 14/12/2026: in the Heaven's
 ; Stadium octagon each unit went to the next corner, the 4 Buffers were too far
 ; apart for their buffs to reach each other)
-PlaceLotusUnits(slot, s, lotus, placed, target, sameHome := false) {
+; most: refused spots in a row, then the slot is left (PlaceLeftSlots)
+PlaceLotusUnits(slot, s, lotus, placed, target, sameHome := false, most := SPOTS_REFUSED_MAX) {
     x := lotus.x, y := lotus.y
     group := []                      ; sameHome: units placed by this call
-    skipped := 0
-    while (placed < target) {
+    skipped := 0, refused := 0, aside := []
+    while (placed < target && !lotus.left.Has(slot)) {
         CheckScheduledTasks()
         enableSkyArk()
 
-        remembered := IsObject(kept := NextRememberedSpot(slot, s.option))
+        remembered := IsObject(kept := NextRememberedSpot(slot, s.option, sameHome ? group : 0))
         if remembered {
             x := kept[1], y := kept[2]
         } else if (CoordToTest.Length >= 1) {
@@ -1107,12 +1254,16 @@ PlaceLotusUnits(slot, s, lotus, placed, target, sameHome := false) {
             x := pt[1], y := pt[2]
             if CoordAlreadyTested(x, y)
                 continue
+            if SpotKept(slot, x, y, s.option) {      ; a slot still to come needs this place
+                aside.Push(pt)
+                continue
+            }
         } else {
             MoveSpiral(lotus.spiral, &x, &y, lotus.home[1], lotus.home[2], LOTUS_BOUNDS)
             TurnSpiral(lotus.spiral)
             if InStadiumCircle(x, y)    ; the middle circle: no unit there
                 continue
-            if ((CoordAlreadyTested(x, y) || OnKnownRock(x, y)) && ++skipped <= SPIRAL_SKIP_MAX)
+            if ((CoordAlreadyTested(x, y) || OnKnownRock(x, y) || SpotKept(slot, x, y, s.option)) && ++skipped <= SPIRAL_SKIP_MAX)
                 continue
             skipped := 0
         }
@@ -1126,30 +1277,36 @@ PlaceLotusUnits(slot, s, lotus, placed, target, sameHome := false) {
         noYen := false
         nextHome := false            ; unit placed: Heaven's Stadium goes to the next corner
         if PlaceUnit(x, y, slot, s.target) {
-            placed++
+            placed++, refused := 0
             SpotTried(true, remembered)
             OnUnitPlaced(x, y, slot, s.option)
             PushCoordsGrid(x, y, s.option)
             group.Push([x, y])
             nextHome := !sameHome
         } else if CardsCameDuringTry() {
-            remembered ? RememberedSpotAgain(slot, x, y) : CoordToTest.Push([x, y])     ; the cards stopped the try: same spot again
+            remembered ? RememberedSpotAgain(slot) : CoordToTest.Push([x, y])     ; the cards stopped the try: same spot again
             retrySpot := true
         } else if CheckInfinitePlacement() {
             AddToLog("Infinite Placement Detected. Backtracking")
             placed := BacktrackPlacements(slot, s, placed, target)
             if (placed < target) {
-                SendAlert("Real infinite placement detected (slot " slot "). Check your settings!", true)
+                PlacementLimitAlert(slot, placed, target)
                 placed := target
             }
             Sleep(1000)
         } else if NotEnoughMoneyVisible() {
-            remembered ? RememberedSpotAgain(slot, x, y) : CoordToTest.Push([x, y])     ; retry this spot when we have money
+            remembered ? RememberedSpotAgain(slot) : CoordToTest.Push([x, y])     ; retry this spot when we have money
             retrySpot := true, noYen := true
             Sleep(1000)
+        } else if SpotNotAnswered(remembered) {
+            RememberedSpotAgain(slot), retrySpot := true
         } else {
-            SpotTried(false, remembered)
+            SpotTried(false, remembered, slot)
             RefusedCoord.Push([x, y])
+            if (++refused >= most) {
+                lotus.left[slot] := true
+                AddToLog("Slot " slot ": " refused " spots refused in a row (" placed " of " target " placed), next slot")
+            }
         }
         SpotYenWait(noYen)
         if !retrySpot
@@ -1159,6 +1316,8 @@ PlaceLotusUnits(slot, s, lotus, placed, target, sameHome := false) {
 
         QuickPlacementChecks()
     }
+    if aside.Length
+        CoordToTest.InsertAt(1, aside*)
     lotus.x := x, lotus.y := y
     return placed
 }
@@ -1334,7 +1493,7 @@ global SPIRAL_SKIP_MAX := 40     ; spiral spots already tried skipped in a row, 
 global DEFENSE_UNIT_GAP := 12    ; px: no unit closer than this to our own decoys, towers and cannons (~16 px wide)
 
 CoordAlreadyTested(x, y) {
-    if (InStadiumCircle(x, y) || OnOwnDefense(x, y))     ; no unit there: never tried
+    if (InStadiumCircle(x, y) || OnOwnDefense(x, y) || OnGum(x, y))     ; no unit there: never tried
         return true
     for t in TestedCoord {
         if (Abs(x - t[1]) <= SAME_SPOT && Abs(y - t[2]) <= SAME_SPOT)
@@ -1357,6 +1516,8 @@ CoordAlreadyInToTest(x, y) {
 ; Never a spot under a button or out of LOTUS_BOUNDS: from unit to unit, the
 ; grid went up to the game's UI (user 22/12/2026).
 PushCoordsGrid(startX, startY, option := "") {
+    if IsHillOption(option)              ; around it is still the hill: no spot for the other units
+        return
     offsets := []
     if (big := IsBigUnit(option)) {
         if !InStadiumMatch()

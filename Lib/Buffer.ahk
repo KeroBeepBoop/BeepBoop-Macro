@@ -53,7 +53,9 @@ global BUFFER_OPEN_TRIES    := 10      ; clicks to open a unit panel (same point
 global BUFFER_ENEL_STEPS    := [6, 12] ; click opened Enel: try this far (px) from the unit, away from Enel
 global BUFFER_RING_OFFSETS  := [[0, -10], [0, 8], [-10, 0], [10, 0], [-8, -8], [8, -8], [-7, 7], [7, 7],
                                [0, -14], [0, 13], [-14, 0], [14, 0], [-10, -10], [10, -10], [-10, 10], [10, 10]]   ; then around the unit
+global BUFFER_MISSES        := 4       ; clicks with nothing opened: given up (twice its spot, then 2 other points)
 global UNIT_WRONG_TRIES     := 6       ; points of a unit tried when they open its neighbour
+global UNIT_BODY_R          := 10.5    ; px from its spot: a click there is on the unit itself
 global UNIT_HOVER_RETRY     := 150     ; ms on the park point before clicking again: the neighbour must not stay hovered
 global UNIT_PACKED_PREPARE  := 7000    ; ms: BUFFER_PREPARE / RUKIA_PREPARE once a neighbour opened in this match (more points to try)
 global unitsPacked          := false   ; a click on a unit opened its neighbour in this match
@@ -93,6 +95,13 @@ SlotUnits(slot) {
     return units
 }
 
+; SPA curse (%) of a Buffer slot: the second Buffer slot has its own (one physical and
+; one magic buffer, user 25/12/2026; before, one curse for both)
+BufferCurse(slot) {
+    slots := SlotsOf("Buffer")
+    return slots.Length >= 2 && slots[1] != slot ? AppConfig.BuffCurse2 : AppConfig.BuffCurse
+}
+
 ; New match: forget the chains of the previous one
 ResetBufferChains() {
     global bufferChains := [], bufferBusy := false, bufferPaused := false, unitsPacked := false
@@ -119,13 +128,13 @@ PlaceBufferUnits(slot, s, lotus) {
 }
 
 StartBufferChain(slot, units) {
-    t := BufferTiming(AppConfig.BuffCurse)
-    AddToLog(Format("Buffer slot {}: curse {:.1f}% -> cooldown {:.2f} s, {}", slot, AppConfig.BuffCurse,
-                    t.cooldown / 1000, BufferTimingText(AppConfig.BuffCurse)))
+    curse := BufferCurse(slot), t := BufferTiming(curse)
+    AddToLog(Format("Buffer slot {}: curse {:.1f}% -> cooldown {:.2f} s, {}", slot, curse,
+                    t.cooldown / 1000, BufferTimingText(curse)))
     if (!BUFFER_MANAGED && t.cooldown < 2 * (BUFFER_BUFF_TIME + BUFFER_AFTER_END))
         SendAlert(Format("Buffer slot {}: a {:.1f}% SPA curse is too low for auto ability "
             . "(cooldown {:.1f} s < 61 s): the chain will break. A curse of 1.7% or more is needed.",
-            slot, AppConfig.BuffCurse, t.cooldown / 1000))
+            slot, curse, t.cooldown / 1000))
     ; The 1st cast is planned too (not "now"): opening its panel used to make
     ; it ~700 ms late, which shifted every other cast of the chain.
     chain := { slot: slot, units: units, timing: t, round: 1, next: [], lastClick: [], restarts: 0, missed: 0 }
@@ -135,21 +144,27 @@ StartBufferChain(slot, units) {
 }
 
 ; Plans the 4 casts of a round from "start" (A_TickCount), a bit later when
-; they would be too close to the Rukia clicks already fixed (Rukia.ahk)
+; they would be too close to the Rukia clicks already fixed (Rukia.ahk) or to
+; the casts of another Buffer slot
 PlanBufferRound(chain, start) {
-    t := chain.timing, offsets := [0, t.second, t.half, t.second + t.half]
-    from := FreeStart(start, offsets, RukiaTimes())
+    t := chain.timing, offsets := [0, t.second, t.half, t.second + t.half], others := RukiaTimes()
+    for tick in BufferTimes(chain)
+        others.Push(tick)
+    from := FreeStart(start, offsets, others)
     if (from > start)
-        AddToLog("Buffer slot " chain.slot ": chain " Round((from - start) / 1000, 1) " s later, away from the Rukia clicks")
+        AddToLog("Buffer slot " chain.slot ": chain " Round((from - start) / 1000, 1) " s later, away from the "
+            . (bufferChains.Length ? "other timed clicks" : "Rukia clicks"))
     chain.next := [], chain.lastClick := []
     for offset in offsets
         chain.next.Push(from + offset), chain.lastClick.Push(0)
 }
 
-; Ticks of all the Buffer casts planned
-BufferTimes() {
+; Ticks of all the Buffer casts planned (those of the chain "but" left out)
+BufferTimes(but := 0) {
     times := []
     for chain in bufferChains {
+        if (chain = but)
+            continue
         for tick in chain.next {
             if !tick
                 continue
@@ -218,24 +233,26 @@ BufferTick() {
         RunDueBufferActivations()
 }
 
+; (two chains: always the cast that comes first)
 RunDueBufferActivations() {
     global bufferBusy := true
     try {
-        i := 1
-        while (i <= bufferChains.Length) {
-            chain := bufferChains[i]
-            while (index := NextBufferCast(chain)) {
-                if (chain.next[index] - A_TickCount > (unitsPacked ? UNIT_PACKED_PREPARE : BUFFER_PREPARE))
-                    break
-                if RukiaGoesFirst(chain.next[index])
-                    break                        ; RukiaTick() runs next, then this cast
-                if !CastBufferUnit(chain, index)
-                    break
+        loop {
+            chain := 0, i := bufferChains.Length
+            while (i >= 1) {
+                c := bufferChains[i]
+                if !(at := NextBufferCast(c))
+                    bufferChains.RemoveAt(i)     ; over
+                else if (!chain || c.next[at] <= chain.next[index])
+                    chain := c, index := at
+                i--
             }
-            if (NextBufferCast(chain) = 0)
-                bufferChains.RemoveAt(i)
-            else
-                i++
+            if (!chain || chain.next[index] - A_TickCount > (unitsPacked ? UNIT_PACKED_PREPARE : BUFFER_PREPARE))
+                break
+            if RukiaGoesFirst(chain.next[index])
+                break                            ; RukiaTick() runs next, then this cast
+            if !CastBufferUnit(chain, index)
+                break                            ; missed: planned again, seen at the next call
         }
     } finally {
         bufferBusy := false
@@ -411,7 +428,7 @@ OpenCastUnit(chain, index, turn) {
         }
         return true
     }
-    SaveDebugCapture("UnitNotOpened")
+    UnitShot()
     return false
 }
 ; Opens the upgrade panel of this unit. False if it did not open (why: the
@@ -425,8 +442,10 @@ OpenCastUnit(chain, index, turn) {
 ; Enel every time, the ability was never used and the buff chain stopped.
 ; The point that opened the unit is kept (unit.clickX/Y) for its next casts.
 OpenUnitPanel(unit, want := "", &why := "") {
+    if (want = "" || enel.hasEnel)           ; a time stop (TimeStop.ahk): the timed clicks don't wait for its end, but Enel must be recognized
+        WaitClearPicture()
     points := BufferClickPoints(unit)
-    i := 1, misses := 0, wrong := 0, names := 0, unread := 0, failed := [], why := "panel not opened"
+    i := 1, misses := 0, wrong := 0, names := 0, unread := 0, failed := [], why := "panel not opened", isEnel := UnitOption(unit) = "Enel"
     ; points that opened a neighbour the times before: not tried again (until
     ; every point was)
     if (want = "off" && unit.HasOwnProp("badPts") && unit.badPts.Length) {
@@ -446,7 +465,7 @@ OpenUnitPanel(unit, want := "", &why := "") {
             unit.badPts := []
     }
     loop BUFFER_OPEN_TRIES {
-        if (i > points.Length || misses >= 3 || wrong >= UNIT_WRONG_TRIES)    ; 3 clicks with nothing opened: give up (as before)
+        if (i > points.Length || misses >= BUFFER_MISSES || wrong >= UNIT_WRONG_TRIES)
             break
         pt := points[i]
         if CardBannerSeen()                      ; card screen: never click a unit through it
@@ -462,11 +481,11 @@ OpenUnitPanel(unit, want := "", &why := "") {
         loop {
             defense := DefensePanelOpen()        ; a decoy, a wall... (Upgrade.ahk)
             if (defense || UpgradeTabOpened()) {
-                if (defense || !EnelPanelOpen()) {
+                if (defense || isEnel || !EnelPanelOpen()) {
                     bad := "", state := ""
                     if defense
                         bad := "a defense (decoy, wall...) opened"
-                    else if PanelWrongUnit(unit.slot, !wrong)
+                    else if WrongUnitOpened(unit, !wrong)
                         bad := panelOtherSlot ? "the unit of slot " panelOtherSlot " opened" : "another unit opened", names++
                     else if (want != "" && (state := SwitchStateWithin(BUFFER_OFF_WAIT)) != "" && state != want)
                         bad := "its switch is already " state " (its neighbour?)"
@@ -491,7 +510,7 @@ OpenUnitPanel(unit, want := "", &why := "") {
                     }
                     if ((pt[1] != unit.x || pt[2] != unit.y + UNIT_CLICK_DY)
                         && (!unit.HasOwnProp("clickX") || unit.clickX != pt[1] || unit.clickY != pt[2]))
-                        AddToLog("Buffer unit: opened by clicking " pt[1] ", " pt[2] " (point kept)")
+                        AddToLog("Unit of slot " unit.slot ": opened by clicking " pt[1] ", " pt[2] " (point kept)")
                     unit.clickX := pt[1], unit.clickY := pt[2]
                     return true
                 }
@@ -501,11 +520,11 @@ OpenUnitPanel(unit, want := "", &why := "") {
             }
             if (A_TickCount >= endTick) {
                 if MatchEndSeen()    ; no unit opens over the end screen: no other try
-                    misses := 3
+                    misses := BUFFER_MISSES
                 else if wrong        ; looking for a free point of the unit: the next one
                     i++
-                else
-                    misses++         ; nothing opened: same point again
+                else if (++misses >= 2)      ; nothing opened twice: something is over this point, another one of the unit
+                    failed.Push(pt), NextUnitPoint(points, ++i, failed, unit)
                 break
             }
             Sleep(50)
@@ -518,11 +537,14 @@ OpenUnitPanel(unit, want := "", &why := "") {
 }
 
 ; Puts at points[i] the point left that is the farthest from the failed ones:
-; the neighbour that opens is on their side
-NextUnitPoint(points, i, failed) {
+; the neighbour that opens is on their side. unit: nothing opened there, only the
+; points close to it (UNIT_BODY_R px: the farther ones miss it)
+NextUnitPoint(points, i, failed, unit := 0) {
     best := 0, bestD := -1
     loop Max(0, points.Length - i + 1) {
         k := i + A_Index - 1, d := 1000
+        if (unit && (points[k][1] - unit.x) ** 2 + (points[k][2] - unit.y - UNIT_CLICK_DY) ** 2 > UNIT_BODY_R ** 2)
+            continue
         for pt in failed
             d := Min(d, Sqrt((points[k][1] - pt[1]) ** 2 + (points[k][2] - pt[2]) ** 2))
         if (d > bestD + 0.5)

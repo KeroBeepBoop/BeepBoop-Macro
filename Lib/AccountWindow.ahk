@@ -15,7 +15,7 @@
 ;   X         asks, then AccountAgent.ahk signs the desktop out. Not done: Windows
 ;             does it, with the user's approval. X again: leaves it open
 ; Same way in as Windows' own Remote Desktop (mstsc): Remote Desktop must be on,
-; and Windows able to open several desktops (RemoteDesktopTrouble).
+; and Windows able to open several desktops (RemoteDesktop.ahk).
 ; ==============================================================================
 
 #Requires AutoHotkey v2.0
@@ -23,6 +23,7 @@
 #NoTrayIcon
 #Include %A_ScriptDir%\SecondDesktopCheck.ahk
 #Include %A_ScriptDir%\AccountTools.ahk
+#Include %A_ScriptDir%\RemoteDesktop.ahk
 #Include %A_ScriptDir%\DesktopWindow.ahk
 
 global THIS_PC := "127.0.0.2"                ; Windows refuses 127.0.0.1 and localhost for its own desktops
@@ -147,13 +148,18 @@ Disconnected(reason) {
         ShowPage(whose.name " is open in another window", "Its desktop can be shown in one window at a time.", [["Bring It Here", Connect], ["Close", Finish]])
         return
     }
-    if (wasOpen && more != 1 && more != 11 && now.try < RECONNECT_TRIES) {   ; 1, 11: asked by somebody
+    if ((wasOpen || now.try) && more != 1 && more != 11 && now.try < RECONNECT_TRIES) {      ; 1, 11: asked by somebody. Not there again yet: "Repair RDP" stops it for a moment
         now.try++
         SetTimer(Connect, -3000)
         return
     }
-    why := ""
-    try why := Trim(RegExReplace(rdp.GetErrorDescription(reason, more), "\s*\R\s*", "`n"))
+    why := "", pc := RemoteDesktopState()
+    if (pc.kind != "ok")                                                     ; something is wrong on this PC
+        why := pc.short (pc.kind = "no" ? "" : "`nPress " (pc.kind = "install" ? "Install" : "Repair") " RDP in the Accounts window.")
+    else if (more = 9 || more = 7)                                           ; the account has no right to sign in this way
+        why := "Windows does not let the account " whose.user " in over Remote Desktop yet.`nIn the Accounts window: Remote Desktop (at the bottom) > Repair."
+    else
+        try why := Trim(RegExReplace(rdp.GetErrorDescription(reason, more), "[ \t]*[\r\n]\s*", "`n"), " `t`n")
     Failed((why != "" ? why : "Disconnected.") "`nCode " reason (more ? " / " more : ""))
 }
 
@@ -166,9 +172,12 @@ Failed(why) {
 AskClose(*) {
     if (now.leaving || !now.connected)
         Finish()
-    else
+    else {
+        others := RobloxBesides(whose.user)
         ShowPage("Close the desktop of " whose.name "?", "Its macro, Roblox and all that is open in it are closed.`n"
+            . (others = "" ? "" : "Roblox crashes when a desktop closes: it would close too in " others ".`n")
             . "To let it play, minimize this window instead ( - ).", [["Go Back", ShowDesktop], ["Close It", CloseIt]])
+    }
     return true
 }
 
@@ -176,7 +185,7 @@ AskClose(*) {
 ; there before Windows has made the account ready: the order waits for it
 CloseIt() {
     a := NewAccount(whose.user), first := NeverOpened(a)
-    try SendOrder(a.folder, "close")
+    try SendOrder(a.folder, "close", a.user)
     catch as e
         AddToLog(whose.name ": order not written: " e.Message)
     AddToLog(whose.name ": close its desktop (its window)")

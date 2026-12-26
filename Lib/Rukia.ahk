@@ -36,6 +36,7 @@ global RUKIA_PREPARE    := 4000    ; ms: open the panel this long before the cli
 global RUKIA_LATE_ALERT := 500     ; ms: log an alert when the click is this late
 global RUKIA_TRIES      := 3       ; ON click tries per unit (panel not opened, "Off" not seen...)
 global RUKIA_RETRY_WAIT := 2000    ; ms before trying a unit again
+global RUKIA_AGAIN_WAIT := 10000   ; ms: not turned ON after RUKIA_TRIES, once more after the others
 
 global RUKIA_PLAN_AHEAD := 10000   ; ms before the first ON click: its time is fixed, away from the Buffer casts
 global UNITS_APART      := 3000    ; ms at least between a Buffer cast and a Rukia click (the end of one + opening the other's panel; 314 matches simulated)
@@ -60,21 +61,41 @@ PlaceRukiaUnits(slot, s, lotus) {
     chain := Min(units.Length, RUKIA_CHAIN)
     AddToLog("Rukia slot " slot ": " units.Length " placed, the first " chain " upgraded to their ability (21 s chain)"
         . (units.Length > chain ? ", the others are normal units" : ""))
+    missed := []
     for i, unit in units {
         if (i > chain)
             break
         unit.rukiaChain := true                  ; "Auto Ability" never clicks it (UseAbilityIfOff)
         CheckScheduledTasks()
         name := "Rukia " i " (slot " slot ")"
-        if UpgradeUnitToAbility(unit.x, unit.y, false) {
-            rukiaQueue.Push({ unit: unit, ready: unit.HasOwnProp("placedAt") ? unit.placedAt : A_TickCount,
-                tries: 0, name: name })
-            AddToLog(name ": ability unlocked, auto ability ON in "
-                . Round((RukiaDue(rukiaQueue.Length) - A_TickCount) / 1000) " s at the earliest")
-        } else
-            AddToLog(name ": ability switch not seen, its auto ability will not be turned ON")
+        if !RukiaToAbility(unit, name)
+            missed.Push({ unit: unit, name: name, why: RukiaMissedWhy() })
+    }
+    ; its switch not seen (an attack or an enemy over it, another unit opened):
+    ; once more after the others (23/12/2026: 2 matches with a Rukia never ON)
+    for one in missed {
+        AddToLog(one.name ": ability switch not seen (" one.why "), tried once more")
+        CheckScheduledTasks()
+        if !RukiaToAbility(one.unit, one.name) {
+            AddToLog(one.name ": ability switch not seen (" RukiaMissedWhy() "), its auto ability will not be turned ON")
+            SaveDebugCapture("RukiaNoSwitch", , true)
+        }
     }
     return placed
+}
+
+; Why the switch of the unit just visited was not seen (for the log)
+RukiaMissedWhy() => !isAccessible ? "the unit did not open" : MaxSeen() ? "read as maxed" : "its panel has no switch"
+
+; Upgrades a Rukia to its ability and queues its ON click. False: not seen.
+RukiaToAbility(unit, name) {
+    if !UpgradeUnitToAbility(unit.x, unit.y, false)
+        return false
+    rukiaQueue.Push({ unit: unit, ready: unit.HasOwnProp("placedAt") ? unit.placedAt : A_TickCount,
+        tries: 0, name: name })
+    AddToLog(name ": ability unlocked, auto ability ON in "
+        . Round((RukiaDue(rukiaQueue.Length) - A_TickCount) / 1000) " s at the earliest")
+    return true
 }
 
 ; When the n-th queued unit may be turned ON: RUKIA_PLACE_WAIT after its
@@ -156,8 +177,16 @@ RukiaTick(inBuffer := false) {
             rukiaLastOn := clickTick
             rukiaQueue.RemoveAt(1)
         } else if (++entry.tries >= RUKIA_TRIES) {
-            SendAlert(entry.name ": auto ability not turned ON after " RUKIA_TRIES " tries")
             rukiaQueue.RemoveAt(1)
+            if entry.HasOwnProp("again")
+                SendAlert(entry.name ": auto ability not turned ON after " 2 * RUKIA_TRIES - 1 " tries")
+            else {
+                ; the others first, then this one again (22-23/12/2026: 3 Rukias
+                ; left Off for a whole match)
+                entry.again := true, entry.tries := 1, entry.ready := A_TickCount + RUKIA_AGAIN_WAIT - RUKIA_PLACE_WAIT
+                rukiaQueue.Push(entry)
+                AddToLog(entry.name ": not turned ON, tried again after the others")
+            }
         } else
             entry.ready := A_TickCount + RUKIA_RETRY_WAIT - RUKIA_PLACE_WAIT   ; due again in RUKIA_RETRY_WAIT
     } finally {
@@ -168,13 +197,16 @@ RukiaTick(inBuffer := false) {
 ; Opens the Rukia, its switch on "Off" (OpenUnitPanel, Buffer.ahk: the right
 ; unit, never Enel). Only its neighbours open: another Rukia of the queue,
 ; placed long enough ago, takes its turn (same unit, only the times matter).
+; On time at the first try only: tried again, it is late already, all the spots
+; are looked at (23/12/2026 22:18: 13 s on its own spot, the time was over, the
+; spots of the others were never looked at).
 OpenRukiaUnit(entry, due) {
-    why := ""
+    why := "", tooLate := () => !entry.tries && A_TickCount > due + 1000
     if OpenUnitPanel(entry.unit, "off", &why)
         return true
     AddToLog(entry.name ": " why)
     for other in rukiaQueue {
-        if (other = entry || other.ready + RUKIA_PLACE_WAIT > due || A_TickCount > due + 1000)
+        if (other = entry || other.ready + RUKIA_PLACE_WAIT > due || tooLate())
             continue
         if !OpenUnitPanel(other.unit, "off")
             continue
@@ -188,7 +220,7 @@ OpenRukiaUnit(entry, due) {
     }
     ; the click for a Rukia already ON may have opened this one: look on its spot
     for unit in successfulCoordinates {
-        if (!unit.HasOwnProp("rukiaChain") || unit = entry.unit || A_TickCount > due + 1000)
+        if (!unit.HasOwnProp("rukiaChain") || unit = entry.unit || tooLate())
             continue
         queued := false
         for other in rukiaQueue
@@ -212,7 +244,7 @@ OpenRukiaUnit(entry, due) {
 RukiaAutoOn(entry, due) {
     lead := due - A_TickCount                    ; time left when the macro got here
     if !OpenRukiaUnit(entry, due) {
-        SaveDebugCapture("UnitNotOpened")
+        UnitShot()
         return 0
     }
     if !AbilityOffSeenWithin(BUFFER_OFF_WAIT) {

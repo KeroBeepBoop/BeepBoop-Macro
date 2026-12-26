@@ -49,10 +49,13 @@ global ui := {
     hoverClose: false, hoverMin: false,
     logo: 0, logoColor: "",    ; title bar logo (Picture) and its color (LOGO_COLORS)
     discordBtn: 0,             ; "Join Discord" button of the bottom bar
+    updateBtn: 0,              ; title bar: "Update to v2.6" (Update.ahk)
     recaptureName: 0,          ; picture name box of the Recapture section (System tab)
     presetList: 0,             ; preset dropdown, and the preset number of each line
     presetNumbers: [],
-    playTitle: 0, playRows: [] ; Activity tab, Play options: title, rows {label, mm, replay, item}
+    playTitle: 0, playRows: [], ; Activity tab, Play options: title, rows {label, mm, replay, item}
+    playLeave: [],             ; and the wave to leave an infinite at
+    farmsApart: 0, megumiBox: [], bufferTitle: 0, bufferRows: [], unitHint: 0   ; Units tab: shown with their unit only
 }
 
 ; ==============================================================================
@@ -92,7 +95,7 @@ BuildGui() {
     ui.presetMenuBtn.OnEvent("Click", ShowPresetMenu)
 
     tab := g.Add("Tab3", "x818 y72 w440 h554 +0x02000000 Background0x1E2129", ["Main", "Units", "Activity", "Maps", "Cards", "System"])
-    tab.OnEvent("Change", (*) => (ShowActivityOptions(), RefreshActivityPickers()))
+    tab.OnEvent("Change", (*) => (ShowUnitOptions(), ShowActivityOptions(), RefreshActivityPickers()))
     ui.tab := tab
 
     tab.UseTab(1), BuildMainTab(g)
@@ -154,9 +157,14 @@ BuildTitleBar(g) {
     left := g.Add("Text", "x" logoW " y0 w" (60 - logoW) " h30 Background" COLOR_BAR, "")
     left.OnEvent("Click", (*) => DragGui())
     SetFont(g, "s10 cWhite w700")
-    title := g.Add("Text", "x60 y0 w1146 h30 Background" COLOR_BAR " Center +0x0200",
+    title := g.Add("Text", "x206 y0 w854 h30 Background" COLOR_BAR " Center +0x0200",
         "BeepBoop Macro " MACRO_VERSION (accountName != "" ? " - " StrReplace(accountName, "&", "&&") : ""))
     title.OnEvent("Click", (*) => DragGui())
+    g.Add("Text", "x60 y0 w146 h30 Background" COLOR_BAR, "").OnEvent("Click", (*) => DragGui())
+    ; a part of the bar as the others, until there is a newer version (ShowNewVersion)
+    SetFont(g, "s9 c" POP_MAIN_TEXT " w700")
+    ui.updateBtn := g.Add("Text", "x1060 y0 w146 h30 Background" COLOR_BAR " Center +0x0200", "")
+    ui.updateBtn.OnEvent("Click", (*) => newVersion.found ? OfferVersion() : DragGui())
 
     SetFont(g, "s16 cWhite w700")
     ui.btnMin := g.Add("Text", "x1206 y0 w30 h30 Background" COLOR_BAR " Center +0x0200", "-")
@@ -170,6 +178,16 @@ BuildTitleBar(g) {
     border.OnEvent("Click", (*) => DragGui())
 }
 
+; A newer version is out (Update.ahk): its button in the title bar. What is new
+; is shown once, when the user has just opened the macro and nobody else drives it
+ShowNewVersion(*) {
+    ui.updateBtn.Opt("Background" POP_MAIN_BG)
+    ui.updateBtn.Text := "Update to " newVersion.found.version
+    ui.updateBtn.Redraw()
+    if (!A_Args.Length && accountName = "" && !isRunning)
+        SetTimer(() => OfferVersion(true), -10)
+}
+
 ; Click on the logo: the Discord invite in the browser / Discord app
 OpenDiscordInvite() {
     if !RegExMatch(DISCORD_INVITE, "i)^https://(discord\.gg|discord\.com/invite)/\w+$") {
@@ -181,9 +199,11 @@ OpenDiscordInvite() {
         AddToLog("Could not open the Discord invite: " e.Message)
 }
 
-; Hand cursor over the logo and the Discord button (they are links)
+; Hand cursor over the logo and the Discord button (they are links), and over
+; the update button
 OnGuiSetCursor(wParam, lParam, msg, hwnd) {
-    if (ui.win && ((ui.logo && wParam = ui.logo.Hwnd) || (ui.discordBtn && wParam = ui.discordBtn.Hwnd))) {
+    if (ui.win && ((ui.logo && wParam = ui.logo.Hwnd) || (ui.discordBtn && wParam = ui.discordBtn.Hwnd)
+        || (newVersion.found && ui.updateBtn && wParam = ui.updateBtn.Hwnd))) {
         DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32649, "Ptr"))   ; IDC_HAND
         return true
     }
@@ -245,7 +265,7 @@ BuildMainTab(g) {
 
 BuildUnitsTab(g) {
     SectionTitle(g, "x832 y106 w260 h18", "Team Slots (Auto-Saved on Change)")
-    BindCheck(g, "x1100 y104 w142 h20", "Farms far away", "FarmsApart")
+    ui.farmsApart := BindCheck(g, "x1100 y104 w142 h20", "Farms far away", "FarmsApart")
     SetFont(g, "s8 Bold c7AA2F7")
     for header in [["x832 w32", "On"], ["x864 w36", "Slot"], ["x902 w86", "Role"],
                    ["x994 w48", "Qty"], ["x1048 w68", "Max Upg"], ["x1122 w118", "Target"]]
@@ -255,9 +275,9 @@ BuildUnitsTab(g) {
     loop 6 {
         slot := A_Index
         y := 148 + (slot - 1) * 32
-        BindCheck(g, "x834 y" (y + 2) " w24 h20", "", ["Units", slot, "Enabled"])
+        BindCheck(g, "x834 y" (y + 2) " w24 h20", "", ["Units", slot, "Enabled"]).OnEvent("Click", ShowUnitOptions)
         g.Add("Text", "x864 y" (y + 3) " w34 h20", "#" slot)
-        BindList(g, "x900 y" y " w88",   UNIT_OPTIONS,      ["Units", slot, "Option"])
+        BindList(g, "x900 y" y " w88",   UNIT_OPTIONS,      ["Units", slot, "Option"]).OnEvent("Change", ShowUnitOptions)
         BindList(g, "x992 y" y " w50",   UNIT_COUNTS,       ["Units", slot, "Count"], true)
         BindList(g, "x1046 y" y " w70",  UNIT_MAX_UPGRADES, ["Units", slot, "MaxUpgrade"])
         BindList(g, "x1120 y" y " w122", UNIT_TARGETS,      ["Units", slot, "Target"])
@@ -273,23 +293,55 @@ BuildUnitsTab(g) {
         BindList(g, "x" (x + 44) " y" y " w75", ["1", "2", "3", "4", "5", "6"], ["UpgradeOrder", A_Index], true)
     }
 
-    SectionTitle(g, "x832 y476 w410 h18", "Megumi / Mahoraga Form & Adaptation")
-    g.Add("Text", "x832 y502 w45 h20", "Form:")
-    BindList(g, "x878 y498 w85", MEGUMI_FORMS, "MegumiForm")
-    g.Add("Text", "x976 y502 w30 h20", "1st:")
-    BindList(g, "x1008 y498 w232", MEGUMI_ADAPTATIONS, "MegumiAdapt1")
-    g.Add("Text", "x832 y534 w30 h20", "2nd:")
-    BindList(g, "x866 y530 w175", MEGUMI_ADAPTATIONS, "MegumiAdapt2")
-    g.Add("Text", "x1048 y534 w30 h20", "3rd:")
-    BindList(g, "x1080 y530 w160", MEGUMI_ADAPTATIONS, "MegumiAdapt3")
+    ; Options of one kind of unit: only when that unit is in a slot switched on (user 25/12/2026)
+    ui.megumiBox := [SectionTitle(g, "x832 y476 w410 h18", "Megumi / Mahoraga Form && Adaptation"),
+        g.Add("Text", "x832 y502 w45 h20", "Form:"),
+        BindList(g, "x878 y498 w85", MEGUMI_FORMS, "MegumiForm"),
+        g.Add("Text", "x976 y502 w30 h20", "1st:"),
+        BindList(g, "x1008 y498 w232", MEGUMI_ADAPTATIONS, "MegumiAdapt1"),
+        g.Add("Text", "x832 y534 w30 h20", "2nd:"),
+        BindList(g, "x866 y530 w175", MEGUMI_ADAPTATIONS, "MegumiAdapt2"),
+        g.Add("Text", "x1048 y534 w30 h20", "3rd:"),
+        BindList(g, "x1080 y530 w160", MEGUMI_ADAPTATIONS, "MegumiAdapt3")]
 
-    SectionTitle(g, "x832 y566 w410 h18", "Buffer (4 units, infinite buff)")
-    g.Add("Text", "x832 y592 w80 h20", "SPA Curse %:")
-    curse := BindNumber(g, "x914 y588 w44 h22", "BuffCurse", true)
-    timing := g.Add("Text", "x966 y592 w276 h20 c9AA5CE", "")
-    showTiming := (*) => timing.Text := BufferTimingText(AppConfig.BuffCurse)
+    ; Two Buffer slots at most (one physical, one magic), each with its curse
+    ui.bufferTitle := SectionTitle(g, "x832 y476 w410 h18", "Buffer (4 units, infinite buff)"), ui.bufferRows := []
+    for path in ["BuffCurse", "BuffCurse2"]
+        ui.bufferRows.Push(BuildBufferRow(g, path))
+    ui.unitHint := g.Add("Text", "x832 y478 w410 h34 c9AA5CE",
+        "Megumi and Buffer have options of their own: they show here once the unit is in a slot.")
+    AddSync(ShowUnitOptions)
+}
+
+; One Buffer slot: its curse, and the times that go with it (placed by ShowUnitOptions)
+BuildBufferRow(g, path) {
+    row := { label: g.Add("Text", "x832 y500 w98 h18", ""), curse: BindNumber(g, "x932 y497 w42 h20", path, true),
+             timing: g.Add("Text", "x982 y500 w260 h18 c9AA5CE", "") }
+    showTiming := (*) => row.timing.Text := BufferTimingText(ConfigGet(path))
     AddSync(showTiming)
-    curse.OnEvent("Change", showTiming)
+    row.curse.OnEvent("Change", showTiming)
+    return row
+}
+
+; Units tab: the options of the units that are in a slot, the others hidden. Only
+; when the tab is on screen (as ShowActivityOptions)
+ShowUnitOptions(*) {
+    if (ui.tab && ui.tab.Text != "Units")
+        return
+    megumi := SlotsOf("Megumi").Length > 0, buffers := SlotsOf("Buffer"), y := megumi ? 558 : 476
+    SetVisible(ui.farmsApart, SlotsOf("Farm").Length > 0)
+    for ctrl in ui.megumiBox
+        SetVisible(ctrl, megumi)
+    ui.bufferTitle.Move(, y), SetVisible(ui.bufferTitle, buffers.Length > 0)
+    for i, row in ui.bufferRows {
+        at := y - 3 + i * 23, shown := i <= buffers.Length
+        if shown
+            row.label.Text := "#" buffers[i] " SPA Curse %:"
+        row.label.Move(, at + 3), row.curse.Move(, at), row.timing.Move(, at + 3)
+        for ctrl in [row.label, row.curse, row.timing]
+            SetVisible(ctrl, shown)
+    }
+    SetVisible(ui.unitHint, !megumi && !buffers.Length)
 }
 
 ; Activity tab ("Dungeon" before 20/12/2026, user): the options of the main
@@ -357,25 +409,28 @@ BuildDungeonTab(g) {
         BindList(g, "x986 y134 w130", STADIUM_UNITS_AT, "StadiumUnitsAt"),
         g.Add("Text", "x832 y166 w410 h34 c9AA5CE",
             "Middle circle: next to the base. Path entry: where the path comes in. "
-            . "Deep in the path: as far as possible along the path."))
+            . "Deep in the path: as far as possible along the path."),
+        BindCheck(g, "x832 y204 w300 h22", "Use the time stop charm when it is ready", "StadiumTimeStop"))
 
     ; --- Stadium Survival (under the Stadium options) ---
     ui.dungeonViews["Survival"].Push(
-        SectionTitle(g, "x832 y212 w410 h20", "Stadium Survival"),
-        g.Add("Text", "x832 y242 w150 h20", "Own Host Keys:"),
-        BindList(g, "x986 y238 w130", SURVIVAL_HOST_KEYS, "SurvivalHostKeys"),
-        g.Add("Text", "x832 y274 w150 h20", "When out of Host Keys:"),
-        BindList(g, "x986 y270 w130", SURVIVAL_NO_KEYS, "SurvivalNoKeys"),
-        g.Add("Text", "x832 y306 w150 h20", "Change server after (s):"),
-        BindNumber(g, "x986 y302 w65 h22", "SurvivalSearchSec"),
-        BindCheck(g, "x832 y336 w300 h22", "Own lobby: wait for players (4/4)", "SurvivalWaitFull"),
-        g.Add("Text", "x832 y370 w150 h20", "Use boosts (match end):"),
-        BindList(g, "x986 y366 w130", SURVIVAL_BOOSTS, "SurvivalBoosts"),
-        g.Add("Text", "x832 y400 w410 h100 c9AA5CE",
+        SectionTitle(g, "x832 y238 w410 h20", "Stadium Survival"),
+        g.Add("Text", "x832 y268 w150 h20", "Own Host Keys:"),
+        BindList(g, "x986 y264 w130", SURVIVAL_HOST_KEYS, "SurvivalHostKeys"),
+        g.Add("Text", "x832 y300 w150 h20", "When out of Host Keys:"),
+        BindList(g, "x986 y296 w130", SURVIVAL_NO_KEYS, "SurvivalNoKeys"),
+        g.Add("Text", "x832 y332 w150 h20", "Change server after (s):"),
+        BindNumber(g, "x986 y328 w65 h22", "SurvivalSearchSec"),
+        BindCheck(g, "x832 y362 w300 h22", "Own lobby: wait for players (4/4)", "SurvivalWaitFull"),
+        g.Add("Text", "x832 y396 w150 h20", "Use boosts (match end):"),
+        BindList(g, "x986 y392 w130", SURVIVAL_BOOSTS, "SurvivalBoosts"),
+        BindCheck(g, "x832 y422 w400 h22", "Buy Candy Buckets (100) when above 50,000 tickets", "SurvivalBuyCandy"),
+        g.Add("Text", "x832 y452 w410 h130 c9AA5CE",
             "Own Host Keys: Never = only joins other players' Survival (free), your keys are kept. "
             . "Wait for players: Start at 4/4, else the portal's timer starts it; no Replay then: a new lobby each match. "
             . "Join Players: joins other players' Survival. No lobby to join for that long: another public server. "
-            . "Near best wave: boosts used when a match gets to your best wave or 1 below (after 10 matches)."))
+            . "Best wave: boosts used only when a match gets to your best wave (after 10 matches). "
+            . "Candy Buckets are these boosts: 50,000 tickets for 100, bought during the vote."))
 
     ; --- Play options (21/12/2026): Matchmaking / Replay for each stage of the
     ; main activity (Settings.ahk, PlayItemsOf). 3 rows at most (Legend Stage
@@ -398,7 +453,13 @@ BuildDungeonTab(g) {
         ui.playRows.Push(row)
         play.Push(row.label, row.mm, row.replay)
     }
-    ui.playHelp := g.Add("Text", "x832 y254 w410 h110 c9AA5CE", "")
+    ; Infinites (one row above): the wave to leave at (user 24/12/2026; LeaveWave,
+    ; Match.ahk). An empty number = never, like the box unchecked.
+    ui.playLeave := [BindCheck(g, "x832 y196 w176 h22", "Leave the match at wave:", "InfiniteLeave"),
+        BindNumber(g, "x1010 y196 w46 h22 Number Limit3 Center", "InfiniteLeaveWave", , 0),
+        g.Add("Text", "x1066 y199 w176 h20 c9AA5CE", "Unchecked: never")]
+    play.Push(ui.playLeave*)
+    ui.playHelp := g.Add("Text", "x832 y254 w410 h170 c9AA5CE", "")
     play.Push(ui.playHelp)
 
     ; --- Activities without options ---
@@ -855,15 +916,16 @@ BindList(g, options, items, path, asInteger := false) {
     return ctrl
 }
 
-BindNumber(g, options, path, isFloat := false) {
+; empty: value of an empty box ("" = the last number is kept)
+BindNumber(g, options, path, isFloat := false, empty := "") {
     ctrl := g.Add("Edit", options " Background" COLOR_INPUT)
-    ctrl.OnEvent("Change", (c, *) => OnNumberChange(c, path, isFloat))
+    ctrl.OnEvent("Change", (c, *) => OnNumberChange(c, path, isFloat, empty))
     AddSync(() => ctrl.Value := FormatNumber(ConfigGet(path)))
     return ctrl
 }
 
-OnNumberChange(ctrl, path, isFloat) {
-    value := ctrl.Value
+OnNumberChange(ctrl, path, isFloat, empty := "") {
+    value := (ctrl.Value = "") ? empty : ctrl.Value
     if !(isFloat ? IsNumber(value) : IsInteger(value))
         return   ; ignore "-" or "" while typing
     ConfigSet(path, isFloat ? Float(value) : Integer(value))
@@ -1015,9 +1077,14 @@ FillPlayView() {
         for ctrl in [row.label, row.mm, row.replay]
             SetVisible(ctrl, has)
     }
+    infinite := RegExMatch(AppConfig.Mode, " Infinite$") > 0
+    for ctrl in ui.playLeave
+        SetVisible(ctrl, infinite)
     ui.playHelp.Text := "Find Match: matchmaking with other players. Off: Play Here (solo).`n"
         . "Replay: at the end of the match, play again right away (Replay, or Find Match). "
         . "Off: back to the lobby, then the activity is started again from there."
+        . (infinite ? "`nLeave at wave: back to the lobby when that wave starts, then the infinite is started again. "
+        . "Unchecked: it is played until it is lost. The infinites of the quests are left at wave 40." : "")
         . (InStr(AppConfig.Mode, "Legend Stage 1-2-3") ? "`nStage 1-2-3: back to the lobby after each match, "
         . "to go to the next stage (Replay not used)." : "")
 }

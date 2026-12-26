@@ -78,7 +78,7 @@ global R_CANNOT_PLACE      := [296, 495, 574, 529]   ; red "Cannot place unit he
 global R_CANNOT_PLACE_LEFT  := [262, 448, 282, 484]  ; CLIENT: start of "Cannot place unit here!" (red from x 267; "Not enough money!" only from x 290)
 global R_CANNOT_PLACE_RIGHT := [520, 448, 538, 484]  ; CLIENT: end of it (red up to x 532; "Not enough money!" only up to x 509)
 global R_WAVE_COUNTER      := [155, 86, 365, 141]   ; "Wave NN" counter at the top left (client 120-330, 40-95; "Wave 50" found centred at 198, 66)
-global WAVE_CHECK_EVERY    := 2000                  ; ms between two Wave 40/50/51 checks (ShouldLeaveNow)
+global WAVE_CHECK_EVERY    := 2000                  ; ms between two looks at the wave number (ShouldLeaveNow)
 global MATCH_CHECK_EVERY   := 1000                  ; ms between two end of match / disconnect checks while placing (Spiral Lotus)
 global R_SELECT_MODE       := [320, 261, 450, 311]   ; "Select" of the Misty "Select Mode" popup (client 285-415, 215-265)
 global R_HOLIDAY_TITLE     := [428, 178, 623, 218]   ; "CALENDAR" of the Holiday Calendar title (client 393-588, 132-172)
@@ -108,6 +108,13 @@ global COLOR_UPGRADE_MENU := 0x1AE7FF   ; cyan upgrade menu (left side)
 ; ==============================================================================
 AddToLog(text) {
     NoteLogLine(text)                   ; Remote.ahk: stuck alert, !status
+    AddToLogQuiet(text)
+}
+
+; A line that is no sign of life of the run (the "stuck" alert itself, Discord's
+; answers, a command read on Discord): the count of the stuck alert goes on
+; (CheckStuck, Remote.ahk)
+AddToLogQuiet(text) {
     AppendLog(text)
     LogToFile(text)                     ; LogFile.ahk: Logs\, one file a day
 }
@@ -171,8 +178,12 @@ GameKey(key) {
 }
 
 ; One key step to the game: "a", "a down", "lshift up"
+global defenseKeyAt := 0       ; A_TickCount of the last Defense card selected (its red answers: CheckInfinitePlacement)
 SendGameKey(step) {
+    global defenseKeyAt
     parts := StrSplit(Trim(step), " ", , 2)
+    if RegExMatch(parts[1], "^(?:[7890]|vkBDsc00C)$")       ; a card of the Stadium's Defenses
+        defenseKeyAt := A_TickCount
     SendInput("{" GameKey(parts[1]) (parts.Length > 1 ? " " parts[2] : "") "}")
 }
 
@@ -311,7 +322,7 @@ PatternName(pattern) {
     if !IsObject(seenNames) {
         seenNames := Map()
         try {
-            for entry in PatternEntries(FileRead(PATTERN_FILE))
+            for entry in PatternEntries(FileRead(PATTERN_FILE, "UTF-8"))
                 seenNames[entry.value] := entry.name
         }
     }
@@ -387,6 +398,64 @@ SafePixelSearch(&px, &py, x1, y1, x2, y2, color, variation := 0) {
     }
 }
 
+; Can the screen be read? Not while the session is locked, nor (another account,
+; Accounts window) once its remote desktop window is closed: Windows then refuses
+; every capture ("(6) The handle is invalid"), nothing is seen on it.
+ScreenReadable() {
+    try PixelSearch(&px, &py, 0, 0, 1, 1, 0x123456)
+    catch
+        return false
+    return true
+}
+
+; Nothing can be seen but the game may be fine: waits until the screen can be
+; read again (22/12/2026 23:56: "Disconnected!" after 15 s of that, Roblox closed
+; in the middle of a match). True when it had to wait.
+global SCREEN_ALERT_AFTER := 60000     ; ms: one message on Discord
+global SCREEN_LOG_EVERY   := 300000    ; ms: a line in the log (none for long = "stuck", Remote.ahk)
+WaitForScreen() {
+    if ScreenReadable()
+        return false
+    AddToLog("The screen can't be read (session locked, or its window closed): waiting for it, Roblox is left open")
+    start := A_TickCount, told := false, logged := start
+    loop {
+        Sleep(1000)
+        if ScreenReadable()
+            break
+        if (!told && A_TickCount - start >= SCREEN_ALERT_AFTER) {
+            told := true
+            SendAlert("The macro can't see the screen: this Windows session is locked, or its window was closed. It goes on by itself once it is open again.")
+        }
+        if (A_TickCount - logged >= SCREEN_LOG_EVERY)
+            logged := A_TickCount, AddToLog("Still waiting for the screen (" (A_TickCount - start) // 60000 " min)")
+    }
+    AddToLog("The screen can be read again, after " (A_TickCount - start) // 1000 " s")
+    Sleep(2000)
+    return true
+}
+
+; Colors (0xRRGGBB) of a grid of points, row after row: cols x rows points, step px
+; apart, the first one at x1, y1 (client). One picture of the zone, read straight
+; from its memory: much faster than GetColor() point by point. dx, dy, shot: tests
+; only (picture loaded with FindText().ShowPic, no capture).
+GridColors(x1, y1, cols, rows, step := 1, dx := 0, dy := 0, shot := true) {
+    ft := FindText(), x1 += SCREEN_TO_CLIENT_X + dx, y1 += SCREEN_TO_CLIENT_Y + dy
+    colors := [], colors.Capacity := cols * rows
+    Critical("On")      ; nothing else may take a capture between these lines
+    if shot
+        ft.ScreenShot(x1, y1, x1 + (cols - 1) * step, y1 + (rows - 1) * step)
+    bits := ft.GetBitsFromScreen(, , , , 0, &zx, &zy, &zw, &zh)
+    x1 -= zx, y1 -= zy
+    ok := bits.Scan0 && x1 >= 0 && y1 >= 0 && x1 + (cols - 1) * step < zw && y1 + (rows - 1) * step < zh
+    loop rows {
+        at := ok ? bits.Scan0 + (y1 + (A_Index - 1) * step) * bits.Stride + (x1 - step) * 4 : 0
+        loop cols
+            colors.Push(ok ? NumGet(at + A_Index * step * 4, "UInt") & 0xFFFFFF : 0xFFFFFF)
+    }
+    Critical("Off")
+    return colors
+}
+
 IsLoadingScreen() {
     return Seen(LoadingScreen4, R_LOADING_TO) || Seen(LoadingScreen3, R_LOADING)
 }
@@ -419,7 +488,7 @@ NotEnoughMoneyVisible() {
 
 ; Red text in the middle bottom: "not enough money" or "Cannot place unit here!"
 RedTextVisible() {
-    return PixelSeen(COLOR_RED_TEXT, 400, 400, 410, 470)
+    return PixelSeen(COLOR_RED_TEXT, 400, 400, 410, 470) || RedTextInVeil(400, 400, 410, 470, 12)     ; (during a time stop: TimeStop.ahk)
 }
 
 ; Red "Cannot place unit here!" (spot taken, on the path, out of the map...).
@@ -434,7 +503,8 @@ RedTextVisible() {
 ; captures has that red there.
 CannotPlaceVisible() {
     l := R_CANNOT_PLACE_LEFT, r := R_CANNOT_PLACE_RIGHT
-    return PixelSeen(COLOR_RED_TEXT, l[1], l[2], l[3], l[4]) && PixelSeen(COLOR_RED_TEXT, r[1], r[2], r[3], r[4])
+    return (PixelSeen(COLOR_RED_TEXT, l[1], l[2], l[3], l[4]) && PixelSeen(COLOR_RED_TEXT, r[1], r[2], r[3], r[4]))
+        || (RedTextInVeil(l[1], l[2], l[3], l[4], 40) && RedTextInVeil(r[1], r[2], r[3], r[4], 40))
 }
 
 ; Waits until fn() is true. Returns true if it happened before the timeout.
@@ -745,7 +815,7 @@ SaveDebugCapture(label, subDir := "", force := false) {
 ; Snapshots and the other pictures are never touched.
 global STADIUM_CAPTURES_KEPT := 300
 global CAPTURES_TRIM_MAX     := 15
-global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|WallNotPlacedAgain|SurvivalPortal_\w+|SurvivalNoKey)_(\d{8}_\d{6}_\d{3})\.png$"
+global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey)_(\d{8}_\d{6}_\d{3})\.png$"
 
 OldStadiumCaptures(dir, kept, most) {
     list := "", count := 0, old := []

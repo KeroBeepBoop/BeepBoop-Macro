@@ -16,7 +16,8 @@
 ;            account is set up and has no copy (this folder was moved)
 ; accounts.ini is in the profile of the Windows account that opens the window,
 ; not in the macro's folder: it never leaves with it.
-; Nothing here needs an administrator (AccountSetup.ahk does).
+; Nothing here needs an administrator: AccountSetup.ahk does, asked by AdminJob.
+; Can Windows open several desktops on this PC: RemoteDesktop.ahk.
 ; ==============================================================================
 
 #Requires AutoHotkey v2.0
@@ -40,6 +41,7 @@ global LIGHT_COLOR   := "24 26 32"    ; background of the desktop of a new accou
 global TIDY_TIMES    := 2             ; AccountTidy.ahk in a new account: Windows installs some apps after the first sign-in
 global STARTUP_PATH  := "AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"    ; in a profile
 global SHORTCUT_NAME := "BeepBoop Macro.lnk"
+global ROBLOX_COPY_NAME := "Roblox copy"      ; in the folder of a macro, for a moment (RobloxSetup.ahk)
 
 ; ==============================================================================
 ; The accounts
@@ -116,6 +118,7 @@ NewAccount(user, name := "", rdp := "") {
     who := WindowsAccount(user), copy := COPIES_DIR "\" user
     here := (who.profile != "" && InStr(MACRO_DIR "\", who.profile "\") = 1) || (IniRead(ACCOUNTS_INI, user, "Set", 0) = 1 && !DirExist(copy))
     return { user: user, name: name != "" ? name : user, rdp: rdp, own: "", set: false, hidden: false, linked: false, closeAt: 0,
+             restAt: 0, freeAt: 0, openAt: 0, copying: 0, ; Accounts.ahk: StopAccount, StartNext, GiveRoblox
              elsewhere: false, deleting: false, fresh: false,
              sid: who.sid, profile: who.profile,
              folder: here ? MACRO_DIR : copy }
@@ -215,6 +218,40 @@ WindowsSessions() {
     return found
 }
 
+; Numbers of the sessions where Roblox is open, as the keys of a Map
+RobloxSessions() {
+    found := Map(), list := 0, count := 0
+    if !DllCall("Wtsapi32\WTSEnumerateProcessesW", "Ptr", 0, "UInt", 0, "UInt", 1, "Ptr*", &list, "UInt*", &count)
+        return found
+    loop count {
+        at := list + (A_Index - 1) * 24, name := NumGet(at, 8, "Ptr")          ; WTS_PROCESS_INFO: session, process, name, account
+        if (name && StrGet(name, "UTF-16") = "RobloxPlayerBeta.exe")
+            found[NumGet(at, 0, "UInt")] := true
+    }
+    DllCall("Wtsapi32\WTSFreeMemory", "Ptr", list)
+    return found
+}
+
+; Names of the others that play now, "" = nobody. A desktop that opens or closes
+; makes Roblox crash in all the others (25/12/2026, "ca delete Roblox": in the
+; same second, each time there is a log of; Roblox's own fault, nothing to set).
+; A macro that runs counts too: it may be opening Roblox again. but: accounts
+; (lower case) that don't count
+RobloxBesides(user, but := 0) {
+    names := "", there := RobloxSessions()
+    for other, s in WindowsSessions() {
+        if (other = StrLower(user) || (but && but.Has(other)))
+            continue
+        if !there.Has(s.id) {
+            m := MacroState(NewAccount(other).folder, s.id)
+            if !(m.open && m.running)
+                continue
+        }
+        names .= (names = "" ? "" : ", ") (other = StrLower(A_UserName) ? "this desktop" : IniRead(ACCOUNTS_INI, other, "Name", other))
+    }
+    return names
+}
+
 ; Size of the desktop of that session, 0 = not known
 DesktopSize(id) {
     at := 0, size := 0, found := { w: 0, h: 0 }
@@ -228,7 +265,9 @@ DesktopSize(id) {
 
 ; What the macro of that folder says (watchdog.ini, Remote.ahk). place: "old" =
 ; it does not say it (from before 22/12/2026)
-MacroState(folder) {
+; session: the one of its account; a macro of this folder open in another one is
+; not its macro
+MacroState(folder, session := "") {
     path := folder "\Lib\Settings\watchdog.ini", text := ""
     while (A_Index <= 6 && FileExist(path) && !(text ~= "im)^Pid=" && text ~= "im)^Exit=")) {
         if (A_Index > 1)                   ; its macro is writing in it: again (nothing else runs meanwhile)
@@ -237,11 +276,11 @@ MacroState(folder) {
     }
     Key(name, def := "") => RegExMatch(text, "im`a)^" name "=(.*)$", &m) ? Trim(m[1]) : def
     pid := Key("Pid", 0), beat := Key("Beat"), paused := Key("Paused", 0) = 1
-    alive := Key("Exit", 1) = 0 && IsInteger(pid) && pid && ProcessExist(Integer(pid)) != 0
+    alive := (session = "" || Key("Session") = "" || Key("Session") = session) && Key("Exit", 1) = 0 && IsInteger(pid) && pid && ProcessExist(Integer(pid)) != 0
     fresh := beat ~= "^\d{14}$" && Abs(DateDiff(A_NowUTC, beat, "Seconds")) <= BEAT_MAX_S
     return { alive: alive, open: alive && (paused || fresh), running: Key("Running", 0) = 1, paused: paused,
              text: Key("Text"), note: Key("Note"), place: Key("Place", "old"), session: Key("Session"),
-             orders: Key("Orders", 0) = 1 }
+             orders: Key("Orders", 0) = 1, need: Key("Need") }
 }
 
 ; Free memory in GB: ram, and what Windows can still promise (page file included)
@@ -253,28 +292,35 @@ FreeMemory() {
     return { ram: NumGet(m, 16, "UInt64") / 2 ** 30, promise: NumGet(m, 32, "UInt64") / 2 ** 30 }
 }
 
-; Why Windows would not open several desktops here, "" = it does
-RemoteDesktopTrouble() {
-    if !RemoteDesktopRuns()
-        return 'The Windows service "Remote Desktop Services" is off on this PC.`n`n'
-            . "Turn it on in services.msc (startup type Manual, then Start) and try again."
-    if (RegRead(TERMINAL_KEY, "fDenyTSConnections", 1) != 0)
-        return "Remote Desktop is off on this PC.`n`nTurn it on: Windows Settings > System > Remote Desktop."
-    if (RemoteDesktopAddOn() = "" && !InStr(RegRead("HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID", ""), "Server"))
-        return "Windows opens one account at a time on this PC: the desktop of another one would lock yours.`n`n"
-            . "Several at once need a Remote Desktop add-on (RDP Wrapper or similar). It is not made or supported by Microsoft."
-    return ""
-}
 
 ; ==============================================================================
 ; Orders to the macro of an account (AccountInside.ahk)
 ; ==============================================================================
-; In one go (made beside, then renamed): never read half written
-SendOrder(folder, what) {
+; In one go (made beside, then renamed): never read half written. User: the only
+; Windows account that may take it. This desktop can have the same folder open
+; (25/12/2026: the macro had been opened here once, its AccountAgent.ahk stayed,
+; took the "start" of roblox1 and played here, and took its "close" away)
+; more: another line of the order ("Rest=1": with "stop", Roblox is closed too)
+SendOrder(folder, what, user, more := "") {
     path := folder "\Lib\Settings\command.ini"
+    CloseStrayAgent(folder, user)
     try FileDelete(path ".new")
-    FileAppend("[Command]`r`nDo=" what "`r`nAt=" A_NowUTC "`r`n", path ".new", "UTF-16")
+    FileAppend("[Command]`r`nDo=" what "`r`nAt=" A_NowUTC "`r`nUser=" user "`r`n" (more = "" ? "" : more "`r`n"), path ".new", "UTF-16")
     FileMove(path ".new", path, 1)
+}
+
+; An AccountAgent.ahk of that folder in this desktop, which is not the one of its
+; account: closed (one from before 25/12/2026 takes the orders away)
+CloseStrayAgent(folder, user) {
+    if (user = A_UserName)
+        return
+    hidden := A_DetectHiddenWindows, mode := A_TitleMatchMode
+    DetectHiddenWindows(true), SetTitleMatchMode(1)              ; title of a script's main window: its path
+    try {
+        for hwnd in WinGetList(folder "\Lib\AccountAgent.ahk ahk_class AutoHotkey")
+            try ProcessClose(WinGetPID(hwnd)), AddToLog("The AccountAgent of " user " was open in this desktop: closed")
+    }
+    DetectHiddenWindows(hidden), SetTitleMatchMode(mode)
 }
 
 ; Order not read yet: { what, age } in seconds, 0 = none
@@ -349,13 +395,38 @@ MakeAccountFolder(path, sid) {
 ; Last way to close a desktop: Windows' own command, as administrator (asks for
 ; the approval). Never this desktop nor the main one. False: not done.
 SignOutAsAdmin(user) {
-    all := WindowsSessions(), user := StrLower(user)
+    all := WindowsSessions(), user := StrLower(user), tool := A_WinDir "\System32\logoff.exe"
     if (!all.Has(user) || user = StrLower(A_UserName) || all[user].id = DllCall("WTSGetActiveConsoleSessionId", "UInt"))
         return false
-    try RunWait('*RunAs "' A_WinDir '\System32\logoff.exe" ' all[user].id, , "Hide")
+    if !FileExist(tool)                                ; not in every Windows
+        try return AdminJob(Map("Do", "signout", "User", user)) != ""
+        catch
+            return false
+    try RunWait('*RunAs "' tool '" ' all[user].id, , "Hide")
     catch
         return false
     return true
+}
+
+; One job of AccountSetup.ahk: Windows asks for the approval. "" = it was not
+; given, else what it answered. An error says why it failed
+AdminJob(what) {
+    job := A_Temp "\BeepBoop_account_" A_TickCount ".ini", answer := {}
+    try {
+        for key, value in what
+            IniWrite(value, job, "Job", key)
+        try RunWait('*RunAs "' A_AhkPath '" "' MACRO_DIR '\Lib\AccountSetup.ahk" "' job '"')
+        catch                                          ; "No" in Windows' question
+            return ""
+        for key in ["Left", "Light", "Did", "Refused", "Restart"]
+            answer.%key% := IniRead(job, "Result", key, "")
+        if (IniRead(job, "Result", "Done", 0) = 1)
+            return answer
+        if (answer.Did != "")
+            AddToLog("Done before it failed: " answer.Did)
+        throw Error(StrReplace(IniRead(job, "Result", "Why", "The administrator part gave no answer."), "|", "`n`n"))
+    } finally
+        try FileDelete(job)
 }
 
 ; The files of this macro that changed since the last copy (copied.txt: size and
@@ -414,15 +485,55 @@ CopySettings(folder) {
     return true
 }
 
+; Roblox of this Windows account: { dir, version }, 0 = none
+RobloxHere() {
+    try if (RegExMatch(RegRead("HKCR\roblox\shell\open\command"), '^"(([^"]+\\(version-\w+))\\RobloxPlayerBeta\.exe)"', &m) && FileExist(m[1]))
+        return { dir: m[2], version: m[3] }
+    return 0
+}
+
+; Asked by the macro of an account where the installer of Roblox does not work.
+; Not copied: the web pages Roblox kept, they are those of this Windows account
+BeginRobloxCopy(a) {
+    to := a.folder "\" ROBLOX_COPY_NAME, here := RobloxHere()
+    DirCreate(to)
+    if !here {
+        IniWrite("Roblox is not on your main desktop either. Install it there, then press Start again", to "\done.ini", "Copy", "Why")
+        AddToLog(a.name ": asks for Roblox, there is none here to copy")
+        return
+    }
+    AddToLog(a.name ": Roblox is copied to it (" here.version ")")
+    Run('"' A_WinDir '\System32\robocopy.exe" "' here.dir '" "' to "\" here.version '" /E /XJ /XD "' here.dir '\RobloxPlayerBeta.exe.WebView2" /R:2 /W:1 /NFL /NDL /NJH /NJS', , "Hide", &pid)
+    a.copying := { pid: pid, from: here, to: to }
+}
+
+EndRobloxCopy(a) {
+    c := a.copying
+    if ProcessExist(c.pid)
+        return
+    a.copying := 0, exe := "\RobloxPlayerBeta.exe", there := c.to "\" c.from.version exe
+    ok := FileExist(there) && FileGetSize(there) = FileGetSize(c.from.dir exe)
+    IniWrite(ok ? c.from.version : "The copy from your main desktop did not work", c.to "\done.ini", "Copy", ok ? "Version" : "Why")
+    AddToLog(a.name ": Roblox " (ok ? "copied" : "not copied"))
+}
+
 ; The macro there knows its name. ready = false: it shows the first steps.
 ; fresh: Windows account just made, its useless apps go (AccountTidy.ahk)
-WriteAccountFile(folder, name, ready := "", fresh := false) {
+WriteAccountFile(folder, name, user, ready := "", fresh := false) {
     path := folder "\Lib\Settings\account.ini"
     IniWrite(name, path, "Account", "Name")
+    WriteAccountUser(folder, user)
     if (ready != "")
         IniWrite(ready ? 1 : 0, path, "Account", "Ready")
     if fresh
         IniWrite(TIDY_TIMES, path, "Account", "Tidy")
+}
+
+; Whose macro it is: opened by another Windows account, it is a macro alone
+WriteAccountUser(folder, user) {
+    path := folder "\Lib\Settings\account.ini"
+    if (IniRead(path, "Account", "User", "") != user)
+        IniWrite(user, path, "Account", "User")
 }
 
 ; The macro opens with the desktop of that account (its Startup folder), and has

@@ -7,8 +7,8 @@
 ; ==============================================================================
 ; Preset menu ("•••"): Copy code / Paste code, such as BB7kQ2mZx9RtW4a. In it:
 ; the activity, the 6 unit slots, the upgrade settings, and the options that
-; this activity uses (Stadium, Survival, Dungeon, Play options, card order of
-; the Summer Event). Not in it: Discord, keybinds, chat, detection, map setups
+; this activity uses (Stadium, Survival, Dungeon, Play options, wave to leave an
+; infinite at, card order of the Summer Event). Not in it: Discord, keybinds, chat, detection, map setups
 ; (Maps tab) and in-game team: pasting makes a new preset that takes them from
 ; the preset shown (in-game team: none).
 ;
@@ -44,7 +44,7 @@ global CODE_ACTIVITIES := ["Dungeon",
     "Misty Village - Day", "Misty Village - Night", "Misty Village - Blood Moon", "Misty Tower",
     "Stadium Climb", "Stadium Fight", "Stadium Survival", "Summer Event",
     "Shibuya Portal", "Deception Portal", "Cursed Womb", "Artifacts", "Artifacts2"]
-global CODE_ROLES      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty"]
+global CODE_ROLES      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty", "Vego", "Carrot", "Magician"]
 global CODE_TARGETS    := ["First", "Flying", "Strongest", "Closest", "Last", "Farthest", "Weakest", "Shields", "Spitters", "Bombers", "Wall Breakers"]
 global CODE_FORMS      := ["Atk", "Boss", "Def"]
 global CODE_ADAPT      := ["Divine Wings", "Heavenly Force", "AdaptedSlash"]
@@ -52,7 +52,7 @@ global CODE_ADAPT      := ["Divine Wings", "Heavenly Force", "AdaptedSlash"]
 global CODE_UNITS_AT   := ["Path entry", "Middle circle", "Deep in the path"]
 global CODE_HOST_KEYS  := ["Use first", "Never"]
 global CODE_NO_KEYS    := ["Join Players", "Stadium Fight"]
-global CODE_BOOSTS     := ["Near best wave", "Never"]
+global CODE_BOOSTS     := ["Best wave", "Never"]
 global CODE_SCORES     := ["Shop", "Shrine", "Chest", "RareChest", "Hoard", "Explosive", "Flying", "Speed", "Shield", "Regen",
                            "ShopPrice", "Health", "HoardDrop", "Random"]
 global CODE_SHOP       := ["MaskOfRiches", "GoldenMushroom", "GoldenBranch", "PhilosopherStone", "GenieLamp", "GoldenFishhook",
@@ -166,16 +166,8 @@ PresetCodeWalk(c, cfg) {
         loop 3
             cfg.MegumiAdapt%A_Index% := c.Pick(cfg.MegumiAdapt%A_Index%, CODE_ADAPT, 4)
     }
-    if roles.Has("Buffer") {
-        curse := Round(Min(Max(cfg.BuffCurse, -100), 300), 2)
-        tenth := Round(curse, 1) = curse
-        switch c.Num(curse = 0 ? 0 : (curse > 0 && curse < 64 && Round(curse) = curse) ? 1 : tenth ? 2 : 3, 4) {
-            case 0: cfg.BuffCurse := 0.0
-            case 1: cfg.BuffCurse := c.Num(Round(curse), 64)
-            case 2: cfg.BuffCurse := (c.Num(Round(curse * 10) + 1000, 4001) - 1000) / 10
-            case 3: cfg.BuffCurse := (c.Num(Round(curse * 100) + 10000, 40001) - 10000) / 100
-        }
-    }
+    if roles.Has("Buffer")
+        cfg.BuffCurse := CodeCurse(c, cfg.BuffCurse)
 
     ; --- Main tab ---
     cfg.AutoAbility  := !c.Flag(!cfg.AutoAbility, 7)
@@ -216,6 +208,42 @@ PresetCodeWalk(c, cfg) {
         }
         if (mode = "Summer Event")
             CodeCards(c, cfg)
+    }
+    for mode in played                           ; after everything else: 0 (an older code) = on
+        if IsStadiumMode(mode) {
+            cfg.StadiumTimeStop := !c.Flag(!cfg.StadiumTimeStop, 7)
+            break
+        }
+    if RegExMatch(cfg.Mode, " Infinite$") {      ; the same: 0 (an older code) = left at wave 40
+        at := cfg.InfiniteLeave ? Min(Max(cfg.InfiniteLeaveWave, 0), 999) : 0
+        switch c.Num(at = 40 ? 0 : !at ? 1 : (at <= 200 && !Mod(at, 10)) ? 2 : 3, 4, 7) {
+            case 0: at := 40
+            case 1: at := 0                      ; never
+            case 2: at := c.Num(at // 10 - 1, 20) * 10 + 10
+            case 3: at := c.Num(at, 1000)
+        }
+        cfg.InfiniteLeave := at > 0, cfg.InfiniteLeaveWave := at ? at : 40
+    }
+    for mode in played                           ; the same: 0 (an older code) = on
+        if (mode = STADIUM_SURVIVAL) {
+            cfg.SurvivalBuyCandy := !c.Flag(!cfg.SurvivalBuyCandy, 7)
+            break
+        }
+    buffers := 0
+    for u in cfg.Units
+        buffers += u["Enabled"] && u["Option"] = "Buffer"
+    if (buffers >= 2)                            ; the same: 0 (an older code) = the curse of the first one
+        cfg.BuffCurse2 := c.Flag(Round(cfg.BuffCurse2, 2) != Round(cfg.BuffCurse, 2), 2) ? CodeCurse(c, cfg.BuffCurse2) : cfg.BuffCurse
+}
+
+; A SPA curse (%), the usual ones shorter
+CodeCurse(c, curse) {
+    curse := Round(Min(Max(curse, -100), 300), 2), tenth := Round(curse, 1) = curse
+    switch c.Num(curse = 0 ? 0 : (curse > 0 && curse < 64 && Round(curse) = curse) ? 1 : tenth ? 2 : 3, 4) {
+        case 0: return 0.0
+        case 1: return c.Num(Round(curse), 64)
+        case 2: return (c.Num(Round(curse * 10) + 1000, 4001) - 1000) / 10
+        case 3: return (c.Num(Round(curse * 100) + 10000, 40001) - 10000) / 100
     }
 }
 
@@ -335,9 +363,9 @@ CodeOrderFrom(rank) {
 CodeSettings(from) {
     cfg := {}
     for name in ["Mode", "AutoAbility", "DoQuests", "DoChallenges", "PriorityUpgrade", "UpgradeEqually", "FarmsApart",
-                 "MegumiForm", "MegumiAdapt1", "MegumiAdapt2", "MegumiAdapt3", "BuffCurse", "ReplayDungeon", "BuyKeys",
+                 "MegumiForm", "MegumiAdapt1", "MegumiAdapt2", "MegumiAdapt3", "BuffCurse", "BuffCurse2", "ReplayDungeon", "BuyKeys",
                  "StopAt2HP", "StopAt2HPMap", "NoKeysMap", "SurvivalHostKeys", "SurvivalNoKeys", "SurvivalSearchSec",
-                 "SurvivalWaitFull", "SurvivalBoosts", "StadiumUnitsAt"]
+                 "SurvivalWaitFull", "SurvivalBoosts", "SurvivalBuyCandy", "StadiumUnitsAt", "StadiumTimeStop", "InfiniteLeave", "InfiniteLeaveWave"]
         cfg.%name% := from.%name%
     for name in ["UpgradeOrder", "CardPriority", "DungeonScores", "ShopBuy", "ShrineScores", "Matchmaking", "Replay"]
         cfg.%name% := from.%name%.Clone()

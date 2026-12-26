@@ -325,7 +325,9 @@ LobbyCycle() {
     global lastLobbyTick, playingMain, lastStartSolo, lobbyHour
     CheckDamageTab()
     CheckChatBox()
-    CloseInfiniteDisconnectPopup()
+    if survivalPopupDue
+        CloseSurvivalPopup(SURVIVAL_POPUP_WAIT)                          ; back from a Survival: it is coming (SurvivalWaves.ahk)
+    CloseGameWindows(PlaysInfinite() ? INF_POPUP_WAIT : 0)               ; the last match was an infinite: it is coming
     CloseHolidayCalendar()
     PassClickToContinue()
     CheckScheduledTasks()
@@ -349,7 +351,7 @@ LobbyCycle() {
             AddToLog("Found Waiting Room, stopping loop")
             break
         }
-        CloseInfiniteDisconnectPopup()
+        CloseGameWindows()
         if Seen(MatchmakingQueue) {
             AddToLog("Entered queue, stopping loop")
             break
@@ -365,6 +367,7 @@ LobbyCycle() {
             PassClickToContinue(2000)
         }
         CloseHolidayCalendar()
+        FindWeeklyPopUp()                        ; "Don't Miss Out!" (Navigation.ahk)
         PassClickToContinue()                    ; an item screen left over (17/12: stuck on a Star Remnant)
         if Seen(ChatOpenCheck, R_CHAT_OPEN) {
             AddToLog("Turned Chat off.")
@@ -419,16 +422,50 @@ WaitMatchStart() {
             AddToLog("Found Waiting Room")
             return true
         }
+        if CloseGameWindows()                    ; the start was made under it: again at once
+            return false
         if (A_TickCount >= end)
             return false
         Sleep(START_WAIT_POLL)
     }
 }
 
-CloseInfiniteDisconnectPopup() {
-    if Seen(InfiniteDisconnect) {
-        ClickWait(405, 350, 300)
+; "Infinite Mode Disconnect Detected!": the lobby opens it after an infinite left before its end
+; (Return to Lobby > Leave, or a disconnection); the gems of the waves played are given already.
+; It covers Areas > Play: the way to the next match was made three times for nothing until it was
+; closed by hand (24/12/2026 15:35, Snapshot_20261224_153702). Its picture dated from before the
+; new font of the game (10/12/2026): known by its shape now, whatever its text says.
+global PT_INF_POPUP_X      := [552, 232]     ; its red cross
+global PT_INF_POPUP_CLOSE  := [400, 343]     ; its green Close
+global INF_POPUP_WAIT      := 8000           ; ms at most for it to come up, back from an infinite
+global INF_POPUP_GONE_WAIT := 1500           ; ms for it to close after a click
+
+; One green button in the middle, a red cross at the top right, dark around them (no point where
+; our own mouse pointer is after a click)
+InfiniteDisconnectSeen() {
+    return ShowsColour("green", 335, 343) && ShowsColour("green", 465, 343) && ShowsColour("green", 352, 331) && ShowsColour("green", 448, 331)
+        && ShowsColour("red", 536, 232) && ShowsColour("red", 567, 232)
+        && ShowsColour("dark", 318, 343) && ShowsColour("dark", 482, 343) && ShowsColour("dark", 242, 343) && ShowsColour("dark", 558, 343)
+        && ShowsColour("dark", 300, 369) && ShowsColour("dark", 500, 369) && ShowsColour("dark", 300, 236) && ShowsColour("dark", 500, 236)
+}
+
+; The windows a disconnection leaves in the lobby; true = one was closed
+CloseGameWindows(waitMs := 0) {
+    survival := CloseSurvivalPopup()
+    return CloseInfiniteDisconnectPopup(waitMs) || survival
+}
+
+; Closes it (cross, then Close if it stays). waitMs: how long it is waited for; true = closed
+CloseInfiniteDisconnectPopup(waitMs := 0) {
+    if !WaitUntil(InfiniteDisconnectSeen, waitMs, 200)
+        return false
+    for pt in [PT_INF_POPUP_X, PT_INF_POPUP_CLOSE, PT_INF_POPUP_X] {
+        ClickPoint(pt)
+        if (gone := WaitUntil(() => !InfiniteDisconnectSeen(), INF_POPUP_GONE_WAIT))
+            break
     }
+    AddToLog("'Infinite Mode Disconnect' window " (gone ? "closed" : "still open"))
+    return gone
 }
 
 ; Holiday Calendar (event of 12/2026): pops up in the lobby when its daily
@@ -498,7 +535,7 @@ PlayMatch(waitMs := 100000, replayMap := "", loadingSeen := false) {
     global lastMapKey, spotRun
     if (replayMap = "")
         spotRun++                           ; maybe another map (SpotMemory.ahk)
-    SurvivalWaveReset()
+    SurvivalWaveReset(), MatchWaveReset()
     if loadingSeen
         AddToLog("Found Loading Screen")
     else if WaitUntil(() => IsLoadingScreen() || IsVoteStartVisible(), waitMs)
@@ -539,15 +576,25 @@ ReplayDungeon() {
     PlayMatch()
 }
 
-; v1.7 LobbyLoop (without the recursive call): wait until we are back in the lobby
+; v1.7 LobbyLoop (without the recursive call): wait until we are back in the lobby.
+; Still in the match LEAVE_AGAIN_AFTER ms later (a click that was lost): left again
 WaitForLobby() {
+    start := A_TickCount
     loop {
         CheckScheduledTasks()
         Sleep(1000)
-        ClickLobbyButton()
+        if LeaveWindowSeen()
+            PressLeave()
+        else
+            ClickLobbyButton()
         if IsInLobby()
             break
         Reconnect()
+        if (A_TickCount - start > LEAVE_AGAIN_AFTER && WaveTextSeen() && !LobbyButtonVisible()) {
+            AddToLog("Still in the match after " LEAVE_AGAIN_AFTER // 1000 " s")
+            TPtoLobby()
+            start := A_TickCount
+        }
     }
     AddToLog("Returned to lobby, going back to raids")
 }
@@ -642,6 +689,7 @@ StartedLoop(mapKey := "Normal") {
             HealStadiumBase()           ; Fight: HP at 75 % or less -> Heal before the match (Lib/Stadium.ahk)
             Sleep(300)
             PlaceStadiumWalls()         ; walls and statues first, during the vote (user 17/12: "place everything before")
+            BuyCandyBuckets()           ; Survival: more than 50,000 tickets (Candy.ahk)
             StadiumVoteNow()            ; then Yes at once, no waiting for the countdown (Lib/Stadium.ahk)
         }
     }
@@ -842,26 +890,11 @@ TPtoSpawn() {
             Sleep(300)
         }
     }
-    ; Heaven's Stadium has 2 more rows on top (Auto-Send / Never Send Hordes):
-    ; "Teleport back to Spawn" only shows after one scroll (13/12/2026): there
-    ; scrolled at once, no look before
-    found := !InStadiumMatch() && SettingsRowStill(&y, settingsOk ? SETTINGS_ROW_WAIT : 200)
-    loop 2 {
-        if found
-            break
-        MouseMove(PT_SETTINGS_LIST[1], PT_SETTINGS_LIST[2], 0)
-        Sleep(60)
-        MouseMove(1, 0, 0, "R")
-        Sleep(40)
-        SendInput("{WheelDown}")
-        found := SettingsRowStill(&y, SETTINGS_ROW_WAIT) || Seen(TP_SPAWN_ROW, R_SETTINGS_LIST, &x, &y)
-    }
-    if found {
+    if (found := FindSpawnRow(&y)) {
         ClickSettingsRow(y)
         Sleep(100)
-    } else {
+    } else
         AddToLog("Settings: 'Teleport back to Spawn' row not found")
-    }
     if !settingsOk {
         ClickWait(PT_PROFILE_TAB[1], PT_PROFILE_TAB[2], 200)
         CloseProfileIfOpen()
@@ -874,6 +907,57 @@ TPtoSpawn() {
         settingsOk := found && !wrong      ; menu really open, nothing to change
     }
     ClickPoint(PT_EXIT_SETTINGS)
+}
+
+; "Teleport back to Spawn" in the settings list, scrolled if needed: y = its
+; screen y. Looked for as the list is first: the game keeps it where it was left
+; from one Replay to the next (Heaven's Stadium was scrolled one step at each
+; match before any look: found 3 times, then the row was above, 24 matches in a
+; row without it on 23/12/2026). Then one step down, then from the top.
+FindSpawnRow(&y) {
+    global settingsShots
+    if SettingsRowSeen(&y)
+        return true
+    SettingsWheel("Down")
+    if SettingsRowSeen(&y)
+        return true
+    ; the wheel up only on the open window: over the game it zooms the camera in
+    if SettingsWindowSeen() {
+        SettingsWheel("Up", SETTINGS_TOP_STEPS)
+        loop 4 {
+            if SettingsRowSeen(&y)
+                return true
+            SettingsWheel("Down")
+        }
+        if SettingsRowSeen(&y)
+            return true
+    } else
+        AddToLog("Settings: the window is not seen")
+    if (settingsShots < 3)
+        settingsShots++, SaveDebugCapture("SettingsRowMissing", , true)
+    return false
+}
+global SETTINGS_TOP_STEPS := 30        ; wheel steps up: the whole list (~1900 px, ~65 px a step)
+global settingsShots      := 0
+
+SettingsRowSeen(&y) => SettingsRowStill(&y, SETTINGS_ROW_WAIT) || Seen(TP_SPAWN_ROW, R_SETTINGS_LIST, &x, &y)
+
+; The settings window is open: its red X, white cross in the middle
+SettingsWindowSeen() {
+    return PixelSeen(0xFFFFFF, 574, 139, 582, 146, 12) && PixelSeen(0xF90B16, 561, 141, 567, 147, 24) && PixelSeen(0xF90B16, 588, 141, 594, 147, 24)
+}
+
+; Wheel steps on the settings list (the wheel scrolls what is under the mouse)
+SettingsWheel(dir, steps := 1) {
+    MouseMove(PT_SETTINGS_LIST[1], PT_SETTINGS_LIST[2], 0)
+    Sleep(60)
+    MouseMove(1, 0, 0, "R")
+    Sleep(40)
+    loop steps {
+        SendInput("{Wheel" dir "}")
+        if (steps > 1)
+            Sleep(20)
+    }
 }
 
 ; "Teleport back to Spawn" seen at the same height twice in a row (the list no
@@ -892,43 +976,72 @@ SettingsRowStill(&y, timeoutMs) {
         Sleep(50)
     }
 }
-; Used when leaving at wave 40/50: in the settings list, scroll once so that
-; "Teleport back to Spawn" and "Return to Lobby" (the row just under it) show,
-; find "Teleport back to Spawn" and click the button of the row below.
+; Used when leaving at wave 40/50: in the settings list, find "Teleport back
+; to Spawn" and click the button of the row just under it, "Return to Lobby",
+; then Leave in the window that opens.
 TPtoLobby() {
     CheckScheduledTasks()
     AddToLog("Going back to the lobby (settings > Return to Lobby)")
-    ClickWait(PT_SETTINGS[1], PT_SETTINGS[2], 1000)
-    ScrollSettingsList()
+    if !SettingsWindowSeen()                                 ; (2nd time: it can still be open)
+        ClickWait(PT_SETTINGS[1], PT_SETTINGS[2], 1000)
     loop SETTINGS_FIND_TRIES {
-        if Seen(TP_SPAWN_ROW, R_SETTINGS_LIST, &x, &y) {
-            ; Heaven's Stadium: the row is the last one shown, Return to Lobby
-            ; under it is hidden: one more scroll
-            if (y + SETTINGS_ROW_HEIGHT > R_SETTINGS_LIST[4] - 10) {
-                ScrollSettingsList()
-                continue
-            }
-            ClickSettingsRow(y, 1)                           ; Return to Lobby
-            Sleep(600)
-            return true
+        if !FindSpawnRow(&y)
+            break
+        ; the row is the last one shown, Return to Lobby under it is hidden:
+        ; one more step
+        if (y + SETTINGS_ROW_HEIGHT > R_SETTINGS_LIST[4] - 10) {
+            SettingsWheel("Down")
+            Sleep(SETTINGS_SCROLL_WAIT)
+            continue
         }
-        Sleep(300)
+        ClickSettingsRow(y, 1)                               ; Return to Lobby
+        PressLeave(LEAVE_WINDOW_WAIT)
+        return true
     }
     AddToLog("Return to Lobby: 'Teleport back to Spawn' row not found in the settings")
     ClickPoint(PT_EXIT_SETTINGS)
     return false
 }
 
+; "Return to Lobby? Leave this game and go back to the lobby?": Leave / Cancel. Nobody pressed
+; Leave before 24/12/2026 (Snapshot_20261224_144931: this window open, the macro waiting for the
+; lobby, the match going on behind)
+global PT_LEAVE          := [321, 343]
+global LEAVE_WINDOW_WAIT := 3000      ; ms at most for the window to open
+global LEAVE_GONE_WAIT   := 1500      ; ms for it to close after the click...
+global LEAVE_TRIES       := 3         ; ...then clicked again
+global LEAVE_AGAIN_AFTER := 30000     ; ms, still in the match: the settings again
+
+; Its green button with the L of "Leave", its red button, dark between and around them
+LeaveWindowSeen() {
+    return ShowsColour("green", 262, 343) && ShowsColour("green", 380, 343) && ShowsColour("red", 412, 343) && ShowsColour("red", 540, 343)
+        && ShowsColour("dark", 400, 343) && ShowsColour("dark", 242, 343) && ShowsColour("dark", 558, 343)
+        && ShowsColour("white", 291, 338) && ShowsColour("white", 291, 344) && ShowsColour("white", 291, 350) && ShowsColour("white", 298, 351)
+        && ShowsColour("green", 299, 338) && ShowsColour("green", 299, 344)
+}
+
+; A window of the game known by its colours: the pixel x, y (client) is "green", "red", "white" or "dark"
+ShowsColour(kind, x, y) {
+    c := SafePixelGetColor(x, y), r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
+    return c >= 0 && (kind = "green" ? g >= 130 && g - r >= 80 && g - b >= 80 : kind = "red" ? r >= 120 && r - g >= 80 && r - b >= 80
+        : kind = "white" ? Min(r, g, b) >= 170 : Max(r, g, b) <= 48)
+}
+
+; Presses Leave, again if the window stays. Not seen in time: pressed all the same, where it always
+; is (only a text of the settings list under it, or the loading screen)
+PressLeave(waitMs := 0) {
+    shown := WaitUntil(LeaveWindowSeen, waitMs)
+    loop LEAVE_TRIES {
+        ClickPoint(PT_LEAVE)
+        if (!shown || WaitUntil(() => !LeaveWindowSeen(), LEAVE_GONE_WAIT))
+            break
+    }
+    AddToLog("Return to Lobby: Leave pressed" (shown ? "" : " (its window was not seen)"))
+}
+
 ; "Spawn" of "Teleport back to Spawn": old font, new font (Roblox update of 10/12/2026)
 global TP_SPAWN_ROW := TPtoSpawnCheck TPtoSpawnCheck2
 
-; One wheel step on the settings list (the wheel scrolls what is under the mouse)
-ScrollSettingsList() {
-    MouseMove(PT_SETTINGS_LIST[1], PT_SETTINGS_LIST[2], 0)
-    Sleep(200)
-    SendInput("{WheelDown}")
-    Sleep(SETTINGS_SCROLL_WAIT)
-}
 
 ; Clicks the button of a settings row: y = screen y of a found row text,
 ; rowsBelow = 0 for that row, 1 for the row under it...
@@ -1112,38 +1225,109 @@ PlayAgain() {
     PlayMatch(gone >= 4 ? 15000 : 100000, findMatch ? "" : lastMapKey, loading)
 }
 
-; Leave the match at wave 40/50/51 or after one hour (not in Summer Event,
-; not in the Stadium Survival: endless waves, played until the loss, user
-; 17/12/2026). The "Wave NN" counter at the top left (always shown during the
-; wave) is searched only there (R_WAVE_COUNTER), exact, at most every
-; WAVE_CHECK_EVERY ms.
+; ==============================================================================
+; Leaving a match by itself, at a wave (24/12/2026, user: "put the option back in
+; the activities, mostly for the infinites: leave at any wave, 40, 50, or never")
+; ==============================================================================
+; - The infinite chosen in the Main tab: the wave of the Activity tab, 40 by
+;   default. Box unchecked or no number: never, it is played until it is lost.
+; - Summer Event, Stadium Survival (endless waves, user 17/12/2026): never.
+; - Everything else, the infinites of the quests too: wave 40, or one hour.
+; Then back to the lobby (TPtoLobby), where the activity is started again.
+; The wave: the "Wave NN" counter at the top left (ReadWave, SurvivalWaves.ahk),
+; at most every WAVE_CHECK_EVERY ms. Before, only "40", "50" and "51" were looked
+; for: a wave 40 missed (a long placement) meant leaving at wave 50.
+global WAVE_LEAVE_USUAL := 40
+global WAVE_LEAVE_TYPED := 10000      ; ms: the number is obeyed once it stays the same ("5" while "50" is typed)
+global WAVE_SHORTEST    := 3000       ; ms: no wave is shorter; a number too high for the time played is a misread
+global WAVE_QUIET_LOG   := 1200000    ; ms without any log line: the next wave is written ("Macro stuck?", Remote.ahk)
+global matchWave     := 0             ; wave of this match, 0 = not read yet
+global matchWaveAt   := A_TickCount   ; when it was last read (else the start of the match)
+global matchWaveSeen := 0             ; last number read
+
+PlaysInfinite() => RegExMatch(currentActivity, "Inf$") > 0
+; the infinite of the Main tab, not the one of a quest
+PlaysChosenInfinite() => playingMain && PlaysInfinite() && RegExMatch(AppConfig.Mode, " Infinite$")
+
 ShouldLeaveNow() {
-    static lastWaveCheck := 0
-    if (CurrentMode() = "Summer Event" || StadiumPlaysSurvival())
+    static nextLook := 0
+    at := LeaveWave(), chosen := PlaysChosenInfinite()
+    if (!at && !chosen)
         return false
-    if MoreThanOneHourSince(StageStartTime)
+    ; one hour; the infinite chosen: one hour without reading its wave
+    if (at && MoreThanOneHourSince(chosen ? matchWaveAt : StageStartTime)) {
+        AddToLog("One hour " (chosen ? "without reading the wave" : "in this match") ": leaving it")
         return true
-    if (A_TickCount - lastWaveCheck < WAVE_CHECK_EVERY)
+    }
+    if (A_TickCount < nextLook)
         return false
-    lastWaveCheck := A_TickCount
-    return WaveSeen()
+    nextLook := A_TickCount + WAVE_CHECK_EVERY
+    MatchWaveLook()
+    if (!at || matchWave < at)
+        return false
+    AddToLog("Wave " matchWave ": leaving the match" (chosen ? " (Activity tab: wave " at ")" : ""))
+    return true
 }
 
-; The counter is found as pieces put side by side (FindText JoinText): the word
-; "Wave", then one picture per digit (imageForCS.ahk), up to WAVE_JOIN_GAP px
-; apart. The old whole "Wave 40/50/51" pictures only matched with 10-20 %
-; tolerance, and at 10 % "Wave 51" already matched other waves (09/12/2026).
-global WAVE_LEAVE_AT := ["WaveWord|WaveDigit5|WaveDigit0", "WaveWord|WaveDigit5|WaveDigit1"
-    , "WaveWord|WaveDigit4|WaveDigit0"]
+; Wave to leave the match at, 0 = never
+LeaveWave() {
+    static last := "", since := 0
+    if (playingMain && (CurrentMode() = "Summer Event" || StadiumPlaysSurvival()))
+        return 0
+    if !PlaysChosenInfinite()
+        return WAVE_LEAVE_USUAL
+    at := AppConfig.InfiniteLeave ? Max(0, AppConfig.InfiniteLeaveWave) : 0
+    if (at != last)
+        since := (last = "") ? 0 : A_TickCount, last := at
+    return (since && A_TickCount - since < WAVE_LEAVE_TYPED) ? 0 : at
+}
+
+; Start of a match (PlayMatch)
+MatchWaveReset() {
+    global matchWave := 0, matchWaveSeen := 0, matchWaveAt := A_TickCount
+}
+
+; Reads the wave. Believed once read twice in a row, and when enough time went by
+; since the last one.
+MatchWaveLook() {
+    global matchWave, matchWaveAt, matchWaveSeen
+    n := ReadWave(), before := matchWaveSeen
+    if (n < 0)
+        n := WaveSeen()
+    matchWaveSeen := n
+    if (n < 1 || before < 1 || n < before || n > before + 2)
+        return
+    if (n < matchWave || n > matchWave + 2 + (A_TickCount - matchWaveAt) // WAVE_SHORTEST)
+        return
+    if (n > matchWave && PlaysInfinite() && (n // 10 > matchWave // 10 || A_TickCount - lastLogTick > WAVE_QUIET_LOG))
+        AddToLog("Wave " n)
+    matchWave := n, matchWaveAt := A_TickCount
+}
+
+; The number can't be read (new font...): the pictures of 40, 50 and 51, that can
+; be captured again in the System tab. Returns one of them, -1 = none. They are
+; pieces put side by side (FindText JoinText): the word "Wave", then one picture
+; per digit (imageForCS.ahk), up to WAVE_JOIN_GAP px apart. The old whole
+; "Wave 40/50/51" pictures only matched with 10-20 % tolerance, and at 10 %
+; "Wave 51" already matched other waves (09/12/2026).
+global WAVE_PICTURES := Map(40, "WaveWord|WaveDigit4|WaveDigit0", 50, "WaveWord|WaveDigit5|WaveDigit0"
+    , 51, "WaveWord|WaveDigit5|WaveDigit1")
 global WAVE_JOIN_GAP := 6
 
 WaveSeen(screenshot := 1) {
     r := R_WAVE_COUNTER, m := FIND_MARGIN
     pieces := WaveWord "|" WaveWord2 "|" WaveDigit0 "|" WaveDigit0_2 "|" WaveDigit1 "|" WaveDigit4
         . "|" WaveDigit5 "|" WaveDigit5_2
-    return FindText(&x, &y, r[1] - m, r[2] - m, r[3] + m, r[4] + m, 0, 0, pieces
-        , screenshot, 0, WAVE_LEAVE_AT, WAVE_JOIN_GAP, 2)
+    for n, joined in WAVE_PICTURES {
+        if FindText(&x, &y, r[1] - m, r[2] - m, r[3] + m, r[4] + m, 0, 0, pieces, screenshot, 0, [joined], WAVE_JOIN_GAP, 2)
+            return n
+        screenshot := 0
+    }
+    return -1
 }
+
+; "Wave" of the counter, whatever its number: we are in a match
+WaveTextSeen() => Seen(WaveWord, R_WAVE_COUNTER) || Seen(WaveWord2, R_WAVE_COUNTER)
 
 ; True when the match is over (and handles the end screen: webhook, lobby click)
 ShouldStopUpgrading(sleepMs := 0) {
@@ -1253,6 +1437,8 @@ WaitForRejoin() {
         KeepRobloxPlaced()
         if IsInLobby()
             return true
+        if WaitForScreen()
+            start := A_TickCount, gone := 0, playing := 0
         now := A_TickCount
         gone := RobloxHwnd() ? 0 : gone ? gone : now
         playing := !IsPlayerLoaded() ? 0 : playing ? playing : now
@@ -1265,14 +1451,15 @@ WaitForRejoin() {
 }
 
 Reconnect() {
-    global hasReconnect
+    global hasReconnect, survivalPopupDue
     if IsGameAlive()
         return
-    if WaitUntil(IsGameAlive, 15000, 300)
-        return
+    if (WaitForScreen() || WaitUntil(IsGameAlive, 15000, 300) || WaitForScreen())
+        return                           ; (after a wait: the caller looks again)
 
     SendDisconnectWebhook()              ; once per disconnection, not at each try
     loop {
+        WaitForScreen()
         AddToLog("Disconnected! Attempting to reconnect...")
 
         loop 2 {
@@ -1289,7 +1476,7 @@ Reconnect() {
         Sleep(1000)
         if WaitForRejoin() {
             AddToLog("Reconnected Succesfully!")
-            hasReconnect := true
+            hasReconnect := true, survivalPopupDue := StadiumPlaysSurvival()
             KeepRobloxPlaced()
             SafeWinActivate(RobloxWin())
             SnapGuiToRoblox()           ; the new window may have moved since AlignRoblox

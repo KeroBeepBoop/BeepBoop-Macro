@@ -36,13 +36,22 @@ global STADIUM_WALL_TRIES := 30        ; clicks at most, refused spots included
 global STADIUM_STATUE_ON  := true
 global STADIUM_STATUE_KEY := "8"       ; second Defense ("the statue", user 14/12/2026)
 global STATUE_DIST        := 119       ; px from the circle's center: the first spot (red squares' edge + 30). Not closer: no statue in a circle around the core (user 14/12; 85 was refused)
-global STATUE_TRIES       := 8         ; spots behind the base tried at most (stops when none is left)
-global STATUE_FRONT_MAX   := 1         ; statues on the path at most (user 22/12/2026), the others behind the base
-global STATUE_FRONT_TRIES := 5         ; clicks at most for these
+; As close to the base as the game allows, in every mode (user 25/12/2026: "bring the statues closer to the base, as much
+; as possible"; Survival had them at 132 px and 185 px on the path since 24/12). 85 px was refused (14/12), 104 accepted
+; 28 times out of 31. Each distance is tried from the closest; refused = the next one.
+global STATUE_STEPS       := [88, 93, 98, 104, 111, 119, 132]     ; px from the circle's center
+global STATUE_STEPS_PATH  := [155, 185]                          ; the one on the path only, when all of these are refused
+global STATUE_NO_MAX      := 2         ; refused that many times, never accepted: that distance is not tried again
+global statueNo           := Map()     ; distance -> times refused, -1 = accepted once
+global statueNear         := 0         ; px accepted in this match: the next ones start there
+global STATUE_TRIES       := 14        ; clicks around the base at most (stops when none is left)
+global STATUE_FRONT_MAX   := 1         ; statues on the path at most (user 22/12/2026), the others around the base
+global STATUE_FRONT_TRIES := 9         ; clicks at most for these
 global STATUE_COUNT_WAIT  := 500       ; ms at most for the counter to change after one of these
-global STATUE_BACK_GAP    := 70        ; px between two statues behind the base
-global STATUE_BACK_COS    := -0.18     ; up to 100 degrees each side of straight behind
-global STATUE_BACK_PATH   := 45        ; px from every arrow at least
+global STATUE_AROUND_GAP  := 60        ; px between two statues around the base
+global STATUE_AROUND_MAX  := 170       ; px from the circle's center at most, around the base
+global STATUE_AROUND_TURN := 25        ; degrees at most from the wanted side
+global STATUE_AROUND_PATH := 45        ; px from every arrow at least
 global statuesFront       := 0         ; statues placed on the path in this match
 global R_DECOYS_ALL       := [335, 441, 615, 541]   ; "Crusader Decoys" of the "placed all" message (client 300-580, 395-495)
 global decoysDone         := false
@@ -57,27 +66,56 @@ global TOWER_TRIES        := 10        ; clicks at most (stops at the "placed al
 global TOWER_PATH_MIN     := 45        ; px from the enemies' path: beside it, not on it (14/12 14:48: defenses across the only way in, the enemies broke every wall)
 global TOWER_PATH_MAX     := 110
 global TOWER_GAP          := 45        ; px between two tower spots
-; The mines: 3rd Defense, key 9 (user 18/12/2026: "in front of the walls that
-; are not near the path, really opposite to it", one per wall, then more per
-; wall if some are left). Always outside, the enemies' side (user 19/12/2026:
-; "inside is useless"): left walls in the gap between the Defenses menu and the
-; wall; the bottom walls have no room (units' bar), a cannon guards them.
+; The mines: 3rd Defense, key 9. Just behind each wall, inside (user 23/12/2026: "if
+; something breaks the wall, the mine kills it, that leaves the time to place the wall
+; again"; outside from 19 to 23/12). The walls far from the path first, one mine per wall,
+; then more per wall if some are left; in a Survival, not all of them (MinesToPlace).
 ; Square under the mine in hand: red = refused, the next point is tried.
 global STADIUM_MINE_ON    := true
 global STADIUM_MINE_KEY   := "9"
 global R_MINE_COUNT       := [120, 338, 163, 368]   ; client: its "8/8" (73-87 orange pixels, none at "0/N")
-global MINE_OUT           := [50, 44, 57]           ; right walls: px from the wall's line (its picture leans up to 36-44 px out)
-global MINE_LEFT_X        := [[0, 300, [181, 175, 188]], [300, 600, [173, 177, 181]]]    ; left walls: client x by height (from y, to y), menu on the left up to 165-170
-global MINE_LEFT_TOP      := 172       ; client y: not higher on the left (HP panel)
-; Above the top walls (user 18/12/2026: "click through the vote start box, but
-; never on Yes / No"): above these buttons (accepted 3 times out of 3 at 23:17).
-global MINE_TOP_Y         := [87, 78]
+global MINE_IN            := [26, 36, 45]           ; px from the wall's line toward the base (18-19/12/2026: 26 accepted 568 times out of 582)...
+global MINE_IN_LEFT_TOP   := [45, 36, 26]           ; ...on the left above the base (26: refused 160 times out of 185; 45 accepted)...
+global MINE_IN_TOP        := [48, 56, 40]           ; ...and at the top, the picture of the wall covers the ground there (24: always refused, 48 accepted 86 times out of 99)
+global MINE_FREE          := 20        ; px from the towers, statues and cannons
 global MINE_NO_CLICK      := [[300, 91, 500, 120], [0, 0, 215, 165], [576, 0, 800, 56]]   ; client: Yes / No, HP panel, top right buttons
 global MINE_ALONG         := 26        ; px along the wall between two mines of the same wall
 global MINE_PATH_MIN      := 70        ; px from the enemies' path at least
 global MINE_TRIES         := 24        ; clicks at most
 global MINE_TIME_MAX      := 45000     ; ms since the first wall (the vote countdown shows ~54 s then)
 global mineShots          := 0
+; Survival: the mines are spent with care (user 24/12/2026: "they are not infinite, so
+; watch out for that"). One blows up a few times, then it is gone, and it never comes back
+; on the card: 6 of the 7 whose wall had fallen were gone (captures). So they go where this
+; map needs them, and some stay in hand:
+;  - on the path, close to the base: the enemies only get there at the end of a match (those
+;    of 22-24/12 were still there after 14 to 42 min), and that is where it is lost;
+;  - behind the walls the farthest from the opening, on any map the ones that fall the most
+;    (300 px from it or more: 41 of 270 walls fell, closer: 15 of 274);
+;  - in hand: one goes behind a wall that is badly hurt (a whole one lasts 5 to 20 s under a
+;    strong attack), or that has just fallen (MineWeakWalls);
+;  - MINE_LATE_BEFORE waves before the usual end: nothing stays in hand any more.
+global MINE_HELD          := 0.45      ; part of them that stays in hand...
+global MINE_HELD_MAX      := 4         ; ...that many at most
+global MINE_PATH_PART     := 0.6       ; of the others, the part that goes on the path: own match (30 of 34 lost with no wall down)
+global MINE_PATH_JOINED   := 0.35      ; ... another player's match (lost by a side whose wall fell)
+global MINE_PATH_BEST     := 150       ; px from the core: they stop at about 140 px to shoot at the base, a mine blows up 24 px from them
+global MINE_PATH_FAR      := 190       ; not farther: used up by the first waves
+global MINE_UNIT_GAP      := 12        ; px from our units (a click on one of them opens it)
+global MINE_LATE_BEFORE   := 10
+global MINE_LATE_WAVE     := 30        ; that wave, as long as fewer than MINE_LATE_GAMES matches are known
+global MINE_LATE_GAMES    := 5
+global MINE_LATE_TIME     := 960000    ; ms after the vote: the same, when the wave is not read
+global MINE_SHARED        := 35        ; px: the places of two walls of the same square (a corner) are 4 to 27 px apart: one mine does for both
+global MINE_WEAK_TRIES    := 2         ; for a wall with no room behind it
+global MINE_WEAK_REST     := 10000     ; ms: no mine left in hand, before the card is looked at again
+global stadiumMines       := NewMines()      ; those of this match
+global mineWeakNext       := 0
+; The last figure of the card's "5/5" (3 other players), "7/7" (2), its orange pixels: 11 columns from
+; x 144, 10 rows from y 352. "12/12" (alone, or 1 other player) starts left of x 127.
+global MINE_SIGNS         := Map(5, "00011110000 00111111000 00111000000 00110000000 00011110000 00011111000 00011001100 00000001100 00000000000 00000000000"
+                               , 7, "00011111000 01111111000 00111111000 00000011000 00000010000 00000110000 00000110000 00000100000 00000100000 00000000000")
+global MINE_SIGN_APART    := 14        ; pixels that differ at most
 ; The cannon: 4th Defense, key 0, aimed at the path (user 18/12/2026). R turns
 ; it anticlockwise before the click. It starts up when the Stadium opens, and
 ; the game keeps the turn for the next cannon, even after a Replay (19/12
@@ -116,7 +154,7 @@ global CANNON_LOOK        := 20        ; px around the mouse looked at
 ; One cannon toward the way in, the others against the bottom walls, shooting
 ; along them (user 19/12/2026): its zone covers both sides of the wall, the
 ; bombers that come to it are hit (no mine can be placed in front of these).
-global WALL_CANNON_ON     := true
+global WALL_CANNON_ON     := true      ; in a Survival, only those with no room by the way in (user 24/12/2026: it is lost by there)
 global WALL_CANNON_GAPS   := [0, 8, 18, 28]        ; px from the wall's line, the closest first: the game's squares are 22 px, 0 = the one against the wall (19/12: 10 left one empty)
 global WALL_CANNON_LONG   := 205       ; px its zone reaches
 global WALL_CANNON_MIN    := 60        ; px of wall in front of it at least
@@ -171,8 +209,6 @@ global wallLastLook       := 0         ; A_TickCount of the last look at the wal
 global wallIdleLogged     := 0
 global WALL_LATER_TRIES   := 2
 global STATUE_PATH_MAX    := 220       ; px from the circle's center: arrow points farther are not used for statues
-global STATUE_GAP         := 35        ; px between two statues on the arrows
-global STATUE_SPREAD      := 40        ; px: the 3rd statue, from the 1st one (toward the way in and the circle)
 global WALL_COMES_IN_MIN  := 8         ; arrow points 14-40 px out AND 14-40 px in of a side: an arrow comes in by it (way in choice)
 global WALL_OPEN_ARROWS   := 20        ; arrow points behind the UI sides to call them a way in
 global WALL_TIME_MAX      := 38000     ; ms for all the walls (the vote countdown shows ~50 s when they start)
@@ -271,6 +307,53 @@ global WALL_CLEAR_LINE    := 0.8       ; its line that long and green ...
 global WALL_CLEAR_READS   := 3         ; ... this many looks: a wall that can be read
 global WALL_GONE_TIME     := 5000      ; ms read broken in a row
 global WALL_GONE_FROM     := 20000     ; ms since it was found standing, at least
+; A part of a wall's line is often hidden for the whole match: a farm or a unit
+; in front of it, a rock, the texts on the left (22-23/12/2026, 134 matches:
+; 2600 clicks on standing walls for 160 real repairs, the same 5 or 6 walls each
+; time). Once the game has said that a wall stands, the part of its line that
+; can be seen is learnt (WallLearnLook): the wall is then read on that part
+; only, and seen broken at once. Nothing to see: no more clicks for its reading,
+; only on "A wall has fallen!", and one now and then.
+global WALL_LEARN_LOOKS   := 6         ; looks at a wall that stands
+global WALL_LEARN_TIME    := 20000     ; ms after the game's answer at most (it can fall later)
+global WALL_LEARN_COLS    := 8         ; columns of its line seen at least (1 px in 2, ~37 for a wall)
+global WALL_LEARN_READ    := 5         ; of these, readable at a look at least (a text can pass over them)
+global WALL_HIDDEN_TIMES  := 2         ; nothing seen that many times: a hidden wall
+global WALL_HIDDEN_EVERY  := 240000    ; ms between two clicks on a hidden wall (standing: nothing is lost)
+global WALL_MOUSE_WAIT    := 80        ; ms for the game to draw a wall again once the mouse is off it
+; Hurt walls repaired before they break (user 24/12/2026: "répare-les"). The line of a
+; wall does not get shorter with its life, its colour changes: green, yellow at half, orange,
+; red. Key 7 and a click on it: "Wall repaired!", its whole life back. It costs one wall
+; in hand and no yen (23/12/2026 12:21: x5, then x4; 3 to 5 were left at the end of most
+; matches); none left in hand: the price of a new wall, which goes up by half each time
+; (22/12/2026: 5000, 7500, 11250, 17000, 25250). So the walls in hand first; yen only
+; with 4 times the price (WALL_YEN_TIMES): the units' upgrades come first, and each one
+; makes the next wall dearer; but once the price is enough when it falls within 2 s
+; (WALL_END_LIFE, WALL_END_AHEAD): it would be bought again at that price just after. Without a
+; wall in hand, made-up matches of 10 min: 2.2 falls down to 1.3 with few yen, 0.6 and 0.3 with
+; more, the holes no longer, 3 % less for the upgrades; once the price at 20 % already = more
+; time with a hole in the hard matches. And only just before it breaks:
+; a repair costs as much as a new wall, the life still left is lost (walls in hand: at
+; 50 %, 5 walls used for 0.4 fall; at 20 %, 3.2 walls for 0.04; no repair, 2.4 falls).
+global WALL_HURT_ON       := true
+global WALL_HURT_LIFE     := 0.2       ; repaired with that life left at most (orange, red)
+global WALL_HURT_AHEAD    := 3000      ; ms: or when it has less than that left at the speed it loses it
+global WALL_HURT_PART     := 0.5       ; looked at more closely from that life on (yellow)
+global WALL_HURT_LOOKS    := 2         ; looks that say so in a row
+global WALL_HURT_APART    := 200       ; ms between two of them at least
+global WALL_HURT_KEEP     := 6000      ; ms: an older look does not count
+global WALL_HURT_MAX      := 2         ; walls repaired in one look at most
+global WALL_HURT_WAIT     := 1000      ; ms: nothing to pay it with, before the card is looked at again
+global WALL_HURT_REST     := 10000     ; ms: no answer to the click
+global WALL_HURT_WRONG    := 60000     ; ms: the game says that the wall was whole: not tried again before (x2, x4, x8 after)
+global WALL_YEN_TIMES     := 4         ; that many times the price in yen at least
+global WALL_END_LIFE      := 0.05      ; about to fall: once the price is enough
+global WALL_END_AHEAD     := 2000      ; ms: or with less than that left
+global WALL_LIFE_RED      := 0.05      ; under this the line is red, as the enemies' bars
+global WALL_LIFE_SAME     := 0.12      ; the columns of a line tell the same life, this far apart at most
+global WALL_YEN_TOP       := 490       ; from this row on, a yellow pixel is one of the yen number's (bottom walls)
+
+global wallHurtNext       := 0
 ; Unit panel open (client): the walls behind it are not looked at, the others are
 global WALL_PANEL_ZONE    := [0, 172, 372, 432]
 global WALL_PANEL_EVERY   := 400       ; ms between two looks with the panel open
@@ -301,14 +384,13 @@ global GUEST_ARROW_MIN := 30           ; arrow pixels in 15 degrees at least (an
 global GUEST_CORE_X    := [387, 403]
 global GUEST_CORE_Y    := [290, 307]
 global GUEST_CORE      := [396, 298]
-; The mines left there go on the enemies' path, the farthest from the base
-; first (user 20/12/2026: "don't forget the mines, before the walls").
-global GUEST_MINE_GAP  := 30           ; px between two of them
-global GUEST_MINE_FROM := 120          ; px from the core at least
-global GUEST_MINE_LINE := 200          ; px from the core: a hidden arrow is followed that far, straight
-global GUEST_MINE_FREE := 20           ; px from the towers, statues and cannons
-global GUEST_MINE_SIDE := [0, 30, -30] ; px beside the path: on it first, then each side
-global GUEST_MINE_ARROW := 45          ; arrow points at least (fewer: a unit's circle)
+; Mines on the enemies' path, in the player's own Survival too since 24/12/2026
+global PATH_MINE_GAP  := 30            ; px between two of them
+global PATH_MINE_FROM := 120           ; px from the core at least
+global PATH_MINE_LINE := 200           ; px from the core: a hidden arrow is followed that far, straight
+global PATH_MINE_FREE := 20            ; px from the towers, statues and cannons
+global PATH_MINE_SIDE := [0, 30, -30]  ; px beside the path: on it first, then each side
+global PATH_MINE_ARROW := 45           ; arrow points at least (fewer: a unit's circle)
 global GUEST_TURNED    := 45           ; degrees: the path comes from another side since the first look
 ; One path left: our own row of walls behind theirs, all around but on the
 ; path, placed again when it breaks (user 20/12/2026). 6 walls only there (12
@@ -350,10 +432,26 @@ CoverMessages() {
     return ok ? ok.Length : 0
 }
 
-; "There is already a wall there!" on screen (red, bottom middle)
-WallAlreadySaid() {
+; The game's answers to a click with a wall in hand, on screen now, same place
+; (one look for the three): cover = refused against a rock, already = "There is
+; already a wall there!", repaired = "Wall repaired!" (green; a click on a wall
+; that was hurt but stands gives it its life back for yen: 23/12/2026, taken for
+; a failed click until then, the wall no longer followed)
+WallAnswers() {
     z := WALL_COVER_ZONE, sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y
-    return FindText(&fx, &fy, z[1] + sx, z[2] + sy, z[3] + sx, z[4] + sy, 0.15, 0.15, WallAlreadyText, 1, 0) ? true : false
+    n := { cover: 0, already: 0, repaired: 0 }
+    ok := FindText(&fx, &fy, z[1] + sx, z[2] + sy, z[3] + sx, z[4] + sy, 0.15, 0.15, WallCoverText . WallAlreadyText . WallRepairedText, 1, 1)
+    if !ok
+        return n
+    for f in ok {
+        if (f.id = "CoverText")
+            n.cover++
+        else if (f.id = "WallAlreadyText")
+            n.already++
+        else
+            n.repaired++
+    }
+    return n
 }
 
 ; A side refused against a rock: kept for the match, never clicked again
@@ -364,9 +462,10 @@ WallIsCover(e) {
 
 ; Places the walls (vote time of a Heaven's Stadium match). Returns the walls placed.
 PlaceStadiumWalls() {
-    global stadiumWalls := [], stadiumWallGrid, wallNextCheck, stadiumCore := 0, wallNoticeShots := 0, stadiumWayIn := 0, stadiumDeepSpot := 0, decoysDone := false, statuesFront := 0, wallLater := [], defenseSpots := [], stadiumRocks := Map()
-    global wallToBuy := [], stadiumUnitsPlaced := false, wallBuyNext := 0, wallBuyOther := false, defenseWatch := 0
-    global wallCannons := [], wallFixShots := 0, wallLastLook := 0, wallIdleLogged := 0, wallAlertAt := 0, wallFixedAt := 0, wallPanelNext := 0
+    global stadiumWalls := [], stadiumWallGrid, wallNextCheck, stadiumCore := 0, wallNoticeShots := 0, stadiumWayIn := 0, stadiumDeepSpot := 0, decoysDone := false, statuesFront := 0, statueNear := 0, wallLater := [], defenseSpots := [], stadiumRocks := Map()
+    global wallToBuy := [], stadiumUnitsPlaced := false, wallBuyNext := 0, wallBuyOther := false, defenseWatch := 0, wallPriceNow := 0, wallPriceSeen := 0, wallKeepTold := 0
+    global stadiumMines := NewMines(), mineWeakNext := 0
+    global wallCannons := [], wallFixShots := 0, wallLastLook := 0, wallIdleLogged := 0, wallAlertAt := 0, wallFixedAt := 0, wallPanelNext := 0, stadiumPathsKept := 0
     SaveDebugCapture("StadiumWallsStart", , STADIUM_WALL_CAPTURES)      ; the arrows before any wall (Debug folder)
     g := FindWallGrid()
     if (stadiumJoins && (g.cx < GUEST_CORE_X[1] || g.cx > GUEST_CORE_X[2] || g.cy < GUEST_CORE_Y[1] || g.cy > GUEST_CORE_Y[2])) {
@@ -406,7 +505,7 @@ PlaceStadiumWalls() {
     if guest                                  ; they go on placing walls: the path can have changed (20/12 15:04)
         openAt := GuestLookAgain(g, st, openAt, &paths)
     if (STADIUM_MINE_ON && A_TickCount - st.start < WALL_TIME_MAX)
-        PlaceStadiumMines(g, openAt, paths, st.start, guest)
+        PlaceStadiumMines(g, openAt, paths, st.start)
     SendGameKey("q")              ; nothing left in hand (user 14/12: a wall still selected, the units' clicks failed)
     DeepSpotLook(g)
     path := SaveDebugCapture("StadiumWalls", , STADIUM_WALL_CAPTURES)
@@ -415,7 +514,8 @@ PlaceStadiumWalls() {
     wallLastLook := A_TickCount               ; the walls were just looked at
     if guest                                  ; the other players' walls: they place them again themselves
         stadiumWalls := GuestRowKept(g, ownRow, paths, st, openAt)
-    DefenseWatchStart(openAt, paths)          ; another player's match: the defenses left, placed later
+    stadiumMines.since := A_TickCount
+    DefenseWatchStart(openAt, paths)          ; Survival: the mines in hand; another player's match: the defenses left, placed later
     return st.placed
 }
 
@@ -431,6 +531,8 @@ PlaceStadiumWalls() {
 ; One card at a time: the upgrades and the Buffer / Rukia clicks go on between
 ; two cards (22/12/2026 07:18: the 5 cards in a row took 30 s).
 ; Statues' card: 68-77 orange pixels at "2/2", none at "0/2" (80 captures 21/12).
+; The mines, in the player's own Survival too: some stay in hand (MinesToPlace), so what
+; counts is how many should be on the ground.
 ; ==============================================================================
 global DEFENSE_REFILL_ON   := true
 global DEFENSE_LOOK_EVERY  := 15000     ; ms
@@ -440,7 +542,7 @@ global DEFENSE_MINE_TIME   := 6000      ; ms of mine clicks at most each time
 global DEFENSE_NEXT_CARD   := 1500      ; ms: the next card, after one was placed
 global DEFENSE_CLICK_ROOM  := 7000      ; ms: no card placed with a Buffer / Rukia click due this soon
 global R_STATUE_COUNT      := [73, 338, 117, 368]   ; client: the 2nd card's "2/2"
-global defenseWatch        := 0         ; Map card -> {left, tries, lastTry}; 0 = not watched
+global defenseWatch        := 0         ; Map card -> {left (DefenseWanted), back, tries, lastTry}; 0 = not watched
 global defenseNext         := 0
 global stadiumOpenAt       := 0         ; the opening and the paths of the vote (PlaceStadiumWalls)
 global stadiumPathsKept    := 0
@@ -450,19 +552,31 @@ DefenseLookDue() => IsObject(defenseWatch) && A_TickCount >= defenseNext
 
 DefenseWatchStart(openAt, paths) {
     global defenseWatch := 0, defenseNext, stadiumOpenAt := openAt, stadiumPathsKept := paths
-    if (!DEFENSE_REFILL_ON || !stadiumJoins)
+    if (!DEFENSE_REFILL_ON || !StadiumPlaysSurvival())
         return
     defenseWatch := Map()
     for c in DefenseCards()
-        defenseWatch[c[1]] := { left: DefenseLeft(c[2]), back: false, tries: 0, lastTry: A_TickCount }
+        if (stadiumJoins || c[1] = "mines")
+            defenseWatch[c[1]] := { left: DefenseWanted(c), back: false, tries: 0, lastTry: A_TickCount }
     defenseNext := A_TickCount + DEFENSE_LOOK_EVERY
+}
+
+; How many of a Defense card should go on the ground now: the mines still missing (the others stay
+; in hand), 1 for another card with some left
+DefenseWanted(c) {
+    if !DefenseLeft(c[2])
+        return 0
+    if (c[1] != "mines")
+        return 1
+    todo := MinesToPlace()
+    return todo[1] + todo[2]
 }
 
 StadiumDefenseTick() {
     global defenseNext, decoysDone, wallBusy
     if (!DefenseLookDue() || wallBusy || !IsObject(stadiumWallGrid) || !IsObject(stadiumWayIn))
         return
-    if (bufferBusy || bufferPaused || rukiaBusy || UnitClickDueWithin(DEFENSE_CLICK_ROOM))
+    if (bufferBusy || bufferPaused || rukiaBusy || UnitClickDueWithin(DEFENSE_CLICK_ROOM) || TimeStopped())
         return
     CloseDefensePanel()
     if UpgradeTabOpened()
@@ -472,8 +586,10 @@ StadiumDefenseTick() {
         return
     todo := []
     for c in DefenseCards() {
-        w := defenseWatch[c[1]], left := DefenseLeft(c[2])
-        if (left && !w.left)
+        if !defenseWatch.Has(c[1])
+            continue
+        w := defenseWatch[c[1]], left := DefenseWanted(c)
+        if (left > w.left)
             w.back := true, w.tries := 0      ; kept until its turn
         else if !left
             w.back := false
@@ -491,19 +607,23 @@ StadiumDefenseTick() {
     wallBusy := true
     try {
         name := todo[1][1], w := defenseWatch[name], w.tries++, w.lastTry := A_TickCount
-        WallLog("another player's match: " name (w.back ? " back on their Defense card (players left?)" : " still on their Defense card")
-            . ", placed again (" w.tries "/" DEFENSE_RETRIES ")")
+        if (name = "mines")
+            WallLog((MineLate() ? "the end is near (wave " (survivalWave ? survivalWave : "not read") "): the mines in hand" : "mines still to place (" w.left ")")
+                . ", try " w.tries "/" DEFENSE_RETRIES)
+        else
+            WallLog("another player's match: " name (w.back ? " back on their Defense card (players left?)" : " still on their Defense card")
+                . ", placed again (" w.tries "/" DEFENSE_RETRIES ")")
         w.back := false
         switch name {
             case "statues":     decoysDone := false, PlaceStadiumStatue(g, way, paths)
-            case "mines":       PlaceStadiumMines(g, open, paths, A_TickCount - MINE_TIME_MAX + DEFENSE_MINE_TIME, true)
+            case "mines":       PlaceStadiumMines(g, open, paths, A_TickCount - MINE_TIME_MAX + DEFENSE_MINE_TIME)
             case "cannon":      PlaceStadiumCannons(g, way, open, paths)
             case "gummy balls": PlaceStadiumGummies(g, way, open, paths)
             case "towers":      PlaceStadiumTowers(g, way, paths)
         }
         SendGameKey("q")                      ; nothing left in hand
         Sleep(WALL_QUICK_CLICK_WAIT)
-        w.left := DefenseLeft(todo[1][2])
+        w.left := DefenseWanted(todo[1])
         if (todo.Length > 1)
             defenseNext := A_TickCount + DEFENSE_NEXT_CARD
     } finally
@@ -827,10 +947,11 @@ GuestRowKept(g, own, paths, st := 0, openAt := 0) {
 ; Another player's match: 6 walls in hand, often 8 needed. The sides still open
 ; are bought during the match (user 20/12/2026: "Oui, achete-les", at 2,500 yen).
 ; Nothing left in hand: the card shows "BUY" and the price, dim without the
-; money, bright with it; key 7 and a click then buy a wall. 7.5K was seen once
-; (18/12): only WALL_BUY_PRICE is paid. The units are placed first.
+; money, bright with it; key 7 and a click then buy a wall. The price goes up by half at
+; each wall bought: more than WALL_BUY_PRICE is paid only with WALL_YEN_TIMES times the
+; price in yen (24/12/2026, as for a repair). The units are placed first.
 global WALL_BUY_ON     := true
-global WALL_BUY_PRICE  := "2.5K"
+global WALL_BUY_PRICE  := 2500        ; yen, the first one
 global WALL_BUY_TRIES  := 2            ; per side
 global WALL_BUY_EVERY  := 1500         ; ms between two looks at the card
 global WALL_YEN_WAIT   := 2000         ; ms: a broken wall, not enough yen: the card is looked at again
@@ -840,9 +961,8 @@ global wallBuyNext        := 0
 global wallBuyOther       := false     ; another price: one line in the log
 global stadiumUnitsPlaced := false     ; the units' first placement is over (TryPlacingUnits)
 ; Card, client, pixels exact from one capture to the next: "BUY" (24-41 x
-; 329-335) and the 1st digit of "2.5K" (23-33 x 357-368), 1 = bright
+; 329-335), 1 = bright
 global WALL_BUY_WORD  := "011100100010000000010110100010100100010010100010010100010110100010011000010010100010001000010110110100001000011100011000000000"
-global WALL_BUY_DIGIT := "000000000000000100000000011110000001000100000010001100000000011000000001100000000111000000001100000000111111000001111000000000000000"
 global WALL_BUY_APART := 15            ; pixels apart at most
 
 ; The fewest sides that close the row for good, what is placed left as it is
@@ -867,28 +987,7 @@ ListWallsToBuy(g, st, openAt, own) {
         e.why := "buy", e.buyTries := 0, wallToBuy.Push(e), keys .= " " e.key
     }
     if wallToBuy.Length
-        WallLog("our row of walls: " wallToBuy.Length " side(s) still open, bought at " WALL_BUY_PRICE " during the match:" keys)
-}
-
-; What the wall card sells now: WALL_BUY_PRICE, "other" (another price), "" (walls
-; in hand, not enough yen, card covered)
-WallBuyPrice() {
-    ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y
-    ft.ScreenShot(23 + sx, 329 + sy, 41 + sx, 368 + sy)
-    Apart(x1, y1, x2, y2, ref, r, gr, b) {
-        n := 0, i := 0
-        loop y2 - y1 + 1 {
-            y := y1 + A_Index - 1
-            loop x2 - x1 + 1 {
-                c := ft.GetColor(x1 + A_Index - 1 + sx, y + sy, 0)
-                n += (((c >> 16) & 0xFF) >= r && ((c >> 8) & 0xFF) >= gr && (c & 0xFF) <= b ? "1" : "0") != SubStr(ref, ++i, 1)
-            }
-        }
-        return n
-    }
-    if (Apart(24, 329, 41, 335, WALL_BUY_WORD, 200, 160, 130) > WALL_BUY_APART)
-        return ""
-    return Apart(23, 357, 33, 368, WALL_BUY_DIGIT, 220, 85, 90) <= WALL_BUY_APART ? WALL_BUY_PRICE : "other"
+        WallLog("our row of walls: " wallToBuy.Length " side(s) still open, bought at " WALL_BUY_PRICE " yen during the match:" keys)
 }
 
 ; "BUY" on the wall card = no wall left in hand: "dim" (not enough yen),
@@ -910,6 +1009,259 @@ WallCardBuy() {
     return bright <= WALL_BUY_APART ? "bright" : dim <= WALL_BUY_APART ? "dim" : ""
 }
 
+; Walls in hand: the card shows "Lv.5" in green (at least 30 pixels on 418 captures, 0 on the 101 with
+; "BUY"), not covered
+WallCardLevel() {
+    ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y, n := 0
+    ft.ScreenShot(23 + sx, 328 + sy, 42 + sx, 336 + sy)
+    loop 9 {
+        y := 327 + A_Index + sy
+        loop 20 {
+            c := ft.GetColor(22 + A_Index + sx, y, 0), r := (c >> 16) & 0xFF, gr := (c >> 8) & 0xFF, b := c & 0xFF
+            n += gr >= 170 && r <= 150 && b <= 170 && gr - r >= 60 && gr - b >= 60
+        }
+    }
+    return n >= 20
+}
+
+; The price of a wall on its card ("BUY", bright), 0 when it is not one of these. Its whole text
+; is compared (client 24-59 x 352-369, 4 pixels per character, 1 = orange): the same price is
+; 15 pixels apart at most from one capture to the next, another one 80 at least.
+global WALL_PRICES := [[2500, 36, "00000000000000000000000010C000001B880003311D8000F130F8180C1E0787C0C1E070660F1E030460F9F83C4600D9C300C00C84001C07880003827000003F20000003C0000000000000000000000000"]
+    , [5000, 36, "00000000C00000060C00000671800198639800F98C1F801F8DC0F800C0F80F800C0F81F000FCF803000FCFE07C00CE470F0000E63800001E6100000FC60000007800000000000000000000000000000000"]
+    , [7500, 36, "00000000000000000400000010C00002198C001F330D8001E370F8F8183607CFC183C078181F1E018181F9F03C180199C78300198C00300F98000304F0000030C400000300000000200000000000000000"]
+    , [11250, 18, "000000000000000180000009F8000031DF800007DFC00030FFF800470FFF000E70CFF800EF8DEF800E781CF8007383CE0003387FE00031BFF400031B700000318008000300000000000010000000000000"]
+    , [17000, 36, "00000000C00000061C00000671800198E31803FD8C1F013FCDC0F8391CF81F87818F81F0F838F80707830FE0FC1C30C70F01C30638200C70610000C70600000C60000000E60000000C0000000000000000"]
+    , [25250, 36, "00000000000000000000000004600000026400006223C0000F941C00F089C3C38E089C0E34F01131C66903110004187C000081A700001E70000003E0000000000000000000000000000000000000000000"]]
+WallPrice(dim := false) {
+    ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y, rows := []
+    ft.ScreenShot(24 + sx, 352 + sy, 59 + sx, 369 + sy)
+    loop 18 {
+        y := 351 + A_Index + sy, row := []
+        loop 36 {
+            c := ft.GetColor(23 + A_Index + sx, y, 0), r := (c >> 16) & 0xFF, gr := (c >> 8) & 0xFF, b := c & 0xFF
+            row.Push(dim ? r >= 90 && gr >= 30 && b <= 60 && r - b >= 65 && r - gr >= 15 : r >= 190 && gr >= 60 && b <= 90 && r - b >= 130 && r - gr >= 40)
+        }
+        rows.Push(row)
+    }
+    for price in WALL_PRICES {                   ; [yen, its columns known, its picture]
+        apart := 0
+        for y, row in rows
+            loop price[2]
+                apart += row[A_Index] != ((Integer("0x" SubStr(price[3], (y - 1) * 9 + (A_Index + 3) // 4, 1)) >> (3 - Mod(A_Index - 1, 4))) & 1)
+        if (apart <= price[2])
+            return price[1]
+    }
+    return 0
+}
+
+; The wall card now: "hand" (walls in hand), the price of a wall, "" (covered, or a price not known)
+WallCard() {
+    if (buy := WallCardBuy())
+        return WallPrice(buy = "dim") || ""
+    return WallCardLevel() ? "hand" : ""
+}
+
+; Since the card was "before", a wall was taken from it: the last one in hand (a price now), or
+; one bought (the price went up). The counter tells it for the others (WallCountChange): a dim
+; price can't be read by it (24/12/2026 00:26 and 00:51: a wall bought at 2.5K, the card at
+; 5K, "no wall", never followed).
+WallCardTaken(before) {
+    if (before = "")
+        return false
+    now := WallCard()
+    return now != "" && now != "hand" && (before = "hand" || now > before)
+}
+
+; ---------- The price of a wall kept aside (user 24/12/2026: "Oui, garde-le") ----------
+; No wall left in hand: placing a fallen one again costs yen, and the upgrades spent them all
+; (match lost at wave 41: two walls stayed open 11 and 12 s). Once the units are placed, an
+; upgrade is bought only when the price of a wall is still there after it (MayUpgrade,
+; Upgrade.ahk). Not for the units on the game's own auto upgrade (Farm / Auto): it buys alone.
+global WALL_KEEP_ON    := true
+global WALL_KEEP_AFTER := 38000        ; "BUY" and a price not known yet after the last of WALL_PRICES: half as much again
+global WALL_KEEP_LOOK  := 5000         ; ms: card not seen for this long: up to 3 looks (the unit panel is just closing)
+global wallPriceNow    := 0            ; a wall's price at the last look at its card, 0 = walls in hand, or not seen yet
+global wallPriceSeen   := 0            ; tick of that look
+global wallKeepTold    := 0            ; the price for which "the upgrades wait" is in the log
+
+; The yen an upgrade must leave, 0 = none to keep
+WallYenKept() {
+    if (!WALL_KEEP_ON || !wallPriceNow || !stadiumUnitsPlaced || !InStadiumMatch())
+        return 0
+    if (wallLater.Length || wallToBuy.Length)
+        return wallPriceNow
+    for w in stadiumWalls
+        if (w.fails < WALL_FIX_TRIES && !wallCover.Has(w.key))       ; one that can still be placed again
+            return wallPriceNow
+    return 0
+}
+
+; The card looked at before a unit is opened (its panel is over it). Covered: the last price stays.
+LookAtWallPrice() {
+    global wallPriceNow, wallPriceSeen
+    if (!WALL_KEEP_ON || !stadiumUnitsPlaced || !(stadiumWalls.Length || wallLater.Length || wallToBuy.Length))
+        return
+    looks := A_TickCount - wallPriceSeen > WALL_KEEP_LOOK ? 3 : 1
+    while ((buy := WallCardBuy()) = "" && !(hand := WallCardLevel()) && A_Index < looks)
+        Sleep(100)
+    if (buy != "" || hand || looks > 1)
+        wallPriceSeen := A_TickCount
+    if (buy = "")
+        price := hand ? 0 : wallPriceNow
+    else if !(price := WallPrice(buy = "dim"))
+        price := wallPriceNow = WALL_PRICES[WALL_PRICES.Length][1] ? WALL_KEEP_AFTER : wallPriceNow
+    if (price = wallPriceNow)
+        return
+    wallPriceNow := price
+    WallLog(price ? price " yen kept for a wall before each upgrade" : "walls in hand: no yen kept for one before the upgrades")
+}
+
+; ---------- Numbers in the game's font: the yen, the price of an upgrade ----------
+; Each digit is the picture it looks the most like (as StadiumFloorSeen does for the floor;
+; pictures: mean of 19 captures of 14-23/12/2026, 14 rows, 0-9 = ink). Since 24/12/2026 it is
+; compared to a part of a pixel: an "8" half a pixel to the side was too close to a "3", one
+; number out of five with an 8 was not read.
+global YEN_DIGITS := Map("0", "00189995000 03999999800 09999999950 49997399990 79970029992 99950009993 99940008993 99940008993 99940009993 79970029992 59997499990 19999999950 03999999800 00189995000"
+    , "1", "0004993 0059993 0599993 5999993 9999993 6999993 0007993 0007993 0007993 0007993 0007993 0007993 0007993 0005993"
+    , "2", "00599991000 08999999300 69999999920 99993599960 99920069990 99910069990 69300299970 00005999930 00199999500 06999994000 69999952200 99999999992 99999999993 79999999992"
+    , "3", "00089999000 00999999920 09999999990 09996049994 04980009995 00008999990 00009999920 00009999990 00000149997 89950007999 79994039999 09999999991 05999999950 00099999000"
+    , "4", "0099500898 0399901999 0699802999 0899602999 1999402999 3999102999 5998002999 8999999999 9999999999 7999999999 0000002999 0000002999 0000001999 0000000898"
+    , "5", "029999998 099999999 099999999 199940000 299930000 399999930 599999994 599999999 039402999 000000999 299627999 899999998 299999991 006999800"
+    , "6", "0000499970 0029999991 0299999991 0899983100 5999500000 7998000000 9999998200 9999999940 9999999992 9994019993 8995029993 5999999991 0899999930 0069998100"
+    , "7", "9999999991 9999999997 9999999995 0111199990 0000099990 0000999900 0003999700 0009999000 0059992000 0099990000 0099920000 0399900000 0499900000 0099700000"
+    , "8", "0049999100 0899999930 5999999991 8999139993 8998019993 4999999991 0899999960 7999999992 9996008997 9991006998 9998029997 8999999992 0899999950 0049999100"
+    , "9", "0069997100 1899999920 6999999960 8994059993 9992018993 9993059993 6999999993 1899999993 0059999992 0000079950 0136999930 6999999300 7999993000 6999610000")
+global DIGIT_LIKE  := 0.62        ; likeness at least (correlation, 1 = the same)...
+global DIGIT_APART := 0.06        ; ...and more than any other digit by this
+
+; The number written in "ink" (rows of 0 to 1) from an edge to another (px, 0 = left of the
+; first column), "" when a part of it can't be read. top: upper edge of the digits, wide, high:
+; size of one point of the pictures (px)
+ReadDigits(ink, at, to, top, wide, high) {
+    static pics := DigitPictures()
+    text := "", most := []                       ; the strongest ink of each column
+    loop ink[1].Length {
+        x := A_Index, m := 0
+        loop Round(14 * high)
+            m := Max(m, ink[Max(1, Min(ink.Length, Round(top) + A_Index))][x])
+        most.Push(m)
+    }
+    while (to - at > 4 * wide) {
+        c := from := Max(1, Round(at) + 1)       ; the left edge of the next digit
+        while (c <= most.Length && most[c] < 0.5)
+            c++
+        if (c > most.Length || c - 1 >= to || StrLen(text) >= 8)
+            return ""
+        edge := c - most[c] - (c > from ? most[c - 1] : 0), best := 0, second := 0
+        for dx in [0, 0.35, -0.35, 0.7, -0.7, 1.05, 1.4, 1.75] {
+            grid := []                           ; 14 rows of 11 points
+            loop 14 {
+                y := top + (A_Index - 0.5) * high + 0.5
+                loop 11
+                    grid.Push(SampleBilinear(ink, edge + dx + (A_Index - 0.5) * wide + 0.5, y))
+            }
+            for pic in pics {
+                sa := 0, saa := 0, sab := 0, i := 0
+                loop 14 {
+                    left := (A_Index - 1) * 11
+                    loop pic.w
+                        a := grid[left + A_Index], sa += a, saa += a * a, sab += a * pic.v[++i]
+                }
+                va := saa - sa * sa / i, like := va <= 0 ? 0 : (sab - sa * pic.s / i) / Sqrt(va * (pic.ss - pic.s * pic.s / i))
+                if (!best || like > best.like) {
+                    if (best && pic.digit != best.digit)
+                        second := best.like
+                    best := { digit: pic.digit, like: like, end: edge + dx + pic.w * wide }
+                } else if (like > second && pic.digit != best.digit)
+                    second := like
+            }
+        }
+        if (best.like < DIGIT_LIKE || best.like - second < DIGIT_APART)
+            return ""
+        text .= best.digit, at := best.end
+    }
+    return text
+}
+
+; YEN_DIGITS as numbers: { digit, w: columns, v: its points row by row, s, ss: their sum, of their squares }
+DigitPictures() {
+    pics := []
+    for digit, text in YEN_DIGITS {
+        rows := StrSplit(text, " "), v := [], s := 0, ss := 0
+        for row in rows
+            loop parse row
+                v.Push(Integer(A_LoopField)), s += A_LoopField, ss += A_LoopField * A_LoopField
+        pics.Push({ digit: digit, w: StrLen(rows[1]), v: v, s: s, ss: ss })
+    }
+    return pics
+}
+
+; The yen of the match (the number over the unit bar), -1 when it can't be read; the last sign is
+; the "¥", smaller
+global YEN_ZONE := [318, 488, 478, 507]          ; client
+YenSeen() {
+    z := YEN_ZONE, cols := z[3] - z[1] + 1, ink := [], i := 0
+    colors := GridColors(z[1], z[2], cols, z[4] - z[2] + 1)
+    loop z[4] - z[2] + 1 {                       ; the ink of each pixel (0 to 1: orange)
+        row := []
+        loop cols
+            c := colors[++i], row.Push(Max(0, Min(1, (Min((c >> 16) & 0xFF, ((c >> 8) & 0xFF) * 1.7) - (c & 0xFF) - 60) / 110)))
+        ink.Push(row)
+    }
+    ClearAround(ink)
+    for low in [505, 504, 503]                   ; the last row of the digits
+        if ((yen := YenNumber(ink, low - z[2] + 1)) >= 0)
+            return yen
+    return -1
+}
+
+; What touches the edges of the picture is not the number (bricks behind it, 24/12/2026): the signs have
+; a black outline
+ClearAround(ink) {
+    todo := [], h := ink.Length, w := ink[1].Length
+    loop w
+        todo.Push([A_Index, 1], [A_Index, h])
+    loop h
+        todo.Push([1, A_Index], [w, A_Index])
+    while todo.Length {
+        at := todo.Pop(), x := at[1], y := at[2]
+        if (x < 1 || y < 1 || x > w || y > h || ink[y][x] < 0.3)
+            continue
+        ink[y][x] := 0, todo.Push([x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1])
+    }
+}
+
+; The number whose digits stand on that row, -1 when there is none or when a part of it can't be read
+YenNumber(ink, low) {
+    signs := [], sign := 0                       ; columns with ink side by side
+    loop ink[1].Length {
+        x := A_Index, top := 0
+        loop 14
+            if (ink[low - 14 + A_Index][x] >= 0.8) {
+                top := A_Index
+                break
+            }
+        if !top
+            sign := 0
+        else if !sign
+            signs.Push(sign := { x1: x, x2: x, top: top })
+        else
+            sign.x2 := x, sign.top := Min(sign.top, top)
+    }
+    last := 0                                    ; the "¥": 10 rows of the 14, a digit just before it
+    for i, s in signs
+        if (i > 1 && s.top = 5 && s.x2 - s.x1 >= 6 && s.x2 - s.x1 <= 9 && signs[i - 1].top <= 2 && s.x1 - signs[i - 1].x2 <= 6)
+            last := i
+    if !last
+        return -1
+    first := last - 1
+    while (first > 1 && signs[first].x1 - signs[first - 1].x2 <= 6)
+        first--
+    text := ReadDigits(ink, signs[first].x1 - 1.5, signs[last].x1 - 1, low - 14, 1, 1)
+    return text = "" ? -1 : Integer(text)
+}
+
 ; The sides of a ring that the 6 walls could not close: bought during the match
 BuyRingLeft(missing) {
     if (!WALL_BUY_ON || !stadiumJoins || WallCardBuy() = "")
@@ -921,18 +1273,18 @@ BuyRingLeft(missing) {
         e.why := "buy", e.buyTries := 0, wallToBuy.Push(e), keys .= " " e.key
     }
     if (keys != "")
-        WallLog("ring: no wall left in hand, side(s) still open bought at " WALL_BUY_PRICE " during the match:" keys)
+        WallLog("ring: no wall left in hand, side(s) still open bought at " WALL_BUY_PRICE " yen during the match:" keys)
 }
 
 ; One missing wall bought when the card says the yen are there
 BuyMissingWalls() {
     global wallToBuy, wallBuyNext, wallBuyOther
     wallBuyNext := A_TickCount + WALL_BUY_EVERY
-    if ((price := WallBuyPrice()) = "")
+    if ((price := WallCard()) = "" || price = "hand" || WallCardBuy() != "bright")
         return
-    if (price != WALL_BUY_PRICE) {
+    if (price > WALL_BUY_PRICE && YenSeen() < price * WALL_YEN_TIMES) {       ; (it goes up by half at each wall bought)
         if !wallBuyOther
-            wallBuyOther := true, WallLog("a wall does not cost " WALL_BUY_PRICE " now: none bought at that price")
+            wallBuyOther := true, WallLog("a wall costs " price " now: bought only with " WALL_YEN_TIMES " times that in yen")
         return
     }
     if StadiumEndScreen()
@@ -955,16 +1307,18 @@ BuyMissingWalls() {
             keep.Push(e)
             continue
         }
-        done := true, e.buyTries++, said := AlreadyMessages()
-        WallLog("side " e.key " at " e.x "," e.y " still open: wall bought at " WALL_BUY_PRICE ", try " e.buyTries)
+        done := true, e.buyTries++
+        WallLog("side " e.key " at " e.x "," e.y " still open: wall bought at " price " yen, try " e.buyTries)
         if TryStadiumWall(g, e, WALL_RING_SETTLE) {
-            if (AlreadyMessages() > said) {
+            if e.said {
                 WallLog("   a wall was there already, nothing bought")
                 continue
             }
             e.broken := 0, e.fails := 0, e.nextTry := 0, e.stood := false
             stadiumWalls.Push(e)
             WallLog("   wall placed (life line " e.line "), followed")
+            if (e.line < WALL_LINE_ON && (shotPath := SaveDebugCapture("WallNotPlacedAgain", , STADIUM_WALL_CAPTURES)))
+                WallLog("   its life line is not seen: " shotPath)
             AddToLog("Heaven's Stadium: missing wall bought")
         } else if wallCover.Has(e.key)
             continue
@@ -1192,8 +1546,8 @@ WallEdgeName(g, x, y) {
 
 ; The cannons (4th Defense, key 0): key, R until it looks the right way,
 ; click, Q. One toward the way in, then along the bottom walls; no bottom wall
-; (or refused there): toward the way in too. Until the card is at 0,
-; CANNON_TRIES clicks at most.
+; (or refused there), or a Survival: toward the way in too. Until the card is
+; at 0, CANNON_TRIES clicks at most.
 PlaceStadiumCannons(g, wayIn, openAt, paths := 0) {
     if !DefenseLeft(R_CANNON_COUNT) {
         WallLog("cannon: none on the 4th Defense card")
@@ -1201,7 +1555,7 @@ PlaceStadiumCannons(g, wayIn, openAt, paths := 0) {
     }
     spots := CannonSpots(g, paths, wayIn, openAt)
     WallLog("cannon (key " STADIUM_CANNON_KEY "): " spots.Length " spot(s), opening on the " WallEdgeName(g, openAt[1], openAt[2]) " side")
-    n := 0, placed := 0, next := 1, wallDone := !WALL_CANNON_ON
+    n := 0, placed := 0, next := 1, wallDone := !WALL_CANNON_ON, every := StadiumPlaysSurvival()      ; every: all by the way in, as long as there is room
     loop {
         while (next <= spots.Length && n < CANNON_TRIES && DefenseLeft(R_CANNON_COUNT)) {
             s := spots[next++]
@@ -1212,10 +1566,10 @@ PlaceStadiumCannons(g, wayIn, openAt, paths := 0) {
             if (ok = 0)
                 continue
             placed++, defenseSpots.Push(s)
-            if !wallDone
+            if !(wallDone || every)
                 break
         }
-        if wallDone
+        if (wallDone || (every && !DefenseLeft(R_CANNON_COUNT)))
             break
         wallDone := true, r := PlaceWallCannons(g, wayIn, openAt, paths)
         placed += r[1], n += r[2]
@@ -1781,58 +2135,202 @@ OnStadiumRock(g, x, y, gap := 15) {
     return false
 }
 
-; The mines (3rd Defense, key 9): one per wall, then a 2nd one, a 3rd one...
-; until the card is at 0. Outside the walls only.
-PlaceStadiumMines(g, openAt, paths := 0, start := 0, pathFirst := false) {
+; The mines (3rd Defense, key 9). Climb and Fight: one behind each wall, then a 2nd one, a
+; 3rd one... until the card is at 0. Survival: PlaceSurvivalMines
+PlaceStadiumMines(g, openAt, paths := 0, start := 0) {
     if !DefenseLeft(R_MINE_COUNT) {
         WallLog("mines: none on the 3rd Defense card")
         return 0
     }
-    lists := MineWalls(g, openAt, paths)
-    WallLog("mines (key " STADIUM_MINE_KEY "): " lists[1].Length " wall(s) far from the path, " lists[2].Length " other(s) for the mines left")
-    n := 0, placed := 0, full := false
-    if pathFirst {                            ; another player's match: the path first, before the walls
-        placed += PlaceMinesOnPath(g, openAt, paths, start, &n)
-        full := !DefenseLeft(R_MINE_COUNT), n := 0
-    }
-    for list in lists {
-        loop 4 {
-            turn := A_Index
-            for w in list {
-                if (full || n >= MINE_TRIES || (!placed && n >= 6) || (start && A_TickCount - start > MINE_TIME_MAX)) {
-                    full := true
-                    break
-                }
-                places := MinePlaces(g, w)
-                if (turn > places.Length)
-                    continue
-                n++, ok := PlaceMine(places[turn], &at, &square)
-                WallLog("   mine at " at[1] "," at[2] " (outside wall " w.key ", " (square = "" ? "square not read" : square " square") ")"
-                    . (ok = 0 ? ": refused" : ""))
-                if (ok != 0)
-                    placed++, full := !DefenseLeft(R_MINE_COUNT)
-            }
-        }
-    }
-    if (stadiumJoins && !pathFirst && DefenseLeft(R_MINE_COUNT))
-        placed += PlaceMinesOnPath(g, openAt, paths, start, &n)
+    if StadiumPlaysSurvival()
+        return PlaceSurvivalMines(g, openAt, paths, start)
+    WallLog("mines (key " STADIUM_MINE_KEY "):")
+    n := 0, placed := PlaceMinesAtWalls(g, openAt, paths, start, &n, 99, 3)
     WallLog("   " placed " mine(s) placed, " n " tries" (DefenseLeft(R_MINE_COUNT) ? ", some left" : ", none left"))
     return placed
 }
 
-; Another player's match: their walls are often too far to be seen, the mines
-; left go on the path the enemies take (never wasted there)
-PlaceMinesOnPath(g, openAt, paths, start, &n) {
+; ---------- Survival: the mines are spent with care (see MINE_HELD) ----------
+; path: how many were placed on it, behind: behind the walls, walls: side -> [x, y] of the mine
+; behind that wall, due: sides whose wall has just fallen, tries: sides with no room for one, out:
+; where the path comes from (PathMineSpots), since: end of the placement
+NewMines() => { path: 0, behind: 0, walls: Map(), due: Map(), tries: Map(), out: 0, since: 0 }
+
+; How many mines this match has, whatever is left of them: 12 alone or with 1 other player, 7
+; with 2, 5 with 3 (level 5, 24/12/2026; the number goes up when a player leaves). Another
+; number (a lower level): 12 if it has two figures, else 6
+MinesTotal() {
+    s := WallCountMask(R_MINE_COUNT), wide := R_MINE_COUNT[3] - R_MINE_COUNT[1] + 1, n := 0
+    Lit(col, row) => col >= 0 && col < wide && SubStr(s, row * wide + col + 1, 1) = "1"
+    loop 7 {
+        col := A_Index - 1
+        loop StrLen(s) // wide
+            n += Lit(col, A_Index - 1)
+    }
+    if (n >= 3)
+        return 12
+    best := 6, least := MINE_SIGN_APART + 1
+    for total, sign in MINE_SIGNS
+        for dx in [0, 1, -1]
+            for dy in [0, 1, -1] {
+                apart := 0
+                for row, line in StrSplit(sign, " ")
+                    loop parse line
+                        apart += Lit(24 + dx + A_Index - 1, 14 + dy + row - 1) != (A_LoopField = "1")
+                if (apart < least)
+                    least := apart, best := total
+            }
+    return best
+}
+
+; Mines that should go on the ground now: [on the path, behind the walls]; the others stay in hand
+MinesToPlace() {
+    if MineLate()
+        return [99, 99]
+    total := MinesTotal(), m := stadiumMines
+    if !stadiumWalls.Length                    ; no wall to follow: nothing to keep them for
+        return [Max(0, total - m.path - m.behind), 0]
+    now := total - Min(MINE_HELD_MAX, Round(total * MINE_HELD))
+    path := Max(1, Round(now * (stadiumJoins ? MINE_PATH_JOINED : MINE_PATH_PART)))
+    return [Max(0, path - m.path), Max(0, now - path - m.behind)]
+}
+
+; The end of the match is near: MINE_LATE_BEFORE waves before the one that 3 of the last matches
+; out of 4 went past
+MineLate() {
+    if !stadiumMines.since
+        return false
+    return survivalWave ? survivalWave >= MineLateWave() : A_TickCount - stadiumMines.since >= MINE_LATE_TIME
+}
+
+MineLateWave() {
+    SurvivalWavesLoad()
+    if (survivalWaves.Length < MINE_LATE_GAMES)
+        return MINE_LATE_WAVE
+    waves := StrSplit(Sort(JoinList(survivalWaves, ","), "N D,"), ",")
+    return Max(1, waves[Ceil(waves.Length / 4)] - MINE_LATE_BEFORE)
+}
+
+; The mines that go on the ground now, where this map needs them; near the end, all those in hand:
+; where that kind of match is lost first (the path; in another player's match, the walls)
+PlaceSurvivalMines(g, openAt, paths, start) {
+    todo := MinesToPlace(), late := MineLate(), n := 0, placed := 0
+    WallLog("mines (key " STADIUM_MINE_KEY "): " MinesTotal() " in this match, " (late ? "all those in hand now"
+        : todo[1] " to place on the path, " todo[2] " behind the walls far from the opening, the others stay in hand"))
+    for walls in (late && stadiumJoins ? [true, false] : [false, true]) {
+        if walls
+            placed += PlaceMinesAtWalls(g, openAt, paths, start, &n, todo[2], late ? 3 : 1)
+        else
+            placed += PlaceMinesOnPath(g, openAt, paths, start, &n, todo[1])
+    }
+    WallLog("   " placed " mine(s) placed, " n " tries" (DefenseLeft(R_MINE_COUNT) ? ", some in hand" : ", none left"))
+    return placed
+}
+
+; A wall fell for sure (it was just placed again, the counter went down): the enemies went through,
+; the mine that was behind it is used up most of the time
+WallFell(w) {
+    if !StadiumPlaysSurvival()
+        return
+    stadiumMines.due[w.key] := A_TickCount
+    if stadiumMines.tries.Has(w.key)
+        stadiumMines.tries.Delete(w.key)
+}
+
+; Half of its life lost or more, and still losing it (WallHurtLook)
+WallBadlyHurt(w) => w.HasOwnProp("hurtLooks") && w.hurtLooks >= WALL_HURT_LOOKS && A_TickCount - w.hurtAt <= WALL_HURT_KEEP && w.hurtLife <= WALL_HURT_PART
+
+; One of the mines in hand behind a wall that has just fallen, else behind a badly hurt one that has
+; none. A mine still there: its spot is red, none is spent. One per look at the walls. Returns true
+; when the mine key was pressed.
+MineWeakWalls() {
+    global mineWeakNext
+    m := stadiumMines, weak := 0
+    if (!STADIUM_MINE_ON || !m.since || A_TickCount < mineWeakNext || !wallVoteGone || !StadiumPlaysSurvival())
+        return false
+    for w in stadiumWalls {
+        if (m.tries.Has(w.key) && m.tries[w.key] >= MINE_WEAK_TRIES)
+            continue
+        if m.due.Has(w.key) {
+            weak := w
+            break
+        }
+        if (!weak && !m.walls.Has(w.key) && WallBadlyHurt(w))
+            weak := w
+    }
+    if (!weak || UnitClickDueWithin(2 * WALL_FIX_MARGIN))
+        return false
+    if !DefenseLeft(R_MINE_COUNT) {
+        mineWeakNext := A_TickCount + MINE_WEAK_REST
+        return false
+    }
+    if StadiumEndScreen() {
+        ForgetStadiumWalls()
+        return false
+    }
+    key := weak.key, fell := m.due.Has(key), had := m.walls.Has(key) || MineShared(stadiumWallGrid, weak), points := had ? [m.walls[key]] : []
+    if !had
+        loop 3
+            points.Push(MinePoints(stadiumWallGrid, weak, A_Index)*)
+    ok := points.Length ? PlaceMine(points, &at, &square) : 0
+    text := "mine in hand, behind wall " key " (" (fell ? "it has just fallen" : "about " Round(weak.hurtLife * 100) " % of its life left") ")"
+    if ok
+        m.walls[key] := at, m.behind++, WallLog(text ": at " at[1] "," at[2] (DefenseLeft(R_MINE_COUNT) ? ", some left in hand" : ", the last one"))
+    else if had
+        WallLog(text ": the one placed there is still there")
+    else
+        m.tries[key] := (m.tries.Has(key) ? m.tries[key] : 0) + 1, WallLog(text ": no room for it")
+    if (fell && (ok || had))
+        m.due.Delete(key)
+    return points.Length > 0
+}
+
+; One mine behind each wall, the farthest from the opening first; turns: then a 2nd one beside it,
+; a 3rd one. "most" of them at most. Returns how many were placed, n goes up by the tries
+PlaceMinesAtWalls(g, openAt, paths, start, &n, most, turns) {
+    lists := MineWalls(g, openAt, paths), placed := 0, tries := 0, left := true
+    if most
+        WallLog("   behind the walls: " lists[1].Length " far from the path, " lists[2].Length " other(s) for the mines left")
+    for list in lists {
+        loop turns {
+            turn := A_Index
+            for w in list {
+                if (!left || placed >= most || tries >= MINE_TRIES || (!placed && tries >= 6) || (start && A_TickCount - start > MINE_TIME_MAX))
+                    break 3
+                if (turn = 1 && (stadiumMines.walls.Has(w.key) || (turns = 1 && MineShared(g, w))))
+                    continue
+                points := MinePoints(g, w, turn)
+                if !points.Length
+                    continue
+                tries++, ok := PlaceMine(points, &at, &square)
+                WallLog("   mine at " at[1] "," at[2] " (behind wall " w.key ", " (square = "" ? "square not read" : square " square") ")"
+                    . (ok = 0 ? ": refused" : ""))
+                if (ok = 0)
+                    continue
+                placed++, stadiumMines.behind++, left := DefenseLeft(R_MINE_COUNT)
+                if (turn = 1)
+                    stadiumMines.walls[w.key] := at
+            }
+        }
+    }
+    n += tries
+    return placed
+}
+
+; "most" mines at most on the path the enemies take. Returns how many were placed
+PlaceMinesOnPath(g, openAt, paths, start, &n, most) {
+    if !(most && DefenseLeft(R_MINE_COUNT))
+        return 0
     spots := PathMineSpots(g, openAt, paths), placed := 0, tries := 0
-    WallLog("   mines on the enemies' path: " spots.Length " spot(s)")
+    WallLog("   on the enemies' path: " spots.Length " spot(s)")
     for s in spots {
-        if (tries >= MINE_TRIES || (!placed && tries >= 8) || (start && A_TickCount - start > MINE_TIME_MAX))
+        if (placed >= most || tries >= MINE_TRIES || (!placed && tries >= 8) || (start && A_TickCount - start > MINE_TIME_MAX))
             break
         tries++, ok := PlaceMine([s], &at, &square)
         WallLog("   mine at " at[1] "," at[2] " on the path (" (square = "" ? "square not read" : square " square") ")" (ok = 0 ? ": refused" : ""))
         if (ok = 0)
             continue
-        placed++
+        placed++, stadiumMines.path++
         if !DefenseLeft(R_MINE_COUNT)
             break
     }
@@ -1840,9 +2338,10 @@ PlaceMinesOnPath(g, openAt, paths, start, &n) {
     return placed
 }
 
-; The middle of the enemies' path, the farthest points first: the arrow that
-; comes in by the opening; where it is hidden (gummy balls' bands) the way its
-; end looks at, else the line from the opening to the core
+; The middle of the enemies' path, close to the base (PATH_MINE_FROM to MINE_PATH_FAR px from the
+; core), the points the closest to MINE_PATH_BEST first: the arrow that comes in by the opening;
+; where it is hidden (gummy balls' bands) the way its end looks at, else the line from the
+; opening to the core. Then beside it.
 PathMineSpots(g, openAt, paths) {
     ox := g.cx, oy := g.cy - WALL_DISK_DY, arrow := [], line := [], spots := []
     if IsObject(paths)
@@ -1850,12 +2349,15 @@ PathMineSpots(g, openAt, paths) {
             near := 10 ** 9
             for pt in way.pts
                 near := Min(near, (pt[1] - openAt[1]) ** 2 + (pt[2] - openAt[2]) ** 2)
-            if (near <= 70 ** 2 && way.n >= GUEST_MINE_ARROW)
+            if (near <= 70 ** 2 && way.n >= PATH_MINE_ARROW)
                 arrow.Push(way.pts*)
         }
-    out := openAt, angles := CorePaths(g)
-    if (angles.Length = 1)
-        out := [ox + GUEST_MINE_LINE * Cos(angles[1] / 57.29577951), oy + GUEST_MINE_LINE * Sin(angles[1] / 57.29577951)]
+    if !IsObject(stadiumMines.out) {           ; read once: the arrows are gone after the vote
+        stadiumMines.out := openAt, angles := CorePaths(g)
+        if (angles.Length = 1)
+            stadiumMines.out := [ox + PATH_MINE_LINE * Cos(angles[1] / 57.29577951), oy + PATH_MINE_LINE * Sin(angles[1] / 57.29577951)]
+    }
+    out := stadiumMines.out
     loop 21
         line.Push([out[1] + (ox - out[1]) * (A_Index - 1) / 20, out[2] + (oy - out[2]) * (A_Index - 1) / 20])
     long := Max(1, Sqrt((out[1] - ox) ** 2 + (out[2] - oy) ** 2)), px := -(out[2] - oy) / long, py := (out[1] - ox) / long
@@ -1869,23 +2371,23 @@ PathMineSpots(g, openAt, paths) {
                 x += q[1], y += q[2], k++
         mid.Push([x / k, y / k])
     }
-    for side in GUEST_MINE_SIDE {
+    for side in PATH_MINE_SIDE {
         for pts in [mid, line] {
             list := []
             for pt in pts {
-                x := Round(pt[1] + side * px), y := Round(pt[2] + side * py), d := (x - ox) ** 2 + (y - oy) ** 2
-                if (d < GUEST_MINE_FROM ** 2 || y > WALL_PLAY_AREA[4] - 20 || NoDefenseThere(x, y) || InZones(MINE_NO_CLICK, x, y)
-                    || OnStadiumRock(g, x, y) || !CannonFree(x, y, GUEST_MINE_FREE))
+                x := Round(pt[1] + side * px), y := Round(pt[2] + side * py), d := Sqrt((x - ox) ** 2 + (y - oy) ** 2)
+                if (d < PATH_MINE_FROM || d > MINE_PATH_FAR || y > WALL_PLAY_AREA[4] - 20 || NoDefenseThere(x, y) || InZones(MINE_NO_CLICK, x, y)
+                    || OnStadiumRock(g, x, y) || !CannonFree(x, y, PATH_MINE_FREE) || MineOnUnit(x, y))
                     continue
-                i := 1
-                while (i <= list.Length && list[i][3] >= d)
+                far := Abs(d - MINE_PATH_BEST), i := 1
+                while (i <= list.Length && list[i][3] <= far)
                     i++
-                list.InsertAt(i, [x, y, d])
+                list.InsertAt(i, [x, y, far])
             }
             for s in list {
                 free := true
                 for o in spots
-                    free := free && (o[1] - s[1]) ** 2 + (o[2] - s[2]) ** 2 >= GUEST_MINE_GAP ** 2
+                    free := free && (o[1] - s[1]) ** 2 + (o[2] - s[2]) ** 2 >= PATH_MINE_GAP ** 2
                 if free
                     spots.Push([s[1], s[2]])
             }
@@ -1893,6 +2395,9 @@ PathMineSpots(g, openAt, paths) {
     }
     return spots
 }
+
+; One of our units stands there (none is placed before the end of the vote: the list is the last match's)
+MineOnUnit(x, y) => stadiumMines.since && NearOtherUnit(x, y, MINE_UNIT_GAP)
 
 ; One mine: key, the first point whose square is not red, click, Q. Returns the
 ; counter's answer: 1 placed, 0 refused, -1 not readable.
@@ -1908,7 +2413,7 @@ PlaceMine(points, &at, &square) {
         if ((square := GummySquare(at[1], at[2])) != "red")
             break
     }
-    if (at[1] < 215 && mineShots < CANNON_TURN_SHOTS)
+    if (mineShots < CANNON_TURN_SHOTS)
         mineShots++, SaveDebugCapture("StadiumMineTurn", , STADIUM_WALL_CAPTURES)
     if (square != "red") {
         PlaceClick(at[1], at[2])
@@ -1919,7 +2424,9 @@ PlaceMine(points, &at, &square) {
     if (square = "red")
         return 0
     Sleep(WALL_COUNT_WAIT)
-    return WallCountChange(before, R_MINE_COUNT)
+    if (placed := WallCountChange(before, R_MINE_COUNT))
+        defenseSpots.Push(at)                 ; no unit on it
+    return placed
 }
 
 ; Walls to mine: not on the opening's edge, MINE_PATH_MIN px from the path at
@@ -1950,42 +2457,35 @@ MinePathDist(x, y, openAt, paths) {
     return Sqrt(near)
 }
 
-; The places for the mines of one wall, outside it: for each one, the points to
-; try in order. None for a bottom wall (the units' bar is there).
-MinePlaces(g, w) {
-    places := []
-    if (!w.vertical && w.y > g.cy)
-        return places
-    for along in [0, MINE_ALONG, -MINE_ALONG] {
-        points := []
-        if !w.vertical {
-            x := Round(w.x + along)
-            for y in MINE_TOP_Y
-                points.Push([x, y])
-        } else if (w.x > g.cx) {
-            for out in MINE_OUT
-                points.Push([Round(w.x + out), Round(w.y + along)])
-        } else {
-            y := Round(w.y + along)
-            if (y < MINE_LEFT_TOP && along < MINE_ALONG)      ; the HP panel: the highest place below it
-                y := along ? 0 : MINE_LEFT_TOP
-            if (y && y < 500)
-                for zone in MINE_LEFT_X
-                    if (y >= zone[1] && y < zone[2])
-                        for x in zone[3]
-                            points.Push([x, y])
-        }
-        i := 1
-        while (i <= points.Length) {
-            if (InZones(MINE_NO_CLICK, points[i][1], points[i][2]) || OnMatchButton(points[i][1], points[i][2]) || (w.vertical && InWallUi(points[i][1], points[i][2])))
-                points.RemoveAt(i)
-            else
-                i++
-        }
-        if points.Length
-            places.Push(points)
+; The points to try, in order, for the n-th mine of a wall (its middle, then each side), just
+; behind it: the base's side. None: something of ours is there, or a game button
+MinePoints(g, w, n) {
+    points := [], along := [0, MINE_ALONG, -MINE_ALONG][n]
+    for d in MineDepths(g, w) {
+        at := MineBehind(g, w, d, along)
+        if !(NoDefenseThere(at[1], at[2]) || InZones(MINE_NO_CLICK, at[1], at[2]) || !CannonFree(at[1], at[2], MINE_FREE) || MineOnUnit(at[1], at[2]))
+            points.Push(at)
     }
-    return places
+    return points
+}
+
+MineDepths(g, w) => !w.vertical ? (w.y < g.cy ? MINE_IN_TOP : MINE_IN) : w.x < g.cx && w.y < g.cy ? MINE_IN_LEFT_TOP : MINE_IN
+
+; "deep" px behind the wall, inside, and "along" px beside its middle
+MineBehind(g, w, deep, along := 0) => w.vertical ? [Round(w.x + (w.x < g.cx ? deep : -deep)), Round(w.y + along)]
+                                                 : [Round(w.x + along), Round(w.y + (w.y < g.cy ? deep : -deep))]
+
+; Another wall of the same square has its mine: it does for both, whatever comes in crosses the
+; middle of the square. Returns true, and keeps it as this wall's mine too
+MineShared(g, w) {
+    here := MineBehind(g, w, MineDepths(g, w)[1])
+    for key, at in stadiumMines.walls {
+        if ((at[1] - here[1]) ** 2 + (at[2] - here[2]) ** 2 > MINE_SHARED ** 2)
+            continue
+        stadiumMines.walls[w.key] := at
+        return true
+    }
+    return false
 }
 
 ; Tower spots: inside the walls, out of the circle (STATUE_DIST) and of the
@@ -2033,75 +2533,94 @@ TowerSpots(g, paths, wayIn) {
     return spots
 }
 
-; The second Defense (key 8, "the statue", user 14/12/2026): at the way in
-; left open, close to the circle: STATUE_DIST px from its center, where the
-; arrow comes in (the way in by the ring's opening, else the biggest; no
-; arrow: the opening). The statues are "Crusader Decoys" (capture 14/12
-; 15:06). Placed until the game says "You've placed all 3 Crusader Decoys
-; this match!" (user 14/12: keep going until that message), at most
-; STATUE_TRIES tries. Q after each: nothing left in hand.
+; The second Defense (key 8, "the statue", user 14/12/2026): the "Crusader Decoys"
+; (capture 14/12 15:06). STATUE_FRONT_MAX on the path (user 22/12/2026: 2, then "only
+; one"), the others all around the base, each one as close to it as the game allows
+; (user 25/12/2026, STATUE_STEPS). Placed until none is left on the card or the game says
+; "You've placed all 3 Crusader Decoys this match!" (user 14/12). Q after each: nothing
+; left in hand.
 PlaceStadiumStatue(g, wayIn, paths := 0) {
     global statuesFront
-    ex := wayIn[1], ey := wayIn[2]
-    dx := ex - g.cx, dy := ey - g.cy
-    ; core: the circle's center (the grid crossing is WALL_DISK_DY px above it)
-    ox := g.cx, oy := g.cy - WALL_DISK_DY
-    ; Beside the way in, not in it (14/12 14:48: 3 statues side by side in
-    ; front of the only way in, the magenta squares of the statues across it,
-    ; then the enemies broke every wall): the square of the way in is left
-    ; free, one statue in the square on each side of it (same row), the 3rd
-    ; one next to the 1st, nearer to the circle.
-    ; Squares of the ring only (columns / rows -2..1): a way in at a corner
-    ; gets both statues on its inner side.
-    ; Spots, in this order, on the 2 lanes beside the way in: at STATUE_DIST,
-    ; then STATUE_SPREAD px toward the way in and the circle, then farther
-    ; out (more statues than spots near the circle: the next ones a bit
-    ; farther). [along the lane toward the way in, toward the circle]
-    S := STATUE_SPREAD, spots := []
-    horiz := Abs(dy) / g.ch >= Abs(dx) / g.cw         ; way in above / below the red squares
-    wayLane := horiz ? Floor((ex - g.cx) / g.cw) : Floor((ey - g.cy) / g.ch)
-    out := horiz ? (dy < 0 ? -1 : 1) : (dx < 0 ? -1 : 1)
-    lanes := StatueLanes(wayLane)
-    for off in [[0, 0], [S, S], [0, -S], [S, -S]] {
-        for l in lanes {
-            toward := (wayLane > l) ? 1 : -1
-            along := (horiz ? g.cx + (l + 0.5) * g.cw : g.cy + (l + 0.5) * g.ch) + toward * off[1]
-            across := (horiz ? oy : ox) + out * (STATUE_DIST - off[2])
-            spots.Push(horiz ? [Round(along), across] : [across, Round(along)])
-        }
-    }
-    ; First on the arrows (the enemies' path, read after the walls) nearest
-    ; to the circle (user 14/12/2026: "on the arrows closest to the circle, on
-    ; their path"); the spots beside the way in only after them (no arrow seen)
-    front := IsObject(paths) ? StatueSpotsOnArrows(g, paths, wayIn) : [], nPath := front.Length
-    front.Push(spots*)
-    WallLog("statues (key " STADIUM_STATUE_KEY "): way in " ex "," ey ", " nPath " spot(s) on the arrows")
-    ; STATUE_FRONT_MAX on the path, then the others behind the base (user
-    ; 22/12/2026: "around the base, opposite"; 2 on the path, then "only one")
+    WallLog("statues (key " STADIUM_STATUE_KEY "): way in " wayIn[1] "," wayIn[2])
     n := 0, tried := 0
-    for s in front {
-        if (decoysDone || statuesFront >= STATUE_FRONT_MAX || tried >= STATUE_FRONT_TRIES)
-            break
-        if NoDefenseThere(s[1], s[2]) {
-            WallLog("   spot " s[1] "," s[2] " under the UI, skipped")
-            continue
-        }
-        tried++
-        if ((placed := PlaceOneStatue(s, "on the path", STATUE_COUNT_WAIT)) = "")
-            break
-        n++, statuesFront += placed != 0       ; counter not read: counted, never more than STATUE_FRONT_MAX there
+    ; on the arrow of the way in; none there: beside the way in, not in it (14/12 14:48: the
+    ; enemies broke every wall)
+    if (statuesFront < STATUE_FRONT_MAX) {
+        cand := StatuePointsOnPath(g, paths, wayIn), where := "on the path"
+        if !cand.Length
+            cand := StatuePointsBeside(g, wayIn), where := "beside the way in"
+        if StatueAsClose(cand, where, StatueSteps(true), STATUE_FRONT_TRIES, &tried, &n)
+            statuesFront++
     }
-    if !decoysDone {
-        behind := StatueSpotsBehind(g, paths, wayIn)
-        WallLog("   " behind.Length " spot(s) behind the base")
-        for s in behind {
-            if (decoysDone || PlaceOneStatue(s, "behind the base") = "")
-                break
-            n++
+    cand := StatuePointsAround(g, paths, wayIn), sides := StatueSides(g, wayIn), tried := 0
+    WallLog("   around the base: " cand.Length " point(s) free")
+    loop 2
+        for side in sides {
+            if (decoysDone || tried >= STATUE_TRIES)
+                break 2
+            StatueAsClose(StatuePointsOfSide(cand, side[1]), side[2], StatueSteps(), STATUE_TRIES, &tried, &n)
         }
-    }
+    ; nothing accepted at any distance: not the distance's fault, these refusals teach nothing
+    if (n && !statueNear)
+        for d in STATUE_STEPS
+            if (statueNo.Has(d) && statueNo[d] > 0)
+                statueNo.Delete(d)
     WallLog("   " n " statue click(s)" (decoysDone ? ", none left" : ", no " Chr(34) "placed all" Chr(34) " message seen"))
     return n
+}
+
+; Distances to try, the closest first: not the ones the game always refuses, nothing closer
+; than what it accepted in this match
+StatueSteps(path := false) {
+    steps := []
+    for i, d in STATUE_STEPS
+        if ((i = STATUE_STEPS.Length || STATUE_STEPS[i + 1] > statueNear) && (d = STATUE_STEPS[STATUE_STEPS.Length] || !statueNo.Has(d) || statueNo[d] < STATUE_NO_MAX))
+            steps.Push(d)
+    if path
+        steps.Push(STATUE_STEPS_PATH*)
+    return steps
+}
+
+; One statue on the first of these points ([x, y, px from the center, less = better]) that the
+; game accepts, from the closest distance. True = placed (counter not read: taken as placed).
+StatueAsClose(cand, where, steps, most, &tried, &n) {
+    global statueNear
+    last := 0
+    for i, d in steps {
+        if (decoysDone || tried >= most)
+            return false
+        s := StatueBestPoint(cand, Max(d, statueNear - 0.5))
+        if !s
+            return false
+        if (last && s[1] = last[1] && s[2] = last[2])      ; the same point: refused just before
+            continue
+        last := s, tried++
+        placed := PlaceOneStatue([s[1], s[2]], where " (" Round(s[3]) " px)", STATUE_COUNT_WAIT)
+        if (placed = "")
+            return false
+        n++
+        ; what the game says of that distance: only from a point really at it, before the units
+        ; are there (one of them can refuse a click)
+        exact := s[3] < (i < steps.Length ? steps[i + 1] : d + 10)
+        if placed {
+            if (placed = 1 && exact && d <= STATUE_STEPS[STATUE_STEPS.Length])
+                statueNo[d] := -1, statueNear := statueNear ? Min(statueNear, s[3]) : s[3]
+            return true
+        }
+        if (exact && !stadiumUnitsPlaced && (!statueNo.Has(d) || statueNo[d] >= 0))
+            statueNo[d] := (statueNo.Has(d) ? statueNo[d] : 0) + 1
+    }
+    return false
+}
+
+; The best of these points at "near" px or more, STATUE_AROUND_GAP from the statues, towers
+; and cannons already there (0 = none)
+StatueBestPoint(cand, near) {
+    best := 0
+    for c in cand
+        if (c[3] >= near && (!best || c[4] < best[4]) && CannonFree(c[1], c[2], c.Length > 4 ? c[5] : STATUE_AROUND_GAP))
+            best := c
+    return best
 }
 
 ; Key 8, click, Q. The counter's answer: 1 placed, 0 refused, -1 not readable,
@@ -2135,95 +2654,91 @@ PlaceOneStatue(s, where, waitMs := 0) {
             break
         Sleep(60)
     }
+    if (placed = 0)                            ; refused: nothing stands there
+        defenseSpots.Pop()
     WallLog("   statue at " s[1] "," s[2] " " where (placed = 1 ? ": placed" : placed = 0 ? ": counter not changed" : ""))
     DecoysAllPlaced()
     return placed
 }
 
-; Statue spots around the base, on the side opposite to the way in: inside the
-; walls, out of the red squares and the circle (STATUE_DIST), not on a rock,
-; another defense or an arrow. Straight behind first, then each side of it,
-; STATUE_BACK_GAP px apart (then closer, when there are more statues).
-StatueSpotsBehind(g, paths, wayIn) {
+; The sides of the base for the statues, in order: the one opposite to the way in, then the
+; top, then the bottom (user 23/12/2026; a way in below: left, then right), then the corners
+; between them, then the ones beside the way in. [degrees, name]: 0 right, 90 bottom, 180 left
+StatueSides(g, wayIn) {
+    dx := wayIn[1] - g.cx, dy := wayIn[2] - (g.cy - WALL_DISK_DY)
+    if (Abs(dx) >= Abs(dy))
+        back := dx > 0 ? 180 : 0, first := 270, second := 90
+    else
+        back := dy > 0 ? 270 : 90, first := 180, second := 0
+    corner := (a, b) => AngleAt(Cos(a / 57.29577951) + Cos(b / 57.29577951), Sin(a / 57.29577951) + Sin(b / 57.29577951))
+    return [[back, "opposite to the way in"], [first, back = 0 || back = 180 ? "top" : "left"], [second, back = 0 || back = 180 ? "bottom" : "right"]
+        , [corner(back, first), "corner"], [corner(back, second), "corner"], [corner(back + 180, first), "beside the way in"], [corner(back + 180, second), "beside the way in"]]
+}
+
+; Points around the base for the statues: inside the walls, not on a rock, a unit, a button or
+; an arrow. [x, y, px from the circle's center, angle]
+StatuePointsAround(g, paths, wayIn) {
     ox := g.cx, oy := g.cy - WALL_DISK_DY, cand := []
-    bx := ox - wayIn[1], by := oy - wayIn[2], bl := Max(1, Sqrt(bx ** 2 + by ** 2))
     y := g.cy - 2 * g.ch + 30
     while (y <= g.cy + 2 * g.ch - 30) {
         x := g.cx - 2 * g.cw + 30
         while (x <= g.cx + 2 * g.cw - 30) {
             d := Sqrt((x - ox) ** 2 + (y - oy) ** 2)
-            if (d >= STATUE_DIST && (Abs(x - g.cx) >= g.cw + 12 || Abs(y - g.cy) >= g.ch + 12)
-                && (cs := ((x - ox) * bx + (y - oy) * by) / (d * bl)) >= STATUE_BACK_COS
-                && !NoDefenseThere(x, y) && !OnStadiumRock(g, x, y) && CannonFree(x, y, CANNON_GAP)
-                && MinePathDist(x, y, wayIn, paths) >= STATUE_BACK_PATH)
-                cand.Push([Round(x), Round(y), ACos(Min(1, cs)) * 57.3 + 0.5 * (d - STATUE_DIST)])
-            x += 8
+            if (d >= STATUE_STEPS[1] && d <= STATUE_AROUND_MAX && !NoDefenseThere(x, y) && !OnStadiumRock(g, x, y) && !MineOnUnit(x, y)
+                && MinePathDist(x, y, wayIn, paths) >= STATUE_AROUND_PATH)
+                cand.Push([Round(x), Round(y), d, AngleAt(x - ox, y - oy)])
+            x += 4
         }
-        y += 8
+        y += 4
     }
-    spots := []
-    for gap in [STATUE_BACK_GAP, STATUE_SPREAD] {
-        while (spots.Length < STATUE_TRIES) {
-            best := 0
-            for c in cand {
-                if (best && c[3] >= best[3])
-                    continue
-                free := true
-                for s in spots
-                    free := free && (c[1] - s[1]) ** 2 + (c[2] - s[2]) ** 2 >= gap ** 2
-                if free
-                    best := c
-            }
-            if !best
-                break
-            spots.Push([best[1], best[2]])
-        }
-    }
-    return spots
+    return cand
 }
 
-; Statue spots on the arrows: their points between STATUE_DIST (closer is
-; refused, user 14/12) and STATUE_PATH_MAX px from the circle's center, out
-; of the UI, nearest first, STATUE_GAP px apart. STATUE_TRIES at most.
-; Only the arrow that comes in by the way in (its entry STATUE_WAY_NEAR px
-; from it or less): the others end on walls (17/12 09:42: a decoy on the top
-; arrow, walled once the vote box was gone). None near it: all the arrows.
+; Those at STATUE_AROUND_TURN degrees at most from a side: [x, y, px, less = better]
+StatuePointsOfSide(cand, angle) {
+    list := []
+    for c in cand {
+        turn := Abs(Mod(c[4] - angle + 540, 360) - 180)
+        if (turn <= STATUE_AROUND_TURN)
+            list.Push([c[1], c[2], c[3], c[3] + turn / 4])     ; the distance first: as close as possible
+    }
+    return list
+}
+
+; Points of the arrow that comes in by the way in (its entry STATUE_WAY_NEAR px from it or
+; less): the others end on walls (17/12 09:42: a decoy on the top arrow, walled once the vote
+; box was gone). [x, y, px, px, px free around it]
 global STATUE_WAY_NEAR := 100   ; px: an arrow's entry this near the way in = the arrow that comes in by it
-StatueSpotsOnArrows(g, paths, wayIn := 0) {
-    ox := g.cx, oy := g.cy - WALL_DISK_DY
-    cand := [], use := []
-    if IsObject(wayIn)
-        for way in paths
-            if ((way.ex - wayIn[1]) ** 2 + (way.ey - wayIn[2]) ** 2 <= STATUE_WAY_NEAR ** 2)
-                use.Push(way)
-    if (!use.Length && !IsObject(wayIn))
-        use := paths
-    ; no arrow by the way in: no spot on another arrow (17/12: the statues on
-    ; the top arrow, walled later), the spots beside the way in are used
-    for way in use {
-        for pt in way.pts {
-            d := Sqrt((pt[1] - ox) ** 2 + (pt[2] - oy) ** 2)
-            if (d >= STATUE_DIST && d <= STATUE_PATH_MAX && !NoDefenseThere(pt[1], pt[2]))
-                cand.Push([pt[1], pt[2], d])
+StatuePointsOnPath(g, paths, wayIn) {
+    ox := g.cx, oy := g.cy - WALL_DISK_DY, cand := []
+    if !IsObject(paths)
+        return cand
+    for way in paths
+        if ((way.ex - wayIn[1]) ** 2 + (way.ey - wayIn[2]) ** 2 <= STATUE_WAY_NEAR ** 2)
+            for pt in way.pts {
+                d := Sqrt((pt[1] - ox) ** 2 + (pt[2] - oy) ** 2)
+                if (d >= STATUE_STEPS[1] && d <= STATUE_PATH_MAX && !NoDefenseThere(pt[1], pt[2]) && !MineOnUnit(pt[1], pt[2]))
+                    cand.Push([pt[1], pt[2], d, d, 16])
+            }
+    return cand
+}
+
+; No arrow by the way in: the 2 lanes beside it (columns or rows of the ring)
+StatuePointsBeside(g, wayIn) {
+    ox := g.cx, oy := g.cy - WALL_DISK_DY, dx := wayIn[1] - g.cx, dy := wayIn[2] - g.cy, cand := []
+    horiz := Abs(dy) / g.ch >= Abs(dx) / g.cw         ; way in above / below the red squares
+    out := horiz ? (dy < 0 ? -1 : 1) : (dx < 0 ? -1 : 1)
+    for l in StatueLanes(horiz ? Floor(dx / g.cw) : Floor(dy / g.ch)) {
+        along := (l + 0.5) * (horiz ? g.cw : g.ch), across := 40
+        while (across <= 170) {
+            x := Round(horiz ? g.cx + along : ox + out * across), y := Round(horiz ? oy + out * across : g.cy + along)
+            d := Sqrt((x - ox) ** 2 + (y - oy) ** 2)
+            if (d >= STATUE_STEPS[1] && !NoDefenseThere(x, y) && !OnStadiumRock(g, x, y) && !MineOnUnit(x, y))
+                cand.Push([x, y, d, d + A_Index / 100])
+            across += 3
         }
     }
-    spots := []
-    while (spots.Length < STATUE_TRIES) {
-        best := 0
-        for c in cand {
-            if (best && c[3] >= best[3])
-                continue
-            free := true
-            for s in spots
-                free := free && (c[1] - s[1]) ** 2 + (c[2] - s[2]) ** 2 >= STATUE_GAP ** 2
-            if free
-                best := c
-        }
-        if !best
-            break
-        spots.Push([best[1], best[2]])
-    }
-    return spots
+    return cand
 }
 
 ; "You've placed all 3 Crusader Decoys this match!" on screen (red, bottom
@@ -2925,17 +3440,18 @@ NearEntry(list, p) {
 ; One wall: key 7, mouse in the square near the side, click, q (as PlaceUnit).
 ; The answer (counter down, "already a wall there", "against cover") is taken
 ; as soon as it shows, "settle" ms at most (user 19/12/2026: "much faster").
-; e.stood: it was standing, nothing placed; e.sure: the game said so to this click.
+; e.stood: it was standing, nothing placed; e.sure: the game said so to this
+; click (e.said: with a text; e.paid: "Wall repaired!", it was hurt).
 TryStadiumWall(g, e, settle := WALL_SETTLE_MS) {
+    e.stood := false, e.sure := false, e.said := false, e.paid := false
     if (WallCardBuy() = "dim") {              ; "Not enough Yen for a wall!": no click
-        e.stood := false, e.sure := false
         if !e.HasOwnProp("line")
             e.line := -1
         return false
     }
+    e.askedAt := A_TickCount
     CloseDefensePanel()                       ; opened by a click on a wall: over the card's counter and the left walls
-    before := CoverMessages(), said := AlreadyMessages(), count := WallCountMask()
-    e.stood := false, e.sure := false
+    before := WallAnswers(), count := WallCountMask(), card := WallCard()
     SendGameKey(STADIUM_WALL_KEY)             ; same key as the ring (US scan code, any keyboard layout)
     Sleep(WALL_QUICK_KEY_WAIT)
     PlaceClick(e.hx, e.hy)
@@ -2948,34 +3464,40 @@ TryStadiumWall(g, e, settle := WALL_SETTLE_MS) {
     loop {
         ; refused against a rock: no wall, whatever the life line seems to say
         ; (17/12 10:50: the top wall's line read under the red banner)
-        if (CoverMessages() > before) {
+        now := WallAnswers()
+        if (now.cover > before.cover) {
             WallIsCover(e)
             return false
         }
-        if (WallCountChange(count) = 1) {     ; placed
-            e.noLine := (WallThere(g, e) != 1)      ; its line may come a bit later: followed from there
-            return true
+        if (WallCountChange(count) = 1 || WallCardTaken(card)) {     ; placed, or a hurt wall repaired (that takes a wall too): the text tells
+            if (now.repaired <= before.repaired)
+                Sleep(60), now := WallAnswers()
+            if (now.repaired <= before.repaired) {
+                e.noLine := (WallThere(g, e) != 1)      ; its line may come a bit later: followed from there
+                return true
+            }
         }
-        ; "There is already a wall there!": it was standing, its line not readable
-        if (AlreadyMessages() > said) {
+        ; "There is already a wall there!" or "Wall repaired!": it was standing,
+        ; its line not readable
+        if (now.already > before.already || now.repaired > before.repaired) {
             WallThere(g, e)                   ; e.line up to date
-            e.stood := true, e.sure := true
+            e.stood := true, e.sure := true, e.said := true, e.paid := now.repaired > before.repaired
             return true
         }
         if (A_TickCount - start >= settle)
             break
         Sleep(40)
     }
-    if WallAlreadySaid() {                    ; the text of the wall clicked just before, or of this one
+    if (now.already || now.repaired) {        ; the text of the wall clicked just before, or of this one
         WallThere(g, e)
-        e.stood := true
+        e.stood := true, e.said := true
         return true
     }
     if (WallThere(g, e) = 1) {                ; its life line is there (the only sign: the bricks' colour depends on the wall)
         ; ...but the wall counter did not move: nothing placed, the wall was
         ; standing (its line hidden by enemies when read; 17/12 22:03: "placed
         ; again" at 215,434, counter still x2, the fallen wall never looked for)
-        e.stood := (WallCountChange(count) = 0), e.sure := e.stood
+        e.stood := (WallCountChange(count) = 0) || (IsNumber(card) && WallCard() = card), e.sure := e.stood
         return true
     }
     ; built a bit late: looked at once more (14/12 13:15: walls counted as
@@ -2984,18 +3506,14 @@ TryStadiumWall(g, e, settle := WALL_SETTLE_MS) {
     Sleep(300)
     if (WallThere(g, e) = 1)
         return true
-    if WallCountedPlaced(e, count)
+    if WallCountedPlaced(e, count, card)
         return true
     WallLog((e.HasOwnProp("noLine") && e.noLine) ? "   wall at " e.x "," e.y " still there (the wall counter did not move)"
         : "no wall at " e.x "," e.y " (life line " e.line ")")
+    ; a player stood there: the click opened their profile, over the right walls
+    ; (22/12/2026 08:17 and 09:15)
+    CloseProfileIfOpen(R_CLOSE_PROFILE)
     return false
-}
-
-; How many "There is already a wall there!" are on screen
-AlreadyMessages() {
-    z := WALL_COVER_ZONE, sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y
-    ok := FindText(&fx, &fy, z[1] + sx, z[2] + sy, z[3] + sx, z[4] + sy, 0.15, 0.15, WallAlreadyText, 1, 1)
-    return ok ? ok.Length : 0
 }
 
 ; The game said this wall stands, and no "A wall has fallen!" since
@@ -3004,26 +3522,94 @@ WallMemory(w) => WALL_MEMORY_TIMES[Min(Max(w.HasOwnProp("confirms") ? w.confirms
 
 ; The game said "There is already a wall there!"
 WallConfirmed(w) {
-    w.known := A_TickCount, w.unsureAt := 0
+    w.known := A_TickCount, w.unsureAt := 0, w.stoodOnce := true
     w.confirms := (w.HasOwnProp("confirms") ? w.confirms : 0) + 1
     w.clear := 0, w.goneAt := 0
     if (w.HasOwnProp("early") && w.early)
         w.noEarly := true
     w.early := false
+    w.learn := { n: 0, seen: Map(), since: A_TickCount }      ; it stands and was not read so: what can be seen of it?
+}
+
+; One more look at a wall that stands for sure (WallConfirmed, or just placed
+; with no line seen): the columns of its line seen green on more than half of
+; WALL_LEARN_LOOKS looks are the ones it is read on from now on.
+WallLearnLook(w) {
+    if !(w.HasOwnProp("learn") && w.learn)
+        return
+    l := w.learn
+    if (A_TickCount - l.since > WALL_LEARN_TIME || w.HasOwnProp("badMask")) {
+        w.learn := 0
+        return
+    }
+    l.n++
+    for t in w.lit
+        l.seen[t] := l.seen.Get(t, 0) + 1
+    if (l.n < WALL_LEARN_LOOKS)
+        return
+    w.learn := 0, mask := Map()
+    for t, n in l.seen
+        if (n * 2 > l.n)
+            mask[t] := true
+    old := w.HasOwnProp("mask") && w.mask
+    if (mask.Count >= WALL_LEARN_COLS) {
+        w.hiddenTimes := 0
+        if (mask.Count * 10 >= w.cols * 9) {     ; all of it can be seen: something passed over it
+            w.mask := 0
+            return
+        }
+        w.mask := mask, w.clear := 0
+        if !(w.HasOwnProp("learnt") && w.learnt)
+            w.learnt := true, w.known := 0       ; it can be read from now on: no need to wait for the end of the memory
+        if !old
+            WallLog("wall at " w.x "," w.y ": " mask.Count " of its " w.cols " columns can be seen, read on these only")
+        return
+    }
+    if old                                       ; its part was hidden just now (enemies, an attack): kept
+        return
+    w.hiddenTimes := (w.HasOwnProp("hiddenTimes") ? w.hiddenTimes : 0) + 1
+    if (w.hiddenTimes >= WALL_HIDDEN_TIMES && !(w.HasOwnProp("noLine") && w.noLine)) {
+        w.noLine := true, w.broken := 0, w.unsureAt := 0
+        WallLog("wall at " w.x "," w.y ": its line can't be seen (" mask.Count " of " w.cols " columns): clicked when a wall falls, else every "
+            WALL_HIDDEN_EVERY // 60000 " min")
+    }
+}
+
+; Time to click a hidden wall, to be sure that it still stands
+WallHiddenDue(w) => w.HasOwnProp("hiddenTimes") && w.hiddenTimes >= WALL_HIDDEN_TIMES
+    && A_TickCount - (w.HasOwnProp("askedAt") ? w.askedAt : 0) >= WALL_HIDDEN_EVERY && A_TickCount >= w.nextTry
+
+; The mouse on a wall followed: the game draws that wall and its line in white,
+; it would read as broken. Moved to the XP bar (UNIT_PARK_POINTS).
+WallMouseAway() {
+    RobloxOrigin(&ox, &oy)
+    mode := A_CoordModeMouse
+    CoordMode("Mouse", "Screen")
+    MouseGetPos(&mx, &my)
+    CoordMode("Mouse", mode)
+    mx -= ox, my -= oy
+    for w in stadiumWalls {
+        if (Abs(mx - w.x) <= (w.vertical ? 50 : 55) && Abs(my - w.y) <= (w.vertical ? 55 : 45)) {
+            HoverPoint(UNIT_PARK_POINTS[1][1], UNIT_PARK_POINTS[1][2])
+            return true
+        }
+    }
+    return false
 }
 
 ; Placed again, or "A wall has fallen!": what was known of it is over
 WallForget(w, placed := false) {
     w.known := 0, w.confirms := 0, w.clear := 0, w.goneAt := 0, w.early := false
     if placed
-        w.noEarly := false
+        w.noEarly := false, w.hurtLooks := 0
 }
 
 ; A wall in memory: its line was well seen since, and now it is gone
 WallGoneEarly(w, there) {
     if !w.HasOwnProp("clear")
         w.clear := 0, w.goneAt := 0
-    if (there != 0) {
+    ; (half a line is not a wall that was well seen: the enemies' bars in the hole)
+    if (there = 1 || w.line < 0) {
         w.goneAt := 0
         if (there = 1 && w.line >= WALL_CLEAR_LINE && w.green >= WALL_CLEAR_LINE)
             w.clear++
@@ -3043,8 +3629,8 @@ WallUnderPanel(w) {
 }
 ; The wall counter went down since that mask: the wall is placed, its life
 ; line not seen (another wall skin?)
-WallCountedPlaced(e, count) {
-    if (WallCountChange(count) != 1)
+WallCountedPlaced(e, count, card := "") {
+    if (WallCountChange(count) != 1 && !WallCardTaken(card))
         return false
     e.noLine := true
     WallLog("wall at " e.x "," e.y " placed (the wall counter went down; its life line is not seen: another wall skin?)")
@@ -3115,6 +3701,10 @@ StadiumWallTick(inPanel := false) {
         WallIdleLog("a Buffer / Rukia click due")
         return false
     }
+    if TimeStopped() {                           ; red picture: every wall would read as broken (TimeStop.ahk)
+        WallIdleLog("a time stop")
+        return false
+    }
     if !inPanel
         CloseDefensePanel()                      ; a decoy's or a wall's, left open: the walls behind it read as broken
     closed := false, panel := inPanel || UpgradeTabOpened()
@@ -3140,8 +3730,13 @@ StadiumWallTick(inPanel := false) {
             PlaceLaterWalls()
         if (!panel && !alert && !notice && wallToBuy.Length && stadiumUnitsPlaced && A_TickCount >= wallBuyNext && !VoteBoxSeen())
             BuyMissingWalls()                  ; after the repairs: a fallen wall first
+        if !panel {
+            CloseProfileIfOpen(R_CLOSE_PROFILE)      ; a player's, opened by a click near them: over the right walls
+            if WallMouseAway()
+                Sleep(WALL_MOUSE_WAIT)
+        }
         ; one capture for all the walls (several can break at once, user 14/12)
-        fresh := false, clicked := false
+        fresh := false, clicked := false, touched := false
         for w in stadiumWalls.Clone() {
             if (w.fails >= WALL_FIX_TRIES || !stadiumWalls.Length || wallCover.Has(w.key))
                 continue
@@ -3160,8 +3755,13 @@ StadiumWallTick(inPanel := false) {
             }
             fresh := true
             there := WallThere(stadiumWallGrid, w, false)
+            WallHurtLook(w)
+            if (w.HasOwnProp("noLine") && w.noLine && !w.HasOwnProp("learn"))
+                w.learn := { n: 0, seen: Map(), since: A_TickCount }      ; placed, its line not seen: a part of it can be?
+            if (there != -1 || w.HasOwnProp("lit") && w.lit.Length)
+                WallLearnLook(w)
             blind := false
-            if (!panel && WallBlindDue(w, there)) {
+            if (!panel && (WallBlindDue(w, there) || (there != 1 && WallHiddenDue(w)))) {
                 fresh := false                 ; the counter is read: another capture
                 if !(blind := StrLen(StrReplace(WallCountMask(), "0")) >= WALL_COUNT_MIN)
                     w.seenAt := A_TickCount      ; no wall left in hand
@@ -3235,27 +3835,30 @@ StadiumWallTick(inPanel := false) {
             }
             if (WallCardBuy() = "dim") {        ; not enough yen for it yet: not clicked, not a failed try
                 w.nextTry := A_TickCount + WALL_YEN_WAIT, w.unsureAt := 0
-                if !(w.HasOwnProp("noYen") && w.noYen)
+                if !(w.HasOwnProp("noYen") && w.noYen)      ; (no mine there yet: 20 of 237 were really down, 19-24/12)
                     w.noYen := true, WallLog("wall at " w.x "," w.y " to place again (life line " w.line "), not enough yen yet: waits")
                 continue
             }
             w.noYen := false
             WallLog(unsure ? "wall at " w.x "," w.y " can't be told (life line " w.line ", green " w.green "), clicked to check"
-                : blind ? "wall at " w.x "," w.y " not readable for " WALL_BLIND_EVERY // 1000 " s (a text over it), clicked to check"
-                : "wall at " w.x "," w.y " broken (life line " w.line "), placed again")
-            w.seenAt := A_TickCount, clicked := true
+                : blind ? "wall at " w.x "," w.y " not readable for " (w.HasOwnProp("noLine") && w.noLine ? WALL_HIDDEN_EVERY : WALL_BLIND_EVERY) // 1000 " s (hidden, or a text over it), clicked to check"
+                : "wall at " w.x "," w.y " broken (life line " w.line (w.HasOwnProp("mask") && w.mask ? " on " w.mask.Count " columns" : "") "), placed again")
+            w.seenAt := A_TickCount, clicked := true, touched := true
             if TryStadiumWall(stadiumWallGrid, w, WALL_REPAIR_SETTLE) {
                 w.broken := 0, w.fails := 0
                 if (w.stood && w.sure) {
                     WallConfirmed(w)
-                    WallLog("   it is standing: not clicked again before the next " Chr(34) "A wall has fallen!" Chr(34))
+                    if w.paid
+                        w.hurtLooks := 0
+                    WallLog(w.paid ? "   it was standing but hurt: repaired (" Chr(34) "Wall repaired!" Chr(34) ")"
+                        : "   it is standing: not clicked again before the next " Chr(34) "A wall has fallen!" Chr(34))
                 } else if w.stood {
                     w.stoods := Min((w.HasOwnProp("stoods") ? w.stoods : 0) + 1, WALL_STOOD_MAX)
                     rest := (unsure ? WALL_UNSURE_REST : WALL_STOOD_WAIT) * w.stoods
                     w.nextTry := A_TickCount + rest, w.unsureAt := 0
                     WallLog("   it was standing: not clicked again for " rest // 1000 " s")
                 } else {
-                    WallForget(w, true)
+                    WallForget(w, true), WallFell(w)
                     w.stoods := 0, w.unsureAt := 0, fixedNow++, wallFixedAt := A_TickCount, w.nextTry := A_TickCount + WALL_FIX_RETRY
                     WallLog("   placed" (closed ? " (unit panel closed for it)" : ""))
                     wallNextCheck := Min(wallNextCheck, A_TickCount + WALL_CONFIRM_MS)     ; the others are looked at again soon
@@ -3270,7 +3873,7 @@ StadiumWallTick(inPanel := false) {
                 wallFixShots++, WallLog("   capture: " shotPath)
             if wallCover.Has(w.key) {
                 w.fails := WALL_FIX_TRIES      ; against a rock: never placed again
-            } else if (w.HasOwnProp("why") && w.why = "game") {
+            } else if (w.HasOwnProp("why") && w.why = "game" && !w.HasOwnProp("stoodOnce")) {
                 ; "a wall there" at the start on a rock side, and no wall goes
                 ; there: its "life line" was the rock's green outline (same
                 ; green; 17/12 12:09: 5 useless repairs at 350,123). One try only.
@@ -3294,7 +3897,16 @@ StadiumWallTick(inPanel := false) {
         ; one whose life line is never seen (another wall skin)
         ; (several can fall at once: also after one was placed again)
         if (notice && stadiumWalls.Length)
-            FixUnseenWalls(fixedNow)
+            touched := true, FixUnseenWalls(fixedNow)
+        ; no wall to place again: the hurt ones (the unit panel covers the wall card: at
+        ; the next look without it)
+        if (!panel && !touched && RepairHurtWalls())
+            touched := true
+        ; the walls are all looked at: a mine behind the one that needs it the most
+        if (!panel && MineWeakWalls())
+            touched := true
+        if touched                             ; the wall clicked last is under the mouse: white, it would read as broken
+            WallMouseAway()
     } finally {
         wallBusy := false
     }
@@ -3304,7 +3916,7 @@ StadiumWallTick(inPanel := false) {
 ; A wall read "can't tell" (or as a wall, but with no green at all) for a
 ; while: true when it is time to click it to know
 UnsureWallDue(w, there, alert := false) {
-    weak := w.green < WALL_GREEN_MIN
+    weak := w.green < WALL_GREEN_MIN && w.life < WALL_LIFE_RED     ; (yellow or orange: hurt, but standing)
     if (there = 1 && (!weak || w.line >= WALL_RED_WHOLE)) {
         w.unsureAt := 0
         return false
@@ -3329,6 +3941,117 @@ WallBlindDue(w, there) {
     return w.line = -1 && !w.vertical && A_TickCount - w.seenAt >= WALL_BLIND_EVERY && A_TickCount >= w.nextTry
 }
 
+; The part of a wall's whole line that is lit (not only of what can be seen of it)
+WallWholeLine(w) => w.HasOwnProp("raw") && w.raw < w.line ? w.raw : w.line
+
+; A look at a wall's colour (e.life, WallLineLife): how many say in a row that it is hurt, and
+; how fast it loses its life (w.hurtSpeed, per ms)
+WallHurtLook(w) {
+    if !w.HasOwnProp("hurtLooks")
+        w.hurtLooks := 0, w.hurtAt := 0, w.hurtLife := 1, w.hurtSpeed := 0
+    if (w.hurtLooks && A_TickCount - w.hurtAt > WALL_HURT_KEEP)
+        w.hurtLooks := 0
+    if (w.life < 0 || !wallVoteGone)         ; can't be told this time
+        return
+    if (w.life > WALL_HURT_PART) {
+        w.hurtLooks := 0
+        return
+    }
+    ; red: the enemies' bars are too (lying ones). A wall gets there by yellow and orange, or its line is red from end to end
+    if (w.life < WALL_LIFE_RED && !w.hurtLooks && w.hurtPart < (w.vertical ? 0.7 : 0.9))
+        return
+    if (w.hurtLooks && A_TickCount - w.hurtAt < WALL_HURT_APART)
+        return
+    if !w.hurtLooks
+        w.hurtFrom := [w.life, A_TickCount], w.hurtSpeed := 0
+    else {
+        if (w.hurtAt - w.hurtFrom[2] >= 2000)        ; its speed over the last 2 to 4 s, not from two looks too close
+            w.hurtFrom := [w.hurtLife, w.hurtAt]
+        since := A_TickCount - w.hurtFrom[2]
+        w.hurtSpeed := since >= 500 ? (w.hurtFrom[1] - w.life) / since : 0
+    }
+    w.hurtLooks++, w.hurtAt := A_TickCount, w.hurtLife := w.life
+}
+
+; That wall is about to break: repaired now
+WallHurtDue(w) {
+    if (!w.HasOwnProp("hurtLooks") || w.hurtLooks < WALL_HURT_LOOKS || A_TickCount - w.hurtAt > WALL_HURT_KEEP)
+        return false
+    if (wallCover.Has(w.key) || w.fails >= WALL_FIX_TRIES || A_TickCount < w.nextTry
+        || (w.HasOwnProp("hurtNext") && A_TickCount < w.hurtNext))
+        return false
+    return w.hurtLife <= Max(WALL_HURT_LIFE, w.hurtSpeed * WALL_HURT_AHEAD)
+}
+
+; What that wall would be repaired with now: "hand", a price in yen, "" (not now). none: nothing
+; to pay any wall with
+WallRepairPay(w, &none) {
+    none := false, buy := WallCardBuy()
+    if (buy = "") {                          ; "Lv." and a number seen (else the card is covered)
+        none := !(WallCardLevel() && StrLen(StrReplace(WallCountMask(), "0")) >= WALL_COUNT_MIN)
+        return none ? "" : "hand"
+    }
+    if (none := buy = "dim")
+        return ""
+    price := WallPrice()
+    if (w.hurtLife <= Max(WALL_END_LIFE, w.hurtSpeed * WALL_END_AHEAD))
+        return price || "?"
+    ; (missing walls are bought first: each wall bought makes the next one dearer)
+    return !wallToBuy.Length && price && YenSeen() >= price * WALL_YEN_TIMES ? price : ""
+}
+
+; Hurt walls given their life back before they break, the most hurt first. Returns true when one was clicked.
+RepairHurtWalls() {
+    global wallHurtNext, wallNextCheck
+    if (!WALL_HURT_ON || A_TickCount < wallHurtNext || !wallVoteGone || wallLater.Length)
+        return false
+    list := [], clicked := 0
+    for w in stadiumWalls {
+        if !WallHurtDue(w)
+            continue
+        at := 1
+        while (at <= list.Length && list[at].hurtLife <= w.hurtLife)
+            at++
+        list.InsertAt(at, w)
+    }
+    for w in list {
+        if (clicked >= WALL_HURT_MAX || UnitClickDueWithin(WALL_FIX_MARGIN))      ; (another wall may break meanwhile)
+            break
+        if ((pay := WallRepairPay(w, &none)) = "") {
+            if !none
+                continue
+            wallHurtNext := A_TickCount + WALL_HURT_WAIT
+            break
+        }
+        if (!clicked && StadiumEndScreen()) {
+            ForgetStadiumWalls()
+            break
+        }
+        WallLog("wall at " w.x "," w.y " hurt (about " Round(w.hurtLife * 100) " % of its life left): repaired before it breaks ("
+            (pay = "hand" ? "a wall in hand, no yen" : pay " yen") ")")
+        clicked++, w.hurtLooks := 0, w.seenAt := A_TickCount
+        done := TryStadiumWall(stadiumWallGrid, w, WALL_REPAIR_SETTLE)
+        wallNextCheck := Min(wallNextCheck, A_TickCount + WALL_CONFIRM_MS)
+        if (done && (w.paid || !w.stood)) {      ; the text, or the counter that went down (repaired, or fallen meanwhile and placed again)
+            WallForget(w, true)
+            w.broken := 0, w.fails := 0, w.stoods := 0, w.unsureAt := 0, w.hurtWrong := 0, w.nextTry := A_TickCount + WALL_FIX_RETRY
+            w.hurtNext := w.paid ? 0 : A_TickCount + WALL_HURT_REST
+            if !w.paid
+                WallFell(w)
+            WallLog(w.paid ? "   repaired" : "   placed")
+        } else if (done && w.said && w.sure) {
+            w.hurtWrong := Min((w.HasOwnProp("hurtWrong") ? w.hurtWrong : 0) + 1, 4), wait := WALL_HURT_WRONG * 2 ** (w.hurtWrong - 1)
+            w.hurtNext := A_TickCount + wait
+            WallConfirmed(w)
+            WallLog("   it was whole (that colour was not its own): not tried again for " Round(wait / 1000) " s")
+        } else {
+            w.hurtNext := A_TickCount + WALL_HURT_REST
+            WallLog("   no answer from the game: not tried again for " WALL_HURT_REST // 1000 " s")
+        }
+    }
+    return clicked > 0
+}
+
 ; "A wall has fallen!" and no wall seen broken: the walls placed with no
 ; life line seen (gold, diamond, plain... skins: user 17/12, "fais-le sans
 ; regarder la couleur") are clicked again in turn. A wall still standing
@@ -3348,7 +4071,7 @@ FixUnseenWalls(found := 0) {
         count := WallCountMask()
         if TryStadiumWall(stadiumWallGrid, w, WALL_REPAIR_SETTLE) {
             if (WallCountChange(count) = 1) {
-                WallForget(w, true)
+                WallForget(w, true), WallFell(w)
                 w.broken := 0, w.nextTry := A_TickCount + WALL_FIX_RETRY, found++
                 WallLog("   yes: placed again (the wall counter went down)")
                 continue
@@ -3367,14 +4090,16 @@ FixUnseenWalls(found := 0) {
             continue
         if (w.HasOwnProp("hidden") && w.hidden && !(w.HasOwnProp("lineSeen") && w.lineSeen) && !(w.HasOwnProp("line") && w.line = -1))
             continue
-        if (w.HasOwnProp("line") && w.line < (found ? WALL_LINE_ON : WALL_WEAK_LINE))      ; one found: only those not read as standing
+        ; one found: only those not read as standing. None: the whole line counts,
+        ; not only the part that can be seen (it could be something else's green)
+        if (w.HasOwnProp("line") && (found ? w.line < WALL_LINE_ON : WallWholeLine(w) < WALL_WEAK_LINE))
             weak.Push(w)
     }
     loop weak.Length - 1 {                     ; weakest first
         i := A_Index
         loop weak.Length - i {
             j := A_Index
-            if (weak[j].line > weak[j + 1].line)
+            if (WallWholeLine(weak[j]) > WallWholeLine(weak[j + 1]))
                 tmp := weak[j], weak[j] := weak[j + 1], weak[j + 1] := tmp
         }
     }
@@ -3382,16 +4107,18 @@ FixUnseenWalls(found := 0) {
         if (A_Index > WALL_WEAK_TRIES || UnitClickDueWithin(WALL_FIX_MARGIN) || !stadiumWalls.Length)
             break
         if (found && w.line >= WALL_LINE_ON)
-            break
-        tried++
-        WallLog("wall at " w.x "," w.y " (life line read " w.line ") clicked again: was it the fallen one?")
+            continue
+        tried++, fooled := w.HasOwnProp("mask") && w.mask && w.line >= WALL_LINE_ON
+        WallLog("wall at " w.x "," w.y " (life line read " w.line (WallWholeLine(w) < w.line ? ", " w.raw " of the whole line" : "") ") clicked again: was it the fallen one?")
         if TryStadiumWall(stadiumWallGrid, w, WALL_REPAIR_SETTLE) {
             if w.stood {
                 if w.sure
                     WallConfirmed(w)
                 continue
             }
-            WallForget(w, true)
+            if fooled                        ; read as standing on its columns: they were something else's green
+                w.mask := 0, w.badMask := true
+            WallForget(w, true), WallFell(w)
             w.broken := 0, w.fails := 0, w.nextTry := A_TickCount + WALL_FIX_RETRY, found++
             WallLog("   yes: placed again")
         }
@@ -3429,7 +4156,7 @@ PlaceLaterWalls() {
     for e in wallLater {
         if buy {                               ; no wall left in hand: bought once the units are placed
             if (WALL_BUY_ON && !SideOfAny(wallToBuy, e.key))
-                WallLog("side " e.key " still open, no wall left in hand: bought at " WALL_BUY_PRICE " during the match")
+                WallLog("side " e.key " still open, no wall left in hand: bought at " WALL_BUY_PRICE " yen during the match")
                     , e.why := "buy", e.buyTries := 0, wallToBuy.Push(e)
             continue
         }
@@ -3531,6 +4258,7 @@ NoDefenseThere(x, y) => InWallUi(x, y) || OnMatchButton(x, y)
 
 ; Every wall / defense click: the last check before it. false: not clicked
 PlaceClick(x, y) {
+    global defenseKeyAt := A_TickCount        ; the game answers to the key and to the click (CheckInfinitePlacement)
     if OnMatchButton(x, y) {
         WallLog("   " x "," y " is under a game button: not clicked")
         return false
@@ -4085,14 +4813,17 @@ BrickCount(g, e, shot := true) {
 ; outside (top -16, bottom +4). Looked for WALL_LINE_SEARCH px around that
 ; place (the grid read may be a few px off), 3 px thick. Returns the best part
 ; (0..1) of the side's length with a line pixel, -1 if under the unit bar.
+; e.mask (WallLearnLook): only these columns count; e.raw: the same for the
+; whole line, e.lit: its green columns, e.cols: how many columns it has.
+; e.life, e.hurtPart: the wall's life left by its colour (WallLineLife).
 WallLineCover(g, e, shot := true) {
     ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y
     v := e.vertical, dir := v ? (e.x >= g.cx ? 1 : -1) : 0
     half := (v ? g.ch : g.cw) // 2 - 8, R := WALL_LINE_SEARCH
     y0 := v ? 0 : e.y + Round(15.5 - 0.031 * (e.y - g.cy))
     if shot {
-        x1 := v ? e.x - 30 : e.x - half, x2 := v ? e.x + 30 : e.x + half
-        y1 := v ? e.y - half : y0 - R - 1, y2 := v ? e.y + half : y0 + R + 1
+        x1 := v ? e.x - 42 : e.x - half, x2 := v ? e.x + 42 : e.x + half      ; (+ 4 px each side: GreenUnderGlow)
+        y1 := v ? e.y - half : y0 - R - 6, y2 := v ? e.y + half : y0 + R + 6
         ft.ScreenShot(Max(x1, 0) + sx, Max(y1, 0) + sy, Min(x2, 799) + sx, Min(y2, 599) + sy)
     }
     ; a top side: under the game's texts (WALL_TEXT_ZONE)
@@ -4104,31 +4835,128 @@ WallLineCover(g, e, shot := true) {
             py := e.y + t, base := e.x + dir * Round(-6 + 0.075 * (py - g.cy))
         else
             px := e.x + t, base := y0
-        t += 2
+        place := t, t += 2
         if (v ? InZones(WALL_LINE_SKIP, base, py) : InZones(WALL_LINE_SKIP, px, base))
             continue
-        f := [], gr := [], covered := false
+        f := [], gr := [], colors := [], covered := false
         loop 2 * R + 3 {                         ; offsets -R-1 .. R+1
             o := A_Index - R - 2
             x := v ? base + dir * o : px, y := v ? py : base + o
             c := (x >= 0 && x <= 799 && y >= 0 && y <= 599) ? ft.GetColor(x + sx, y + sy, 0) : 0
-            gr.Push(IsLifeLineGreen(c))
+            green := IsLifeLineGreen(c) || (((c >> 8) & 0xFF) >= 110 && GreenUnderGlow(ft, x + sx, y + sy, c, v))
+            gr.Push(green), colors.Push(!v && y >= WALL_YEN_TOP ? 0 : c)
             if under {
-                f.Push(IsLifeLineGreen(c))
+                f.Push(green)
                 covered := covered || IsRedText(c)
             } else
-                f.Push(IsLifeLine(c))
+                f.Push(green || IsLifeLine(c))
         }
-        cols.Push({ f: f, g: gr, covered: covered })
+        cols.Push({ at: place, f: f, g: gr, c: colors, covered: covered })
     }
-    ; under a text: a column with red / orange in it, or next to one (the
-    ; letters' black edge), can't be read: left out, unless green is seen
+    whole := WallLineHits(cols), least := under ? WALL_TEXT_READ_MIN : 6
+    e.green := 0, e.cols := cols.Length, e.lit := []
+    e.raw := whole.total < least ? -1 : Round(whole.best / whole.total, 2)
+    for col in cols
+        if (col.g[whole.at] || col.g[whole.at + 1] || col.g[whole.at + 2])
+            e.lit.Push(col.at)
+    mask := e.HasOwnProp("mask") ? e.mask : 0
+    if mask
+        whole := WallLineHits(cols, mask), least := WALL_LEARN_READ
+    n := 0                                   ; its green columns (not hurt; the enemies' bars are red)
+    for col in cols
+        if (!mask || mask.Has(col.at))
+            n += col.g[whole.at] || col.g[whole.at + 1] || col.g[whole.at + 2]
+    if (whole.total >= least)
+        e.green := Round(n / whole.total, 2)
+    WallLineLife(e, cols, mask, whole.at, under || whole.best < whole.total * WALL_LINE_ON)
+    return whole.total < least ? -1 : Round(whole.best / whole.total, 2)
+}
+
+; The life left (0 to 1) told by a pixel of a wall's line, -1 when it is not one. Green (full),
+; yellow (half) and red (nothing left) are mixed as light is, not as the numbers are: FFFF00 =
+; 50 %, 92FF00 = 85 %, FFE100 = 38 % (checked on the small life bar the game draws in the middle
+; of the walls, 12 walls of the captures of 14-23/12/2026)
+LineLife(c) {
+    r := (c >> 16) & 0xFF, gr := (c >> 8) & 0xFF
+    if ((c & 0xFF) > 45 || Max(r, gr) < 235)
+        return -1
+    return r > gr ? 0.5 * (gr / r) ** 2.2 : 1 - 0.5 * (r / gr) ** 2.2
+}
+
+; e.life: the life left that the colour of a wall's line tells, -1 when it can't be told. A hurt
+; wall: one and the same colour along a thin line, on most of its columns (a text, an effect, the
+; enemies' bars are not that), and its green nowhere. e.hurtPart: the part of the columns with it; they
+; are added to e.lit (they can be seen: WallLearnLook). all: looked for at every place around
+; the line's, not at "at" only (under the texts only green counts for the line).
+WallLineLife(e, cols, mask, at, all) {
+    e.life := -1, e.hurtPart := 0
+    if (e.green >= 0.5) {
+        e.life := 1
+        return
+    }
+    n := 0, green := 0
+    for col in cols {
+        col.l := []
+        for c in col.c
+            col.l.Push(LineLife(c))
+        if (mask && !mask.Has(col.at))
+            continue
+        n++
+        for lit in col.g {
+            if lit {
+                green++
+                break
+            }
+        }
+    }
+    if (n < WALL_LEARN_READ)
+        return
+    ; that column's life with the line at this place (3 px thick), 4 px away on both sides it is not there
+    Life(col, place) {
+        for i in [place + 1, place, place + 2]
+            if (col.l[i] >= 0 && (i < 5 || col.l[i - 4] < 0) && (i + 4 > col.l.Length || col.l[i + 4] < 0))
+                return col.l[i]
+        return -1
+    }
+    best := [], where := at
+    loop all ? 2 * WALL_LINE_SEARCH + 1 : 1 {
+        place := all ? A_Index : at, lives := []
+        for col in cols
+            if ((!mask || mask.Has(col.at)) && (one := Life(col, place)) >= 0) {
+                i := lives.Length + 1                ; in order
+                while (i > 1 && lives[i - 1] > one)
+                    i--
+                lives.InsertAt(i, one)
+            }
+        if (lives.Length > best.Length)
+            best := lives, where := place
+    }
+    if !best.Length
+        return
+    middle := best[(best.Length + 1) // 2], same := 0
+    for one in best
+        same += Abs(one - middle) <= WALL_LIFE_SAME
+    if (same < WALL_LEARN_READ || same < n * (all ? 0.7 : 0.5) || (middle <= 0.9 && green >= n * 0.3))
+        return
+    e.life := middle, e.hurtPart := Round(same / n, 2)
+    for col in cols
+        if (!(col.g[where] || col.g[where + 1] || col.g[where + 2]) && Abs(Life(col, where) - middle) <= WALL_LIFE_SAME)
+            e.lit.Push(col.at)
+}
+
+; Of these columns (of the mask's only, when there is one): how many can be
+; read, and the place (offset) where the most of them are lit.
+; Under a text: a column with red / orange in it, or next to one (the letters'
+; black edge), can't be read: left out, unless green is seen
+WallLineHits(cols, mask := 0) {
     hits := [], total := 0
-    loop 2 * R + 1
+    loop 2 * WALL_LINE_SEARCH + 1
         hits.Push(0)
     for k, col in cols {
+        if (mask && !mask.Has(col.at))
+            continue
         lit := false
-        loop 2 * R + 1 {
+        loop hits.Length {
             i := A_Index + 1
             if (col.f[i - 1] || col.f[i] || col.f[i + 1])
                 hits[A_Index]++, lit := true
@@ -4136,18 +4964,11 @@ WallLineCover(g, e, shot := true) {
         if (lit || !(col.covered || (k > 1 && cols[k - 1].covered) || (k < cols.Length && cols[k + 1].covered)))
             total++
     }
-    e.green := 0
-    if (total < (under ? WALL_TEXT_READ_MIN : 6))
-        return -1
-    best := 0, at := 1
+    best := 0, place := 1
     for i, h in hits
         if (h > best)
-            best := h, at := i
-    n := 0                                   ; its green columns (a wall's HP left; the enemies' bars are red)
-    for col in cols
-        n += col.g[at] || col.g[at + 1] || col.g[at + 2]
-    e.green := Round(n / total, 2)
-    return Round(best / total, 2)
+            best := h, place := i
+    return { total: total, best: best, at: place }
 }
 
 ; Green, yellow / orange or red, bright (the walls' life line; not the white
@@ -4170,10 +4991,28 @@ IsLifeLineGreen(c) {
     return gg >= 190 && r <= 140 && b <= 30
 }
 
+; The same green with the light of an attack on it (blue, pink, white: 00FF41, 31FF8B, B1FF79;
+; 23/12/2026: a whole line read 8 %, the wall called broken again and again). Still much
+; greener than red or blue, and thin: dark 4 px away on both sides (a text or an effect is not).
+GreenUnderGlow(ft, x, y, c, v) {
+    g := (c >> 8) & 0xFF
+    if (g - ((c >> 16) & 0xFF) < 50 || g - (c & 0xFF) < 50)
+        return false
+    a := (ft.GetColor(v ? x - 4 : x, v ? y : y - 4, 0) >> 8) & 0xFF
+    b := (ft.GetColor(v ? x + 4 : x, v ? y : y + 4, 0) >> 8) & 0xFF
+    return g - a >= 40 && g - b >= 40
+}
+
 ; A wall on this side? 1 yes, 0 no, -1 can't tell (the line is half there:
 ; a text over it, or under the unit bar): then the bricks tell.
 WallThere(g, e, shot := true) {
     c := WallLineCover(g, e, shot)
+    ; hurt (yellow, orange), under a text or of a colour the line is not looked for: it stands
+    if (c < WALL_LINE_ON && wallVoteGone && e.life >= WALL_LIFE_RED && e.hurtPart >= WALL_LINE_ON) {
+        c := e.hurtPart
+        if (!e.HasOwnProp("mask") || !e.mask)
+            e.raw := c
+    }
     e.line := c
     return c >= WALL_LINE_ON ? 1 : (c >= 0 && c < WALL_LINE_OFF) ? 0 : -1
 }
