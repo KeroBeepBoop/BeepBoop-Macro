@@ -43,6 +43,28 @@ SessionText(session, what) {
     return said
 }
 
+; Numbers of the sessions where Roblox is open, as the keys of a Map
+RobloxSessions() {
+    found := Map()
+    for , session in RobloxProcesses()
+        found[session] := true
+    return found
+}
+
+; Every Roblox of the PC, of all accounts: process number -> session
+RobloxProcesses() {
+    found := Map(), list := 0, count := 0
+    if !DllCall("Wtsapi32\WTSEnumerateProcessesW", "Ptr", 0, "UInt", 0, "UInt", 1, "Ptr*", &list, "UInt*", &count)
+        return found
+    loop count {
+        at := list + (A_Index - 1) * 24, name := NumGet(at, 8, "Ptr")          ; WTS_PROCESS_INFO: session, process, name, account
+        if (name && StrGet(name, "UTF-16") = "RobloxPlayerBeta.exe")
+            found[NumGet(at, 4, "UInt")] := NumGet(at, 0, "UInt")
+    }
+    DllCall("Wtsapi32\WTSFreeMemory", "Ptr", list)
+    return found
+}
+
 ; What to tell the user, "" = nothing seen. failed: the connection was just refused.
 ; Windows keeps one door per user and gives the same again: asking first does not
 ; disturb the connection. Asked first only with an add-on: without one, the

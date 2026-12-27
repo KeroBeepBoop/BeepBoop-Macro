@@ -405,6 +405,7 @@ global wallNoticeNext  := 0
 global wallNoticeShots := 0
 global WALL_NOTICE_EVERY := 350        ; ms between two looks for the yellow "wall broken" text
 global WALL_NOTICE_ZONE  := [100, 380, 700, 520]   ; client: where "A wall has fallen!" is looked for (seen at 169-324 x 461-478)
+global WALL_NOTICE_TOL   := 0.15
 global WALL_NOTICE_HOLD  := 4000      ; ms the same text is not counted again once seen
 global WALL_NOTICE_MIN   := 40         ; yellow pixels read (1 in 4) to call it a text
 global stadiumCore     := 0            ; [x, y] of the circle (disk center) seen at the start of the match
@@ -1872,7 +1873,7 @@ PlaceStadiumGummies(g, wayIn, openAt, paths := 0) {
         n++, tried.Push([s.x, s.y])
         what := "   gummy ball at " s.x "," s.y " " (s.vertical ? "up-down" : "left-right") ", " Round(s.len) " px between two walls"
         HoverPoint(s.x, s.y)
-        Sleep(80)
+        PictureWait(80)
         ground := GummyColors(s.x, s.y), before := WallCountMask(R_GUMMY_COUNT)
         SendGameKey(STADIUM_GUMMY_KEY)
         Sleep(WALL_QUICK_KEY_WAIT)
@@ -1889,7 +1890,7 @@ PlaceStadiumGummies(g, wayIn, openAt, paths := 0) {
         PlaceClick(s.x, s.y)
         Sleep(WALL_QUICK_CLICK_WAIT)
         SendGameKey("q")
-        Sleep(WALL_QUICK_CLICK_WAIT + WALL_COUNT_WAIT)
+        PictureWait(WALL_QUICK_CLICK_WAIT + WALL_COUNT_WAIT)
         ok := WallCountChange(before, R_GUMMY_COUNT)
         WallLog(what " (" how ", " (square = "" ? "square not read" : square " square") ")" (ok = 0 ? ": refused" : ""))
         if (ok != 0)
@@ -2111,7 +2112,7 @@ PlaceCannon(x, yIn, dir, wallY, &how, gapFrom := 0) {
     y := IsObject(yIn) ? %yIn% : yIn
     before := WallCountMask(R_CANNON_COUNT)
     HoverPoint(x, y)
-    Sleep(60)
+    PictureWait(60)
     empty := CannonLook(x, y), ground := CannonZone(x, y)
     SendGameKey(STADIUM_CANNON_KEY)
     Sleep(WALL_QUICK_KEY_WAIT)
@@ -2123,7 +2124,7 @@ PlaceCannon(x, yIn, dir, wallY, &how, gapFrom := 0) {
             if (gap < gapFrom)
                 continue
             HoverPoint(x, wallY - gap)
-            Sleep(90)
+            PictureWait(90)
             square := GummySquare(x, wallY - gap)
             if (square != "red") {             ; not read (a text over it): clicked, the counter tells
                 y := wallY - gap, how .= ", " gap " px from the wall, " (square = "" ? "square not read" : square " square")
@@ -2137,7 +2138,7 @@ PlaceCannon(x, yIn, dir, wallY, &how, gapFrom := 0) {
     PlaceClick(x, y)
     Sleep(WALL_QUICK_CLICK_WAIT)
     SendGameKey("q")
-    Sleep(WALL_QUICK_CLICK_WAIT + WALL_COUNT_WAIT)
+    PictureWait(WALL_QUICK_CLICK_WAIT + WALL_COUNT_WAIT)
     return WallCountChange(before, R_CANNON_COUNT)
 }
 ; Turns the cannon held at the mouse until it looks to dir. Returns what was
@@ -2642,7 +2643,7 @@ PlaceMine(points, &at, &square) {
     for point in points {
         at := point
         HoverPoint(at[1], at[2])
-        Sleep(70)
+        PictureWait(70)
         if ((square := GummySquare(at[1], at[2])) != "red")
             break
     }
@@ -2656,7 +2657,7 @@ PlaceMine(points, &at, &square) {
     Sleep(WALL_QUICK_CLICK_WAIT)
     if (square = "red")
         return 0
-    Sleep(WALL_COUNT_WAIT)
+    PictureWait(WALL_COUNT_WAIT)
     if (placed := WallCountChange(before, R_MINE_COUNT))
         defenseSpots.Push(at)                 ; no unit on it
     return placed
@@ -2883,7 +2884,7 @@ PlaceOneStatue(s, where, waitMs := 0) {
     PlaceClick(s[1], s[2])
     Sleep(WALL_QUICK_CLICK_WAIT)
     SendGameKey("q")
-    Sleep(WALL_QUICK_CLICK_WAIT)
+    PictureWait(WALL_QUICK_CLICK_WAIT)
     start := A_TickCount
     loop {
         if (had && !DefenseLeft(R_STATUE_COUNT)) {     ; the card at "0/N" (read twice)
@@ -3387,7 +3388,7 @@ QuickWall(e, st) {
     Sleep(WALL_QUICK_CLICK_WAIT)
     if (CoverMessages() > before)
         WallIsCover(e)
-    Sleep(WALL_COUNT_WAIT)
+    PictureWait(WALL_COUNT_WAIT)
     e.counted := WallCountChange(count)
 }
 
@@ -4010,7 +4011,7 @@ TryStadiumWall(g, e, settle := WALL_SETTLE_MS) {
     SendGameKey("q")
     Sleep(50)
     SendGameKey("q")
-    Sleep(WALL_COUNT_WAIT)                    ; the card no longer selected: its counter can be read
+    PictureWait(WALL_COUNT_WAIT)                    ; the card no longer selected: its counter can be read
     start := A_TickCount
     loop {
         ; refused against a rock: no wall, whatever the life line seems to say
@@ -4284,7 +4285,7 @@ StadiumWallTick(inPanel := false) {
         if !panel {
             CloseProfileIfOpen(R_CLOSE_PROFILE)      ; a player's, opened by a click near them: over the right walls
             if WallMouseAway()
-                Sleep(WALL_MOUSE_WAIT)
+                PictureWait(WALL_MOUSE_WAIT)
         }
         ; one capture for all the walls (several can break at once, user 14/12)
         fresh := false, clicked := false, touched := false
@@ -4686,9 +4687,18 @@ VoteBoxSeen() {
 }
 
 ; "A wall has fallen!" on screen (the game's text when a wall breaks). 1 / 0
+; Looked for 3 times a second (26/12/2026): first the points of its yellow are counted, 10
+; times quicker. Fewer in the zone than the text must have, all those that may be missing
+; taken off (712 of its 837) = it is not there: so 9 times out of 10.
 WallNoticeSeen() {
-    z := WALL_NOTICE_ZONE, sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y
-    return FindText(&fx, &fy, z[1] + sx, z[2] + sy, z[3] + sx, z[4] + sy, 0.15, 0.15, WallFallenText, 1, 0) ? 1 : 0
+    static need := ColorNeeded(WallFallenText, WALL_NOTICE_TOL)
+    z := WALL_NOTICE_ZONE, x1 := z[1] + SCREEN_TO_CLIENT_X, y1 := z[2] + SCREEN_TO_CLIENT_Y, x2 := z[3] + SCREEN_TO_CLIENT_X, y2 := z[4] + SCREEN_TO_CLIENT_Y
+    if need.points {
+        FindText().ScreenShot(x1, y1, x2, y2)
+        if (CountColor(need.color, x1, y1, x2, y2, need.points) < need.points)
+            return 0
+    }
+    return FindText(&fx, &fy, x1, y1, x2, y2, WALL_NOTICE_TOL, WALL_NOTICE_TOL, WallFallenText, need.points ? 0 : 1, 0) ? 1 : 0
 }
 
 ; A Buffer cast or a Rukia ON click is due within ms

@@ -33,7 +33,8 @@ global GRIFFIN_FOOD      := [0.2, 0.7]         ; part of his range: the Buffers 
 global GRIFFIN_FOOD_TRY  := 12                 ; spots tried for one of them
 global GRIFFIN_MEALS_MAX := 30                 ; meals in a match (the big Buffers: 4 or 5 are enough)
 global GRIFFIN_COOLDOWN  := 5500               ; ms between two Sacrifices
-global GRIFFIN_EAT_TRIES := 3                  ; clicks on Sacrifice for one meal
+global GRIFFIN_EAT_TRIES := 3                  ; clicks on Sacrifice for one meal...
+global GRIFFIN_ROUNDS    := 6                  ; ...as many times, GRIFFIN_LATER apart, before giving up (26/12/2026: given up after 3 clicks, 3 matches of 25)
 global GRIFFIN_CLICK_ROOM := 8000              ; ms: not with a Buffer / Rukia click due this soon
 global GRIFFIN_LATER     := 30000              ; ms before the next try when something was in the way...
 global GRIFFIN_FULL      := 60000              ; ...when no Buffer can be placed (6 on the map)
@@ -50,7 +51,7 @@ global GRIFFIN_MORE      := 10000              ; ...and this much more each time
 ; vanished before their meal, look: he ate enough and was not looked at since, blind: the price of a meal is not known, next: time of the next try, done: reborn, or given up
 global griffin := NoGriffin()
 
-NoGriffin() => { slot: 0, home: [0, 0], at: 0, unit: 0, reach: 0, read: false, spent: 0, need: GRIFFIN_NEED, full: 0, own: false, refused: [], turn: false, food: 0, meal: 0, meals: 0, lost: 0, look: false, blind: false, next: 0, done: false, told: Map(), shots: 0 }
+NoGriffin() => { slot: 0, home: [0, 0], at: 0, unit: 0, reach: 0, read: false, spent: 0, need: GRIFFIN_NEED, full: 0, own: false, refused: [], turn: false, food: 0, meal: 0, meals: 0, lost: 0, look: false, blind: false, rounds: 0, next: 0, done: false, told: Map(), shots: 0 }
 
 ResetGriffin() {
     global griffin := NoGriffin()
@@ -568,20 +569,24 @@ Sacrifice(food) {
         GriffinReadRange()
         if IsObject(UnitInHisRange())            ; the range just read is bigger than the one supposed
             return 1
-        if !WaitUntil(AbilityKeySeen, 1000, 50) {
+        ; drawn smaller: some time to be ready again, then pressed as it is
+        if !(WaitUntil(AbilityKeySeen, 1000, 50) || (AbilityKeySmall() && (WaitUntil(AbilityKeySeen, GRIFFIN_COOLDOWN, 100) || UpgradeTabOpened()))) {
             GriffinShot("NoButton")
             CloseOpenPanel()
             SleepWithBufferTick(GRIFFIN_COOLDOWN)
             continue
         }
         GriffinShot("Before")
-        ClickPoint(SkyArkPt())
+        if (A_Index = 2)                         ; the click did nothing: the key of the button
+            SendGameKey("e")
+        else
+            ClickPoint(SkyArkPt())
         SleepWithBufferTick(500)
         GriffinShot("After")                     ; the game writes his percentage
         SleepWithBufferTick(1000)
         CloseOpenPanel()
         if !StillThere(food) {
-            ForgetEverywhere(food), griffin.food := 0, griffin.meals++, griffin.spent += food.paid
+            ForgetEverywhere(food), griffin.food := 0, griffin.meals++, griffin.spent += food.paid, griffin.rounds := 0
             griffin.blind := griffin.blind || !food.paid
             griffin.look := griffin.blind || griffin.spent >= griffin.need      ; (before 100,000 yen he can't be reborn: user 26/12/2026)
             AddToLog("Griffin: Buffer " griffin.meals " eaten" (food.paid ? ", " food.paid " yen (" griffin.spent " in all)" : ""))
@@ -590,7 +595,12 @@ Sacrifice(food) {
         AddToLog("Griffin: the Buffer is still there after Sacrifice")
         SleepWithBufferTick(GRIFFIN_COOLDOWN)
     }
-    GriffinStop("Sacrifice did nothing " GRIFFIN_EAT_TRIES " times, no more Buffers for him")
+    GriffinShot("NotEaten")
+    if (++griffin.rounds < GRIFFIN_ROUNDS) {
+        AddToLog("Griffin: Sacrifice did nothing " GRIFFIN_EAT_TRIES " times, tried again in " GRIFFIN_LATER // 1000 " s")
+        return GRIFFIN_LATER
+    }
+    GriffinStop("Sacrifice did nothing " GRIFFIN_ROUNDS * GRIFFIN_EAT_TRIES " times, no more Buffers for him")
     return 0
 }
 
@@ -606,7 +616,7 @@ GriffinReborn() {
         loop 2 {
             Sleep(400)
             signs := !UpgradeTabOpened() ? "" : PanelNameIs(griffin.slot, PanelNameProfile()) = 0 ? "another name"
-                : WaitUntil(AbilityKeySeen, 5000, 100) || !UpgradeTabOpened() ? "" : "no Sacrifice button"
+                : WaitUntil(AbilityKeySeen, 5000, 100) || AbilityKeySmall() || !UpgradeTabOpened() ? "" : "no Sacrifice button"
             seen += signs != ""
         }
         GriffinShot(seen = 2 ? "Reborn" : "Fed")

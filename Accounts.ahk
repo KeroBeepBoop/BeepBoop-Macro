@@ -58,6 +58,7 @@ global ui := { win: 0, logoColor: LOGO_COLORS[Random(1, LOGO_COLORS.Length)] }  
 global panel := { p: 0, rows: [], memory: 0, link: 0, remote: 0 }
 global remote := { state: { kind: "ok", short: "", why: "" }, key: "ok|", next: "", busy: "" }     ; can several desktops be open here (RemoteDesktop.ahk)
 global covered := { film: 0, hwnd: 0, place: "" }                 ; film over a window of Windows (ShowUnderFilm)
+global REMOTE_LOOK_MS := 10000                                  ; Remote Desktop is looked at this often while all is well
 global accounts := [], startQueue := []
 
 SetWorkingDir(A_ScriptDir)
@@ -72,8 +73,15 @@ accounts := ReadAccounts()
 KnowTheirMacros()
 LookAtRemote(true)
 BuildPanel()
-SetTimer(() => (LookAtRemote(), CloseRested(), GiveRoblox(), RefreshPanel(), OpenAgainIfUpdated()), 2000)
+SetTimer(LookAtAll, 2000)
 InitUpdate({ found: ShowNewVersion, playing: (*) => false, again: (*) => newVersion.seen := "" })      ; again: OpenAgainIfUpdated
+
+; Every 2 s. The list of the desktops that are open: asked once for all
+LookAtAll() {
+    LookAtRemote(), CloseRested()
+    sessions := WindowsSessions()
+    GiveRoblox(sessions), RefreshPanel(sessions), OpenAgainIfUpdated()
+}
 
 ; ==============================================================================
 ; The window
@@ -241,10 +249,10 @@ Guarded(what, fn) {
     return Run_
 }
 
-RefreshPanel() {
+RefreshPanel(sessions := 0) {
     if !panel.p
         return
-    sessions := WindowsSessions()
+    sessions := sessions ? sessions : WindowsSessions()
     for row in panel.rows {
         s := AccountState(row.a, sessions)
         closed := s.text = MACRO_CLOSED || s.text = WINDOW_CLOSED
@@ -489,8 +497,7 @@ CloseRested() {
 }
 
 ; Every 2 s: the macro of an account asks for the Roblox of this desktop
-GiveRoblox() {
-    sessions := WindowsSessions()
+GiveRoblox(sessions) {
     for a in accounts {
         try {
             if a.copying
@@ -831,11 +838,15 @@ EnoughMemory(n) {
 ; ==============================================================================
 ; Install RDP / Repair RDP (24/12/2026)
 ; ==============================================================================
-; Every 2 s. Something wrong is shown when it is seen twice: a service that
-; restarts is not. What was never put on this PC is shown at once
+; Every 2 s, every REMOTE_LOOK_MS while all is well. Something wrong is shown when it is
+; seen twice: a service that restarts is not. What was never put on this PC is shown at once
 LookAtRemote(first := false) {
+    static at := 0
     if (remote.busy != "" || popWindows.Count > 1)                          ; the window is made again: not under a pop-up
         return
+    if (!first && remote.key = "ok|" && remote.next = "ok|" && A_TickCount - at < REMOTE_LOOK_MS)
+        return
+    at := A_TickCount
     try s := RemoteDesktopState()
     catch
         return

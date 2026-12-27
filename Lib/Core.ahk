@@ -139,7 +139,7 @@ BetterClick(x, y, button := "Left", speed := "", afterMs := 100) {
     finally CoordMode("Mouse", mode)
     Sleep(10)
     MouseMove(1, 0, speed, "R")
-    Sleep(50)
+    PictureWait(50)                      ; FpsLimit.ahk
     MouseClick(button, -1, 0, , speed, , "R")
     if afterMs
         Sleep(afterMs)
@@ -235,7 +235,8 @@ ScrollDown(times := 1, delay := 150) {
 ; Returns the FindText result (array or 0). region is [x1, y1, x2, y2] (screen).
 ; strict: never use Robust detection (tiny pictures that look alike, e.g. the
 ; level digits: with a moved threshold / more tolerance a 6 can match a 9).
-Seen(pattern, region := "", &x := 0, &y := 0, strict := false) {
+; place: the same tries, in this part of the region only (SeenInPlace).
+Seen(pattern, region := "", &x := 0, &y := 0, strict := false, place := "") {
     if (pattern = "")
         return 0
     r := IsObject(region) ? region : R_FULL
@@ -243,24 +244,36 @@ Seen(pattern, region := "", &x := 0, &y := 0, strict := false) {
     x1 := r[1] - m, y1 := r[2] - m, x2 := r[3] + m, y2 := r[4] + m
     tol := AppConfig.FindTextTolerance
     robust := AppConfig.RobustDetection && !strict
+    smallZone := (x2 - x1) * (y2 - y1) <= ROBUST_MAX_AREA
+    if IsObject(place)
+        x1 := place[1], y1 := place[2], x2 := place[3], y2 := place[4]
+    shot := lookOnPicture ? 0 : 1                    ; 0: the picture OnePicture() took
 
     ; what matched last time first (the screen is captured once, then reused)
     if (robust && seenBest.Has(pattern)) {
         best := seenBest[pattern]
-        if (ok := FindText(&x, &y, x1, y1, x2, y2, best.tol, best.tol, best.text)) {
+        if (ok := FindText(&x, &y, x1, y1, x2, y2, best.tol, best.tol, best.text, shot)) {
             RecordRobustFind(pattern, best, ok)
             return ok
         }
         if (ok := FindText(&x, &y, x1, y1, x2, y2, tol, tol, pattern, 0))
             return ok
-    } else if (ok := FindText(&x, &y, x1, y1, x2, y2, tol, tol, pattern)) {
+    } else if (ok := FindText(&x, &y, x1, y1, x2, y2, tol, tol, pattern, shot)) {
         return ok
     }
     if !robust
         return 0
 
-    smallZone := (x2 - x1) * (y2 - y1) <= ROBUST_MAX_AREA
-    for variant in RobustVariants(pattern, tol, smallZone) {
+    ; Most looks find nothing, and their 15 tries were most of the work of the macro
+    ; (26/12/2026). First what sees all that they can see: nothing there = none of them.
+    variants := RobustVariants(pattern, tol, smallZone), there := 0
+    for wide in variants.widest {
+        if (there := FindText(&wideX, &wideY, x1, y1, x2, y2, wide.tol, wide.tol, wide.text, 0, 0))
+            break
+    }
+    if !there
+        return 0
+    for variant in variants {
         ; FindAll = 0: stop at the first match (high tolerances can match in many places)
         if (ok := FindText(&x, &y, x1, y1, x2, y2, variant.tol, variant.tol, variant.text, 0, 0)) {
             if (!seenBest.Has(pattern) || seenBest[pattern].text != variant.text)
@@ -274,7 +287,24 @@ Seen(pattern, region := "", &x := 0, &y := 0, strict := false) {
     return 0
 }
 
-; Retry list for a picture: threshold moved, then a bit more tolerance
+; Seen() for a text looked for all the time that is always at the same place (1203
+; captures, 26/12/2026): only there, and in its whole region every WHOLE_REGION_EVERY ms,
+; in case the game moves it one day. Found elsewhere: in the whole region from then on.
+; place: [x1, y1, x2, y2] (screen), with some room around the text.
+global WHOLE_REGION_EVERY := 30000
+SeenInPlace(pattern, region, place, &x := 0, &y := 0) {
+    static next := Map()             ; pattern -> A_TickCount of the next look in the whole region, 0 = always
+    at := next.Get(pattern, 1)
+    if (at > A_TickCount)
+        return Seen(pattern, region, &x, &y, , place)
+    ok := Seen(pattern, region, &x, &y)
+    if at
+        next[pattern] := ok && !(x > place[1] && x < place[3] && y > place[2] && y < place[4]) ? 0 : A_TickCount + WHOLE_REGION_EVERY
+    return ok
+}
+
+; Retry list for a picture: threshold moved, then a bit more tolerance.
+; Its .widest: what sees all that the list can see, in as few searches as possible
 RobustVariants(pattern, tol, withTolerance) {
     static cache := Map()
     key := pattern "|" tol "|" withTolerance
@@ -297,8 +327,27 @@ RobustVariants(pattern, tol, withTolerance) {
             }
         }
     }
+    variants.widest := WidestTries(variants)
     cache[key] := variants
     return variants
+}
+
+; Each text of the list once, with its widest tolerance (it sees at least what a smaller
+; one sees); the texts of the same tolerance together, in one search
+WidestTries(variants) {
+    most := Map(), list := []
+    for v in variants
+        most[v.text] := Max(most.Get(v.text, 0), v.tol)
+    for text, tol in most {
+        for one in list {
+            if (one.tol = tol) {
+                one.text .= "|" text
+                continue 2
+            }
+        }
+        list.Push({ text: text, tol: tol })
+    }
+    return list
 }
 
 ; Same picture with every "*N" gray threshold moved by step ("" if none can move).
@@ -314,6 +363,28 @@ ShiftThreshold(pattern, step) {
         changed := true
     }
     return changed ? out SubStr(pattern, pos) : ""
+}
+
+; Points of a color picture that must be on screen for it to be found with that
+; tolerance: { color: "RRGGBB-DRDGDB", points }. points: 0 = another kind of picture
+ColorNeeded(text, tol) {
+    pic := FindText().PicInfo(Trim(text, "|"))
+    if (!RegExMatch(text, "^\|?<[^>]*>(\w{6}-\w{6})\$[^|]*$", &m) || !IsObject(pic) || pic[7] != 1)
+        return { color: "", points: 0 }
+    StrReplace(StrGet(pic[1], pic[2] * pic[3], "CP0"), "1", , , &points)
+    return { color: m[1], points: points - Floor(points * tol) }
+}
+
+; How many points of that color there are in a zone of the last capture (screen
+; coordinates), "most" at most. Counted by FindText's own search, in one go
+CountColor(color, x1, y1, x2, y2, most) {
+    ft := FindText(), x := x1, y := y1, w := x2 - x1 + 1, h := y2 - y1 + 1
+    bits := ft.GetBitsFromScreen(&x, &y, &w, &h, 0, &zx, &zy)
+    if (w < 1 || h < 1 || !bits.Scan0)
+        return 0
+    work := Buffer(w * (h + 3)), ones := Buffer(4), zeros := Buffer(4), found := Buffer(most * 4)
+    how := { bits: bits, ss: work.Ptr, s1: ones.Ptr, s0: zeros.Ptr, err1: 0.01, err0: 0.01, allpos_max: most, zoomW: 1, zoomH: 1 }
+    return ft.PicFind(how, ft.PicInfo("<>" color "$1.k"), 1, x - zx, y - zy, w, h, found.Ptr)       ; 1.k: one point
 }
 
 ; Name of a picture in imageForCS.ahk (for the log), "?" if unknown
@@ -355,7 +426,42 @@ Around(x, y, left, top, right, bottom) {
     return [x - left, y - top, x + right, y + bottom]
 }
 
+; Everything look() looks for with Seen... / PixelSeen is looked for on one picture of
+; Roblox: a picture of the screen costs far more than a search in it (26/12/2026, the
+; paths of the dungeon: some 40 searches for each room). look() must not wait or click.
+global lookOnPicture := false
+OnePicture(look) {
+    global lookOnPicture
+    before := Critical("On")                         ; nothing else may take a capture meanwhile
+    try {
+        FindText().ScreenShot(SCREEN_TO_CLIENT_X, SCREEN_TO_CLIENT_Y, 799 + SCREEN_TO_CLIENT_X, 599 + SCREEN_TO_CLIENT_Y)
+        lookOnPicture := true
+        return look()
+    } finally {
+        lookOnPicture := false
+        Critical(before)
+    }
+}
+
+; PixelSeen (exact color) on that picture
+PictureHasColor(color, x1, y1, x2, y2) {
+    bits := FindText().GetBitsFromScreen(, , , , 0, &zx, &zy, &zw, &zh)
+    if !bits.Scan0
+        return false
+    x1 := Max(x1 + SCREEN_TO_CLIENT_X - zx, 0), x2 := Min(x2 + SCREEN_TO_CLIENT_X - zx, zw - 1)
+    y1 := Max(y1 + SCREEN_TO_CLIENT_Y - zy, 0), y2 := Min(y2 + SCREEN_TO_CLIENT_Y - zy, zh - 1)
+    loop Max(y2 - y1 + 1, 0) {
+        at := bits.Scan0 + (y1 + A_Index - 1) * bits.Stride + (x1 - 1) * 4
+        loop Max(x2 - x1 + 1, 0)
+            if (NumGet(at + A_Index * 4, "UInt") & 0xFFFFFF = color)
+                return true
+    }
+    return false
+}
+
 PixelSeen(color, x1, y1, x2, y2, variation := 0) {
+    if (lookOnPicture && !variation)
+        return PictureHasColor(color, x1, y1, x2, y2)
     return SafePixelSearch(&px, &py, x1, y1, x2, y2, color, variation)
 }
 
@@ -460,8 +566,9 @@ IsLoadingScreen() {
     return Seen(LoadingScreen4, R_LOADING_TO) || Seen(LoadingScreen3, R_LOADING)
 }
 
+global VOTE_START_PLACE := [380, 80, 442, 116]      ; where "Vote start" always is (its middle at 411, 98)
 IsVoteStartVisible() {
-    return Seen(VoteStart, R_VOTE_START)
+    return SeenInPlace(VoteStart, R_VOTE_START, VOTE_START_PLACE)
 }
 
 ; Main lobby or Heaven's Stadium lobby (its own place, 13/12/2026: "Elevator"
@@ -569,8 +676,26 @@ IsRobloxWindow(hwnd) {
     return false
 }
 
+; In a match, closing its window only opens Roblox's "Leave" menu: it has to be
+; closed a second time (the user, 26/12/2026). True: no window left
+CloseRobloxWindow() {
+    loop 3 {
+        if !RobloxHwnd()
+            return true
+        SafeWinClose(RobloxWin())
+        if WaitUntil(() => !RobloxHwnd(), 2000, 100)
+            return true
+    }
+    return false
+}
+
 ; Opens the game. Always through here: Roblox may have put itself in full screen
 LaunchRoblox() {
+    try {                                ; option "30 FPS" (FpsLimit.ahk), first: it may wait for the end of the old Roblox
+        if (KeepFpsLimit(FPS_CLOSE_WAIT) = "open")
+            AddToLog("The Roblox closed before is still there: its FPS change the next time.")
+    } catch as err
+        AddToLog("Roblox's FPS not checked: " err.Message)
     try {
         if (changed := FixRobloxSettings(EnvGet("LOCALAPPDATA") "\Roblox"))
             AddToLog("Roblox was set to full screen: back in a window, lowest graphics (" changed " settings).")
@@ -802,8 +927,8 @@ global ROUTINE_CAPTURE := "^(?:Stadium(?:Cannon|Gummy|CannonTurn|GummyTurn|MineT
 
 ; Takes a picture of the Roblox client area into the Debug folder (or one of
 ; its subfolders). Returns the path ("" = none: DEBUG_CAPTURES off, unless
-; forced, as the Snapshot button).
-SaveDebugCapture(label, subDir := "", force := false) {
+; forced, as the Snapshot button). under: text written under the picture.
+SaveDebugCapture(label, subDir := "", force := false, under := "") {
     if (!DEBUG_CAPTURES && (!force || RegExMatch(label, ROUTINE_CAPTURE)))
         return ""
     if !(hwnd := RobloxHwnd()) || !SafeWinGetClientPos(&x, &y, &w, &h, hwnd)
@@ -811,7 +936,7 @@ SaveDebugCapture(label, subDir := "", force := false) {
     dir := subDir = "" ? DEBUG_DIR : DEBUG_DIR "\" subDir
     DirCreate(dir)
     path := dir "\" label "_" FormatTime(, "yyyyMMdd_HHmmss") "_" A_MSec ".png"
-    return CaptureRectPng(x, y, w, h, path) ? path : ""
+    return CaptureRectPng(x, y, w, h, path, under) ? path : ""
 }
 
 ; The Stadium / Survival pictures are saved even with DEBUG_CAPTURES off (up to
@@ -843,17 +968,37 @@ TrimStadiumCaptures() {
         try FileRecycle(path)
 }
 
-CaptureRectPng(x, y, w, h, path) {
+CaptureRectPng(x, y, w, h, path, under := "") {
     if !(pToken := Gdip_Startup())
         return false
     ok := false
     try {
         pBitmap := Gdip_BitmapFromScreen(x "|" y "|" w "|" h)
+        if (under != "")
+            pBitmap := TextUnder(pBitmap, w, h, under)
         ok := (Gdip_SaveBitmapToFile(pBitmap, path) = 0)
         Gdip_DisposeImage(pBitmap)
     }
     Gdip_Shutdown(pToken)
     return ok
+}
+
+; The picture with a dark strip under it where text is written (user 26/12/2026: what was
+; read in the dungeon, with the points). The game itself stays as it was, at the same place.
+TextUnder(pBitmap, w, h, text) {
+    Draw(gr, y, height, measure) => Gdip_TextToGraphics(gr, text, "x6 y" y " w" (w - 12) " h" height " cffe8e8ee r4 s13", "Segoe UI", w, height, measure)
+    small := Gdip_GraphicsFromImage(pBitmap), box := StrSplit(Draw(small, 0, 2000, 1), "|"), Gdip_DeleteGraphics(small)
+    if (box.Length < 4 || !IsNumber(box[4]))
+        return pBitmap                              ; not measured: the picture alone
+    strip := Ceil(box[4]) + 10
+    if !(both := Gdip_CreateBitmap(w, h + strip))
+        return pBitmap
+    gr := Gdip_GraphicsFromImage(both), Gdip_GraphicsClear(gr, 0xFF1A1A22)
+    Gdip_SetInterpolationMode(gr, 5)                ; pixel for pixel
+    Gdip_DrawImage(gr, pBitmap, 0, 0, w, h, 0, 0, w, h)
+    Draw(gr, h + 5, strip, 0)
+    Gdip_DeleteGraphics(gr), Gdip_DisposeImage(pBitmap)
+    return both
 }
 
 ; One macro at a time (26/12/2026), instead of #SingleInstance Force: it closes one macro at

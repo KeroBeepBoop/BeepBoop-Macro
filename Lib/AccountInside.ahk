@@ -119,8 +119,7 @@ AccountPoll() {
 ; Stopped while another account plays: the desktop stays (closed, it would make
 ; Roblox crash in the other one), Roblox gives its memory back
 AccountRest() {
-    if SafeWinClose(RobloxWin())
-        Sleep(700)
+    CloseRobloxWindow()
     StopMacro()
 }
 

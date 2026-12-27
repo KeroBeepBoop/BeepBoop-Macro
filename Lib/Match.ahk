@@ -608,7 +608,7 @@ WaitForLobby() {
 MapFinder() {
     loop MAP_FIND_TRIES {
         exact := Mod(A_Index, MAP_ROBUST_EVERY) != 0
-        for intro in MAP_INTROS {
+        for intro in exact ? MAP_INTROS : WidestIntros() {
             ; Heaven's Stadium only when the Stadium was started (InStadiumMatch):
             ; read on another map's loading screen, it put the Stadium setup there
             ; Macro started during a match ("none"): exact picture only (the
@@ -623,6 +623,25 @@ MapFinder() {
         Sleep(100)
     }
     return "Normal"
+}
+
+; Robust detection: the longest pictures first. The short ones are only a part of
+; a name, and it read them in longer names (26/12/2026, title still coming up:
+; Snowy Town in "Snowy Kingdom", Sand Village in "Puppet Island")
+WidestIntros() {
+    static sorted := []
+    if sorted.Length
+        return sorted
+    list := []
+    for intro in MAP_INTROS {
+        wide := RegExMatch(intro.pattern, "\$(\d+)\.", &m) ? Integer(m[1]) : 0, at := list.Length + 1
+        while (at > 1 && list[at - 1].wide < wide)
+            at--
+        list.InsertAt(at, { wide: wide, intro: intro })
+    }
+    for item in list
+        sorted.Push(item.intro)
+    return sorted
 }
 
 ; Start of a match: "Areas" (lobby) seen = the match did not start or we were
@@ -1070,8 +1089,9 @@ SendChat() {
 ; ==============================================================================
 ; End of match
 ; ==============================================================================
+global LOBBY_ROW := [131, 154, 739, 184]      ; the row of buttons "lobby" always is in (its middle at y 169)
 LobbyButtonVisible(&x := 0, &y := 0) {
-    return Seen(LobbyText, R_LOBBY_BUTTON, &x, &y)
+    return SeenInPlace(LobbyText, R_LOBBY_BUTTON, LOBBY_ROW, &x, &y)
 }
 
 ; Clicks "Return to lobby" where its text is. The buttons moved when the game

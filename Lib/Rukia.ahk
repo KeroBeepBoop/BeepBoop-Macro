@@ -32,7 +32,7 @@ global RUKIA_CHAIN      := 3       ; Rukias in the 21 s chain (user, 13/12/2026)
                                    ; normal units (no cap on the quantity): upgraded in the upgrade phase, ability by "Auto Ability"
 global RUKIA_PLACE_WAIT := 42000   ; ms: a Rukia is turned ON at least this long after it was placed (user: 42 s)
 global RUKIA_GAP        := 21000   ; ms between two Rukias, clicked on time (user: 21 s exactly)
-global RUKIA_PREPARE    := 4000    ; ms: open the panel this long before the click (as BUFFER_PREPARE)
+global RUKIA_PREPARE    := 6000    ; ms: open the panel this long before the click (4000 before 26/12/2026: a neighbour opened first, 5 s late)
 global RUKIA_LATE_ALERT := 500     ; ms: log an alert when the click is this late
 global RUKIA_TRIES      := 3       ; ON click tries per unit (panel not opened, "Off" not seen...)
 global RUKIA_RETRY_WAIT := 2000    ; ms before trying a unit again
@@ -47,9 +47,19 @@ global rukiaQueue  := []      ; units waiting for their ON click, in order: {uni
 global rukiaLastOn := 0       ; A_TickCount of the last ON click of the match (0: none yet)
 global rukiaBusy   := false   ; an ON click is running (no re-entry)
 
+; A Rukia turned ON late leaves a gap in the slow at every turn, for the whole match (user 26/12/2026:
+; "big gaps"): the others are turned OFF before their next cast, then ON again RUKIA_GAP apart after it
+global RUKIA_TURN       := RUKIA_CHAIN * RUKIA_GAP   ; ms: the chain comes back to the same Rukia
+global RUKIA_GAP_BAD    := 2500    ; ms: a gap longer than that is mended...
+global RUKIA_RAISE_MAX  := 8000    ; ms: a Rukia without her ability at her time, upgraded this long at most (then her next try)
+global RUKIA_MENDS      := 6       ; ...planned this many times in a match at most
+global RUKIA_STOP_WAIT  := 4000    ; ms: a cast closer than that can't be stopped any more
+global rukiaOn          := []      ; the Rukias turned ON: { unit, name, tick: their ON click, off: turned OFF since, cast: their last one then }
+global rukiaMends       := 0
+
 ; New match: forget the Rukias of the previous one
 ResetRukia() {
-    global rukiaQueue := [], rukiaLastOn := 0, rukiaBusy := false, rukiaStartAt := 0
+    global rukiaQueue := [], rukiaLastOn := 0, rukiaBusy := false, rukiaStartAt := 0, rukiaOn := [], rukiaMends := 0
 }
 
 ; Places the units of a Rukia slot, then upgrades each to its ability and
@@ -89,6 +99,8 @@ RukiaMissedWhy() => !isAccessible ? "the unit did not open" : MaxSeen() ? "read 
 
 ; Upgrades a Rukia to its ability and queues its ON click. False: not seen.
 RukiaToAbility(unit, name) {
+    CloseOpenPanel()                             ; the panel of the one before: its "Off" was taken for this one's (26/12/2026
+    WaitUntil(() => !AbilityOffSeen(), 600, 50)  ; 08:01: "ability unlocked" without an upgrade, never ON in the whole match)
     if !UpgradeUnitToAbility(unit.x, unit.y, false)
         return false
     rukiaQueue.Push({ unit: unit, ready: unit.HasOwnProp("placedAt") ? unit.placedAt : A_TickCount,
@@ -142,7 +154,7 @@ RukiaTimes() {
 
 ; A Rukia click is due before "tick" (a Buffer cast): it goes first. Not a
 ; Rukia tried again: the Buffers don't wait for it.
-RukiaGoesFirst(tick) => rukiaQueue.Length && !rukiaBusy && rukiaQueue[1].tries = 0 && RukiaDue(1) < tick
+RukiaGoesFirst(tick) => rukiaQueue.Length && !rukiaBusy && !RukiaStillOn(rukiaQueue[1]) && rukiaQueue[1].tries = 0 && RukiaDue(1) < tick
 
 ; Called by CheckScheduledTasks(): prepares the ON click of the first queued
 ; Rukia RUKIA_PREPARE before it is due, then clicks on time.
@@ -151,7 +163,11 @@ RukiaTick(inBuffer := false) {
     global rukiaBusy, rukiaLastOn, rukiaStartAt
     if (rukiaQueue.Length = 0 || rukiaBusy || (bufferBusy && !inBuffer) || bufferPaused)
         return
+    if (!inBuffer && RukiaTurnOff())
+        return
     entry := rukiaQueue[1]
+    if RukiaStillOn(entry)
+        return
     due := RukiaDue(1)
     if (!rukiaLastOn && !rukiaStartAt && due - A_TickCount <= RUKIA_PLAN_AHEAD) {
         offsets := []
@@ -176,6 +192,14 @@ RukiaTick(inBuffer := false) {
         if (clickTick := RukiaAutoOn(entry, due)) {
             rukiaLastOn := clickTick
             rukiaQueue.RemoveAt(1)
+            for i, on in rukiaOn
+                if (on.unit = entry.unit) {
+                    rukiaOn.RemoveAt(i)
+                    break
+                }
+            rukiaOn.Push({ unit: entry.unit, name: entry.name, tick: clickTick, off: false, cast: clickTick })
+            if !rukiaQueue.Length
+                MendRukiaChain()
         } else if (++entry.tries >= RUKIA_TRIES) {
             rukiaQueue.RemoveAt(1)
             if entry.HasOwnProp("again")
@@ -192,6 +216,83 @@ RukiaTick(inBuffer := false) {
     } finally {
         rukiaBusy := false
     }
+}
+
+; All were turned ON: the turn that comes back with RUKIA_GAP between two of them, the soonest one
+; possible. The ones that would cast too early for it are queued (turned OFF first: RukiaTurnOff)
+MendRukiaChain() {
+    global rukiaMends, rukiaQueue
+    if (rukiaOn.Length != RUKIA_CHAIN)
+        return
+    rukiaQueue := []
+    order := [], start := 0
+    for on in rukiaOn {
+        free := RukiaNextCast(on), at := 1
+        while (at <= order.Length && order[at].free <= free)
+            at++
+        order.InsertAt(at, { on: on, free: free })
+    }
+    for i, o in order
+        start := Max(start, o.free - (i - 1) * RUKIA_GAP)
+    names := "", most := 0
+    for i, o in order {
+        wait := start + (i - 1) * RUKIA_GAP - o.free
+        if (!o.on.off && (wait <= RUKIA_GAP_BAD || rukiaMends >= RUKIA_MENDS))
+            continue
+        rukiaQueue.Push({ unit: o.on.unit, ready: o.free + wait - RUKIA_PLACE_WAIT, tries: 0, name: o.on.name, on: o.on, stop: o.free })
+        if !o.on.off
+            names .= (names = "" ? "" : ", ") o.on.name, most := Max(most, wait)
+    }
+    if (names != "")
+        rukiaMends++, AddToLog("Rukia: chain " Round(most / 1000, 1) " s out of step, set right: " names " OFF, then ON again on time")
+}
+
+; When this Rukia casts next: by itself (ON), or at the earliest (turned OFF)
+RukiaNextCast(on) {
+    if on.off
+        return Max(on.cast + RUKIA_TURN, A_TickCount + RUKIA_PREPARE)
+    turns := Max(1, Ceil((A_TickCount + RUKIA_STOP_WAIT - on.tick) / RUKIA_TURN))
+    return on.tick + turns * RUKIA_TURN
+}
+
+; Queued to be set right and still ON: not to be clicked ON
+RukiaStillOn(entry) => entry.HasOwnProp("on") && !entry.on.off
+
+; The next Rukia of a chain set right still ON: turned OFF. True when something was done
+RukiaTurnOff() {
+    global rukiaBusy
+    for i, entry in rukiaQueue {
+        if !RukiaStillOn(entry)
+            continue
+        if (entry.stop - A_TickCount < RUKIA_STOP_WAIT // 2) {      ; too late, it casts first: planned again
+            MendRukiaChain()
+            return true
+        }
+        for tick in BufferTimes()
+            if (tick - A_TickCount < BUFFER_PREPARE + UNITS_APART)
+                return false
+        if (!RukiaStillOn(rukiaQueue[1]) && RukiaDue(1) - A_TickCount < RUKIA_PREPARE + UNITS_APART)
+            return false
+        rukiaBusy := true
+        try {
+            why := "its switch did not move"
+            off := OpenUnitPanel(entry.unit, "on", &why) && SwitchStateWithin(BUFFER_OFF_WAIT) = "on" && SetSwitch("off")
+            ClickPoint(PT_CLOSE_UPGRADE)
+        } finally
+            rukiaBusy := false
+        if !off {
+            rukiaQueue.RemoveAt(i)                ; still ON: left as it is
+            AddToLog(entry.name ": not turned OFF (" why "), left as it is")
+            return true
+        }
+        entry.on.off := true
+        entry.on.cast := entry.on.tick + Floor((A_TickCount - entry.on.tick) / RUKIA_TURN) * RUKIA_TURN
+        if (A_TickCount >= entry.stop)            ; it cast just before
+            MendRukiaChain()
+        AddToLog(entry.name ": OFF for now")
+        return true
+    }
+    return false
 }
 
 ; Opens the Rukia, its switch on "Off" (OpenUnitPanel, Buffer.ahk: the right
@@ -248,6 +349,19 @@ RukiaAutoOn(entry, due) {
         return 0
     }
     if !AbilityOffSeenWithin(BUFFER_OFF_WAIT) {
+        ; no switch at all: its ability is not unlocked (26/12/2026 08:02, 5 tries for nothing)
+        if (!entry.HasOwnProp("raised") && UpgradeTabOpened() && !MaxSeen() && SwitchState() = "") {
+            entry.raised := true
+            AddToLog(entry.name ": no switch in its panel, upgraded to its ability now")
+            raiseEnd := A_TickCount + RUKIA_RAISE_MAX
+            loop {                               ; (one level at a time: "On" may only have been hidden)
+                UpgradeUnit(entry.unit.x, entry.unit.y, 1)
+                if (!isAccessible || MaxSeen() || SwitchStateWithin(BUFFER_OFF_WAIT) != "" || A_TickCount > raiseEnd)
+                    break
+            }
+            ClickPoint(PT_CLOSE_UPGRADE)
+            return 0
+        }
         AddToLog(entry.name ": 'Off' not seen (already ON or hidden), switch not clicked")
         ClickPoint(PT_CLOSE_UPGRADE)
         return 0

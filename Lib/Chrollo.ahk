@@ -31,7 +31,7 @@ global CHROLLO_LEVEL     := 3          ; his level with the ability button
 global CHROLLO_PLACING_WAIT := 10000   ; ms: the other slots wait no longer than that for a Buffer / Rukia click
 global CHROLLO_NO_PREY   := 3000       ; ms between two looks while no unit of the slot to steal is placed
 global CHROLLO_BACK_MAX  := 8          ; tries to place the eaten unit again...
-global CHROLLO_ROOM      := 5000       ; ms: not with a Buffer / Rukia click due this soon
+global CHROLLO_ROOM      := 7000       ; ms: not with a Buffer / Rukia click due this soon
 global CHROLLO_NEAR      := 60         ; px around the click: another unit may have been eaten instead (x UnitGap)
 global CHROLLO_PANEL     := { x: 360, y1: 150, y2: 420 }      ; client: a unit there may be under his open panel
 
@@ -39,7 +39,7 @@ global CHROLLO_PANEL     := { x: 360, y1: 150, y2: 420 }      ; client: a unit t
 ; (0 = none), done: nothing left to do
 global chrollo := NoChrollo()
 
-NoChrollo() => { from: 0, turn: false, owed: 0, wasDone: false, back: 0, tries: 0, fails: 0, next: 0, done: false, shots: 0, told: false, placing: false, late: false, open: 0 }
+NoChrollo() => { from: 0, turn: false, owed: 0, wasDone: false, back: 0, tries: 0, fails: 0, next: 0, done: false, shots: 0, told: false, placing: false, late: false, open: 0, two: false }
 
 ResetChrollo() {
     global chrollo := NoChrollo()
@@ -182,7 +182,7 @@ ChrolloSteals(unit) {
     PlacementChecks()
     if !ChrolloReady(unit) {
         WaitClearPicture()
-        if (!OpenUnitPanel(unit) || PanelNameIs(unit.slot, PanelNameProfile()) = 0 || !WaitUntil(AbilityKeySeen, 1000, 50)) {
+        if (!OpenUnitPanel(unit) || PanelNameIs(unit.slot, PanelNameProfile()) = 0 || !WaitUntil(StealButtonSeen, 1000, 50)) {
             CloseOpenPanel()
             return ChrolloFailed("his button is not there any more")
         }
@@ -190,7 +190,9 @@ ChrolloSteals(unit) {
     AddToLog("Chrollo: steals the unit of slot " prey.slot " at X" prey.x " Y" prey.y)
     ChrolloShot("Before")
     pt := BufferClickPoints(prey)[1]
-    ClickPoint(SkyArkPt())
+    WaitUntil(() => !AbilityKeySmall(), 3000, 100)       ; it recharges: a moment, then pressed as it is
+    chrollo.two := TwoAbilityKeys()
+    ClickPoint(IsObject(button := StealButton()) ? button : SkyArkPt())
     WaitUntil(() => !UpgradeTabOpened(), CHROLLO_PICK_WAIT, 25)      ; "Select Ally" (no other unit may be clicked now: no Buffer tick)
     Sleep(100)
     if (UpgradeTabOpened() && UnderChrolloPanel(pt[1], pt[2])) {
@@ -273,13 +275,26 @@ ChrolloPreyThere() {
 
 InBufferChain(unit) => unit.HasOwnProp("chained")          ; (StartBufferChain: also once the chain runs by itself)
 
+; The point of his "Phantom Tome" button, 0 = not there. Drawn smaller: it recharges, or no known
+; reason (26/12/2026 10:24: taken for "no button", upgraded to the max first: 4 minutes lost). At a
+; high level "Bookmark" is under it: the upper one
+StealButton() {
+    if TwoAbilityKeys()
+        return [SkyArkPt()[1], SkyArkPt()[2] + ABILITY_TWO_DY[1]]
+    return AbilityKeySeen() || AbilityKeySmall() ? SkyArkPt() : 0
+}
+StealButtonSeen() => IsObject(StealButton())
+
 ; His own panel is open with his button, left so by ReachBookmark
-ChrolloReady(unit) => chrollo.open = unit && UpgradeTabOpened() && AbilityKeySeen() && PanelNameIs(unit.slot, PanelNameProfile()) != 0
+ChrolloReady(unit) => chrollo.open = unit && UpgradeTabOpened() && StealButtonSeen() && PanelNameIs(unit.slot, PanelNameProfile()) != 0
+
+; "Phantom Tome" is still in his panel (once used, "Bookmark" may stay alone)
+StealLeft() => chrollo.two ? TwoAbilityKeys() : StealButtonSeen()
 
 ; His panel (his name) without the button, twice: he has stolen
 ChrolloFed(unit) {
     loop 2 {
-        if (!UpgradeTabOpened() || AbilityKeySeen() || PanelNameIs(unit.slot, PanelNameProfile()) != 1)
+        if (!UpgradeTabOpened() || StealLeft() || PanelNameIs(unit.slot, PanelNameProfile()) != 1)
             return false
         Sleep(150)
     }
@@ -307,7 +322,7 @@ ReachBookmark(unit, upTo := 0) {
     chrollo.open := 0
     PlacementChecks()
     WaitClearPicture()
-    if (OpenUnitPanel(unit) && WaitUntil(AbilityKeySeen, (level := ReadUnitLevel()) >= 0 && level < CHROLLO_LEVEL ? 1 : 600, 50)) {
+    if (OpenUnitPanel(unit) && WaitUntil(StealButtonSeen, (level := ReadUnitLevel()) >= 0 && level < CHROLLO_LEVEL ? 1 : 600, 50)) {
         chrollo.open := unit
         return 1
     }
@@ -322,7 +337,7 @@ ReachBookmark(unit, upTo := 0) {
             if !isAccessible
                 return 0
             atMax := capped || IsMaxUpgrade()
-            if WaitUntil(AbilityKeySeen, atMax ? 2000 : 300, 50) {
+            if WaitUntil(StealButtonSeen, atMax ? 2000 : 300, 50) {
                 chrollo.open := unit
                 return 1
             }
@@ -344,7 +359,7 @@ ReachBookmark(unit, upTo := 0) {
 
 ; The unit clicked is still there. His button is gone: he ate one beside it (returned), 0 = nothing eaten
 EatenInstead(unit, prey) {
-    if (!OpenUnitPanel(unit) || WaitUntil(AbilityKeySeen, 1500, 50) || !UpgradeTabOpened()) {
+    if (!OpenUnitPanel(unit) || WaitUntil(StealLeft, 1500, 50) || !UpgradeTabOpened()) {
         CloseOpenPanel()
         return 0
     }

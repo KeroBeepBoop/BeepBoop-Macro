@@ -36,8 +36,11 @@ global DUNGEON_PATH_REGIONS := [[380, 350, 490, 450], [220, 350, 410, 450], [460
 global NORMAL_ROOM_PATTERNS := [NormalDungeon, NormalDungeon2, NormalDungeon3, NormalDungeon4, NormalDungeon5, NormalDungeon6]
 global UPPER_ROOM_PATTERNS  := [UpperDungeonPurple, UpperDungeonPurple2, UpperDungeonGreen, UpperDungeonGreen2]
 global UPPER_ROOM_BONUS := 15          ; bonus per room reachable after this path
-global PATH_CAPTURE_MAX := 500         ; pictures of path screens per run (Debug\pathFinding, ~0.7 MB each)
-global DUNGEON_DEBUG_CAPTURES := DEBUG_CAPTURES  ; pictures in Debug\pathFinding, shop, shrine, chests (follows DEBUG_CAPTURES, Core.ahk)
+global PATH_SAME_FOR   := 1000         ; ms: the paths are read the same for that long = they are all loaded
+global PATH_READ_MAX   := 4000         ; ms at most
+global PATH_CURSE_WAIT := 10000        ; ms at most when the icon of a curse is not recognized (maybe not loaded yet)
+global DUNGEON_CAPTURE_MAX := 500      ; pictures per run and per folder with the option "Save pictures of the dungeon" (~0.7 MB each)
+global UNKNOWN_CAPTURE_MAX := 10       ; without it: only a shop / shrine with something not recognized, to add it
 global COLOR_UPPER_CURSE := 0x1B002C   ; purple background of a cursed room (upper and big rooms)
 global COLOR_GRAYED_ROOM := 0x050C04   ; dark green background of a grayed path (another path is already chosen)
 
@@ -95,9 +98,9 @@ global UPPER_ROOM_TYPES := [
 global SHOP_ITEMS := [
     { key: "MaskOfRiches",     pattern: MaskOfRiches,     buy: [80, 0], desc: [MaskOfRichesShopDesc],
       skipIfNear: [{ pattern: GoldenBranch, area: [50, 30, 50, 0] }, { pattern: GoldenMushroom, area: [60, 30, 60, 10] }] },
-    { key: "GenieLamp",        pattern: GenieLamp,        buy: [90, 0], desc: [] },
+    { key: "GenieLamp",        pattern: GenieLamp,        buy: [90, 0], desc: [GenieLampShopDesc] },
     { key: "PhilosopherStone", pattern: PhilosopherStone, buy: [90, 0], desc: [PhilosopherStoneShopDesc] },
-    { key: "ShimmeringMoon",   pattern: ShimmeringMoon,   buy: [80, 0], desc: [] },
+    { key: "ShimmeringMoon",   pattern: ShimmeringMoon,   buy: [80, 0], desc: [ShimmeringMoonShopDesc] },
     { key: "GoldenFishhook",   pattern: GoldenFishhook,   buy: [120, 10] },
     { key: "Fishhook",         pattern: Fishhook,         buy: [120, 10] },
     { key: "ArchmageHat",      pattern: ArchMageHat,      buy: [90, 0], desc: [ArchMageHatShopDesc] },
@@ -131,11 +134,11 @@ global SHOP_ITEMS := [
 ; is never used for them, only the white description line (asked 12/12/2026).
 global SHRINE_ITEMS := [
     ["ArchMageHat", []], ["MagicTome", [MagicTome_v3, MagicTome]], ["AureusMaul", AureusMaulShrine],
-    ["SolarCleaver", SolarCleaverShrine], ["HeadSplitter", [HeadSplitter_v2, HeadSplitter]],
+    ["SolarCleaver", [SolarCleaverDesc, SolarCleaverShrine]], ["HeadSplitter", [HeadSplitter_v2, HeadSplitter]],
     ["GoldenMushroom", [GoldenMushroom_v3, GoldenMushroom_v2, GoldenMushroom]],
     ["MaskOfRiches", [MaskOfRichesDesc]], ["PhilosopherStone", [PhilosopherStoneDesc]],
     ["StormBringer", [StormBringerDesc]], ["GenieLamp", [GenieLampDesc]], ["ShimmeringMoon", [ShimmeringMoonDesc]],
-    ["Sylvanthorn", Sylvanthorn], ["Scimitar", [Scimitar_v2, Scimitar]], ["ElfBow", [ElfBow_v3, ElfBow]],
+    ["Sylvanthorn", [SylvanthornDesc, Sylvanthorn]], ["Scimitar", [Scimitar_v2, Scimitar]], ["ElfBow", [ElfBow_v3, ElfBow]],
     ["GoldenFishhook", [GoldenFishhook_v2, GoldenFishhook]],
     ["SpeedyBoots", [SpeedyBoots_v2, SpeedyBoots]], ["CelestialBlade", [CelestialBladeDesc]],
     ["GlacialAxe", [GlacialAxe_v3]]
@@ -250,6 +253,7 @@ DungeonMenu(replaying := false) {
     AddToLog("Checking Dungeons")
     if SeenAny([BossSkull2, BossSkull, BossRoom], R_FULL, &x, &y) {
         AddToLog("Boss Room found")
+        DungeonShot("BossRoom", "pathFinding", "💀 Dungeon - boss room", "Boss Room found")
         global BossRoomEntered := true
         ClickFound(x, y)
         Sleep(500)
@@ -292,46 +296,92 @@ ChooseNoKeysMap() {
 ; Path scoring
 ; ==============================================================================
 
+; Picture of a dungeon screen in Debug\<subDir> and on Discord, with the option "Send the
+; dungeon pictures to Discord" (Activity tab, user 26/12/2026). needed: kept in Debug
+; without it too, a few per run. title: "" = not sent (the last chests: SendChestMenuWebhook).
+; Always after the screen was read: read = what was found, written under the picture.
+DungeonShot(label, subDir, title := "", read := "", needed := false) {
+    static taken := Map()
+    most := AppConfig.DungeonCaptures || DEBUG_CAPTURES ? DUNGEON_CAPTURE_MAX : needed ? UNKNOWN_CAPTURE_MAX : 0
+    count := taken.Get(subDir, 0)
+    if (count >= most || !(path := SaveDebugCapture(label, subDir, true, read)))
+        return ""
+    taken[subDir] := count + 1
+    if (title != "" && AppConfig.DungeonCaptures)
+        SendDungeonPicture(title, read, path)
+    return path
+}
+
 ; Returns the client position of the best next room, or "" if none was found.
 ; The log tells everything seen on each path (room type, curse, rooms after it)
 ; and its points, so a missing picture shows (12/12/2026).
 DungeonPicker() {
-    static pathShots := 0
     CloseLobbyPopups()
-    ; picture of every path screen (Debug\pathFinding), to check a choice later
-    ; with the Path lines of the log that follow it
-    if (DUNGEON_DEBUG_CAPTURES && pathShots < PATH_CAPTURE_MAX && (shot := SaveDebugCapture("Paths", "pathFinding"))) {
-        pathShots++
-        AddToLog("Path screen saved: " shot)
+    start := A_TickCount
+    if !IsObject(paths := WatchPaths())
+        return ""                                    ; loading screen
+    best := "", bestIndex := 0, lines := ""
+    for index, path in paths {
+        AddToLog("Path" index ": " path.text)
+        lines .= "Path" index ": " path.text "`n"
+        if (path.room && (!IsObject(best) || path.points > best.points))
+            best := path, bestIndex := index
     }
-    best := ""
-    bestPoints := ""
-    bestIndex := 0
-    for index, region in DUNGEON_PATH_REGIONS {
+    choice := !IsObject(best) ? "No Dungeon found"
+        : Format("Best path: Path{} ({} points, seen in {:.1f} s)", bestIndex, best.points, (A_TickCount - start) / 1000)
+    AddToLog(choice)
+    if (shot := DungeonShot("Paths", "pathFinding", "🗺️ Dungeon - paths", lines choice))
+        AddToLog("Path screen saved: " shot)
+    if !IsObject(best)
+        return ""
+    return [best.x - 30, best.y]                     ; v1.7: clicked at (x - 30, y), just under the room name
+}
+
+; The 3 paths, once they are read the same for PATH_SAME_FOR ms (an icon may still
+; be loading). Not in time: for each path, the reading that recognized the most.
+; "" = loading screen
+WatchPaths() {
+    start := A_TickCount, last := "", since := 0, most := []
+    loop {
         if IsLoadingScreen()
             return ""
-        if PathGrayed(region) {
-            AddToLog("Path" index ": grayed (another path is already chosen), ignored")
-        } else if SeenAnyExact(NORMAL_ROOM_PATTERNS, region, &x, &y) {
-            roomPoints := EvaluateRoom([x - 46, y - 8, x + 46, y + 84], x, y, &roomDesc)   ; the room found only: the 3 zones overlap
-            upperPoints := MaxPointsUpperDungeon(x, y, &upperDesc)
-            points := roomPoints + upperPoints
-            AddToLog("Path" index ": " points " points = room " roomPoints " (" roomDesc ") + next rooms "
-                . upperPoints " (" upperDesc ")")
-            if (bestPoints = "" || points > bestPoints) {
-                bestPoints := points, bestIndex := index
-                best := [x - 30, y]   ; v1.7: clicked at (x - 30, y), just under the room name
-            }
-        } else {
-            AddToLog("Path" index ": no room seen")
+        FindWeeklyPopUp()
+        paths := OnePicture(ReadPaths), now := A_TickCount
+        text := "", rooms := 0, unknown := false
+        for index, path in paths {
+            text .= path.text "`n", rooms += path.room, unknown := unknown || path.unknown
+            if (most.Length < index)
+                most.Push(path)
+            else if (path.seen >= most[index].seen)
+                most[index] := path
         }
-        Sleep(100)
+        if (text != last)
+            last := text, since := now
+        else if (rooms && !unknown && now - since >= PATH_SAME_FOR)
+            return paths
+        if (now - start >= (unknown ? PATH_CURSE_WAIT : PATH_READ_MAX))
+            return most
+        Sleep(200)
     }
-    if !IsObject(best)
-        AddToLog("No Dungeon found")
-    else
-        AddToLog("Best path: Path" bestIndex " (" bestPoints " points)")
-    return best
+}
+
+; One reading, on one picture (OnePicture). room: it can be chosen, at x, y (screen);
+; seen: how many things were recognized; unknown: a curse without its icon
+ReadPaths() {
+    paths := []
+    for index, region in DUNGEON_PATH_REGIONS {
+        path := { room: false, points: 0, seen: 0, unknown: false, x: 0, y: 0, text: "no room seen" }
+        if PathGrayed(region)
+            path.text := "grayed (another path is already chosen), ignored", path.seen := 1
+        else if SeenAnyExact(NORMAL_ROOM_PATTERNS, region, &x, &y) {
+            roomPoints := EvaluateRoom([x - 46, y - 8, x + 46, y + 84], x, y, path, &roomDesc)   ; the room found only: the 3 zones overlap
+            upperPoints := MaxPointsUpperDungeon(x, y, path, &upperDesc)
+            path.room := true, path.seen += 1, path.x := x, path.y := y, path.points := roomPoints + upperPoints
+            path.text := path.points " points = room " roomPoints " (" roomDesc ") + next rooms " upperPoints " (" upperDesc ")"
+        }
+        paths.Push(path)
+    }
+    return paths
 }
 
 ; A grayed path can't be chosen any more: its middle is dark green (12/12/2026,
@@ -343,84 +393,76 @@ PathGrayed(region) {
 }
 
 ; Score of a room: curse (rare chest + debuff) + room type.
-; desc: what was seen, with the points of each part.
+; desc: what was seen, with the points of each part. path: what is noted for WatchPaths.
 ; Curses and rare chests only exist in purple rooms (and a purple room always
 ; has both): the curse is only looked for there. Purple = the "CURSE" label, or
 ; the purple background of the upper rooms, looked for inside the room found at
 ; (x, y) only (the 3 path zones overlap) (12/12/2026: in case the label picture is
 ; out of date).
-EvaluateRoom(region, x, y, &desc := "") {
+EvaluateRoom(region, x, y, path, &desc := "") {
     points := 0, parts := []
     if SeenExact(CurseText, region)
         || PixelSeen(COLOR_UPPER_CURSE, x - 30 - SCREEN_TO_CLIENT_X, y + 5 - SCREEN_TO_CLIENT_Y,
                      x + 30 - SCREEN_TO_CLIENT_X, y + 70 - SCREEN_TO_CLIENT_Y) {
-        debuffPts := DebuffPoints(ROOM_DEBUFFS, region, "curse icon not loaded", &debuffName)
+        debuffPts := DebuffPoints(ROOM_DEBUFFS, region, path, &debuffName)
         points += DungeonScore("RareChest") + debuffPts
         parts.Push("purple room: rare chest " Signed(DungeonScore("RareChest")) ", curse "
             . (debuffName = "" ? "NOT RECOGNIZED" : debuffName " " Signed(debuffPts)))
     }
     for roomType in ROOM_TYPES {
-        Sleep(50)
         if SeenAnyExact(roomType.patterns, region) {
-            points += DungeonScore(roomType.key)
+            points += DungeonScore(roomType.key), path.seen++
             parts.Push(roomType.key " " Signed(DungeonScore(roomType.key)))
         }
     }
-    Sleep(50)
     desc := parts.Length ? JoinList(parts) : "not purple, no room type seen"
     return points
 }
 
-; First debuff found (3 tries, the icon may still be loading). name: its key,
-; "" when none was recognized.
-DebuffPoints(debuffs, region, notLoadedMessage, &name := "") {
+; First debuff found. name: its key, "" when none was recognized
+DebuffPoints(debuffs, region, path, &name := "") {
     name := ""
-    loop 3 {
-        for debuff in debuffs {
-            if SeenAnyExact(debuff.patterns, region) {
-                name := debuff.key
-                return DungeonScore(debuff.key)
-            }
+    for debuff in debuffs {
+        if SeenAnyExact(debuff.patterns, region) {
+            name := debuff.key, path.seen++
+            return DungeonScore(debuff.key)
         }
-        AddToLog(notLoadedMessage)
-        Sleep(10000)
     }
+    path.unknown := true
     return 0
 }
 
 ; Score of a small "upper" room icon found at (x, y) (screen coords)
-EvaluateUpperRoom(x, y, &desc := "") {
+EvaluateUpperRoom(x, y, path, &desc := "") {
     region := [x - 27, y, x + 27, y + 40]
     points := 0, parts := []
     if PixelSeen(COLOR_UPPER_CURSE, region[1] - SCREEN_TO_CLIENT_X, region[2] - SCREEN_TO_CLIENT_Y,
                  region[3] - SCREEN_TO_CLIENT_X, region[4] - SCREEN_TO_CLIENT_Y) {
-        debuffPts := DebuffPoints(UPPER_ROOM_DEBUFFS, region, "upper curse icon not loaded", &debuffName)
+        debuffPts := DebuffPoints(UPPER_ROOM_DEBUFFS, region, path, &debuffName)
         points += DungeonScore("RareChest") + debuffPts
         parts.Push("curse " (debuffName = "" ? "NOT RECOGNIZED" : debuffName " " Signed(debuffPts))
             . " + rare chest " Signed(DungeonScore("RareChest")))
     }
     for roomType in UPPER_ROOM_TYPES {
         if SeenAnyExact(roomType.patterns, region) {
-            points += DungeonScore(roomType.key)
+            points += DungeonScore(roomType.key), path.seen++
             parts.Push(roomType.key " " Signed(DungeonScore(roomType.key)))
         }
     }
-    Sleep(50)
     desc := parts.Length ? JoinList(parts, " + ") : "nothing"
     return points
 }
 
 ; Best upper room reachable after the path at (x, y) + 15 per reachable room
-MaxPointsUpperDungeon(x, y, &desc := "") {
+MaxPointsUpperDungeon(x, y, path, &desc := "") {
     region := [x - 83, y - 110, x + 83, y - 40]
-    FindWeeklyPopUp()
     best := 0
     count := 0
     rooms := []
     for pattern in UPPER_ROOM_PATTERNS {
         if (found := SeenExact(pattern, region)) {
             for room in found {
-                points := EvaluateUpperRoom(room.x, room.y, &roomDesc)
+                points := EvaluateUpperRoom(room.x, room.y, path, &roomDesc), path.seen++
                 rooms.Push(roomDesc " = " points)
                 best := (count = 0) ? points : Max(best, points)
                 count++
@@ -490,7 +532,7 @@ ShopMenuSelect() {
             parts.Push(i ": " s.item.key " (" ShopSlotState(s) ")")
     }
     line := "Shop: " JoinList(parts, ", ")
-    if (DUNGEON_DEBUG_CAPTURES && missing && (path := SaveDebugCapture("Shop" missing "Unknown", "shop")))
+    if (path := DungeonShot(missing ? "Shop" missing "Unknown" : "Shop", "shop", "🛒 Dungeon - shop", StrReplace(line, ", ", "`n"), missing))
         line .= " (capture: " path ")"
     AddToLog(line)
     ; Buy order = SHOP_ITEMS order (priority: the coins may run out). After a buy
@@ -623,7 +665,8 @@ ShrinePoints() {
         . ", curse " (curses.Length ? JoinList(curses) : "NOT RECOGNIZED")
         . (items.Length > 1 || curses.Length > 1 ? " (several seen: the first one counts)" : "")
         . " -> " points (points >= 0 ? ", accept" : ", refuse")
-    if DUNGEON_DEBUG_CAPTURES && (!items.Length || !curses.Length) && (path := SaveDebugCapture("ShrineNotRecognized", "shrine"))
+    missing := !items.Length || !curses.Length
+    if (path := DungeonShot(missing ? "ShrineNotRecognized" : "Shrine", "shrine", "⛩️ Dungeon - shrine", line, missing))
         line .= " (capture: " path ")"
     AddToLog(line)
     Sleep(500)
@@ -635,6 +678,9 @@ ShrinePoints() {
 ; "Leave Dungeon?" pop-up shows after "Continue".
 ChestMenuSelect(replaying := false) {
     global BossRoomEntered
+    if (path := DungeonShot(BossRoomEntered ? "ChestMenuLast" : "ChestMenu", "chests", BossRoomEntered ? "" : "🧰 Dungeon - chest menu"
+        , BossRoomEntered ? "Chest menu after the boss room" : "Chest menu"))
+        AddToLog("Chest menu saved: " path)
     if BossRoomEntered {
         AddToLog("Chest menu after the boss room: opening every chest directly")
     } else {
@@ -661,9 +707,8 @@ ChestMenuSelect(replaying := false) {
 ; CHESTS" menu is back (a Mythic shows several seconds before it can be passed).
 ; No click while the menu is shown: blind clicks used to close it or to open an
 ; extra chest that was not counted (12/12/2026). Menu really gone: reopened
-; (log + picture of the screen in Debug\chests, a few per run).
+; (log + picture of the screen in Debug\chests).
 OpenAllChests(chestButton, doneText, doneRegion, lobbyDungeonButton, replaying, doneMessage) {
-    static captures := 0
     opened := 0, items := 0
     loop 1000 {
         if SeenAny(LEAVE_POPUP_PATTERNS) {
@@ -672,12 +717,8 @@ OpenAllChests(chestButton, doneText, doneRegion, lobbyDungeonButton, replaying, 
         if !SeenAny(CHEST_MENU_PATTERNS) {
             items += SkipRewards()
             if !SeenAny(CHEST_MENU_PATTERNS) {
-                if DUNGEON_DEBUG_CAPTURES && (captures < 5) && (path := SaveDebugCapture("ChestMenuClosed", "chests")) {
-                    captures++
-                    AddToLog("Chest menu closed (capture: " path ")")
-                } else {
-                    AddToLog("Chest menu closed")
-                }
+                path := DungeonShot("ChestMenuClosed", "chests", "🧰 Dungeon - chest menu", "Chest menu closed: " opened " chests opened, " items " items passed")
+                AddToLog("Chest menu closed" (path ? " (capture: " path ")" : ""))
                 reopen := replaying ? PT_DUNGEON_IN_GAME : lobbyDungeonButton
                 t0 := A_TickCount
                 loop 3 {

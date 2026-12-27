@@ -20,6 +20,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force                       ; the macro starts it again each time: the newest one stays
 #NoTrayIcon
+#Include %A_ScriptDir%\Helper.ahk
 
 global COMMAND_INI := A_ScriptDir "\Settings\command.ini"
 global COMMAND_OLD_S := 600                 ; as the macro (AccountInside.ahk)
@@ -39,7 +40,12 @@ for arg in A_Args {
     if (IniRead(A_ScriptDir "\Settings\account.ini", "Account", "Tidy", 0) != 0)
         try Run('"' A_AhkPath '" "' A_ScriptDir '\AccountTidy.ahk"', A_ScriptDir)
 }
-SetTimer(LookForOrder, 2000)
+loop {
+    WaitQuietly(2000)
+    if (Mod(A_Index, 15) = 1 && NewerCopyOpen())
+        ExitApp()
+    try LookForOrder()             ; a file that can't be read for a moment: next time
+}
 
 ; The main (hidden) window of a script has its path as title
 MacroOpen() => WinExist(MACRO_DIR "\Macro.ahk ahk_class AutoHotkey") != 0

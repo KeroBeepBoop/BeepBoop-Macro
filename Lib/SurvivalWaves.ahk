@@ -21,6 +21,7 @@ global WAVE_ZONE       := [200, 58, 262, 75]   ; client: the end of "Wave" and t
 global WAVE_FIRST_X    := 218             ; the number's first column (217 for a 4 or a 7), its first row
 global WAVE_FIRST_Y    := 60
 global WAVE_DIGIT_MIN  := 0.76            ; correlation with a digit's picture (847 captures: digits 0.80 and up, anything else 0.65 at most)
+global WAVE_SAME_MAX   := 3               ; difference with the points of the last look (one from white to black: 1). Two digits: 15 at least
 global survivalWave     := 0              ; best wave read in this match
 global survivalWaveSeen := 0              ; last read (a wave counts once read twice in a row)
 global survivalWaveNext := 0
@@ -46,8 +47,11 @@ global WAVE_DIGITS := Map(
 ; The number after "Wave", -1 when it can't be read. A digit is compared on its
 ; strokes and on the black outline right around them, nothing else: over snow or
 ; white sand (infinites) the 4 and the 7 were missed, "40" too (24/12/2026).
+; Most of the time it is the same as at the last look (26/12/2026): its points are first
+; compared with those read then, 30 times quicker. Not the same ones: it is read again.
 ReadWave(shot := true) {
-    static pics := 0
+    static pics := 0, last := { text: "", digits: [], after: 0, img: 0 }
+    z := WAVE_ZONE, cols := z[3] - z[1] + 1
     if !IsObject(pics) {
         pics := []
         for d, pic in WAVE_DIGITS {
@@ -55,51 +59,68 @@ ReadWave(shot := true) {
             for y, row in StrSplit(pic, " ") {
                 loop parse row
                     if (A_LoopField != ".")
-                        a := A_LoopField / 9, tpl.at.Push((y - 1) * 1000 + A_Index - 1), tpl.a.Push(a), tpl.s += a, tpl.v += a * a
+                        a := A_LoopField / 9, tpl.at.Push((y - 1) * cols + A_Index - 1), tpl.a.Push(a), tpl.s += a, tpl.v += a * a
             }
             tpl.v -= tpl.s * tpl.s / tpl.a.Length
             pics.Push(tpl)
         }
     }
-    ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y, z := WAVE_ZONE
-    if shot
-        ft.ScreenShot(z[1] + sx, z[2] + sy, z[3] + sx, z[4] + sy)
-    white(x, y) {
-        c := ft.GetColor(x + sx, y + sy, 0)
-        return Min((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF)
-    }
-    loop 8                                       ; the bar of the "e" of "Wave": the counter is there, in its place
-        if (white(201 + A_Index, 68) < 190)
+    img := GridColors(z[1], z[2], cols, z[4] - z[2] + 1, , , , shot)
+    Spot(x, y) => (y - z[2]) * cols + x - z[1] + 1
+    loop 8 {                                     ; the bar of the "e" of "Wave": the counter is there, in its place
+        c := img[Spot(201 + A_Index, 68)]
+        if (Min((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF) < 190)
             return -1
-    img := Map()
-    loop z[4] - z[2] + 1 {
-        y := z[2] - 1 + A_Index
-        loop z[3] - WAVE_FIRST_X + 3
-            x := WAVE_FIRST_X - 3 + A_Index, img[y * 1000 + x] := Max(0, Min(1, (white(x, y) - 60) / 180))
     }
-    text := "", at := WAVE_FIRST_X
-    loop 3 {
-        best := 0, bestS := 0, bestX := 0
+    for i, c in img                              ; how white: 0-1
+        img[i] := Max(0, Min(1, (Min((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF) - 60) / 180))
+
+    ; How much it looks like that digit there (correlation). k: corner of its picture
+    Fit(tpl, k) {
+        sb := sbb := sab := 0
+        for i, there in tpl.at
+            b := img[k + there], sb += b, sbb += b * b, sab += tpl.a[i] * b
+        i := tpl.at.Length, vb := sbb - sb * sb / i
+        return vb > 0 ? (sab - tpl.s * sb / i) / Sqrt(tpl.v * vb) : 0
+    }
+    ; Where the next digit would begin: something as white as a digit, that was not there
+    NewAt(x) {
+        white := false, moved := 0
+        loop z[4] - z[2] + 1 {
+            y := z[2] - 1 + A_Index
+            loop Min(11, z[3] - x + 2)
+                i := Spot(x - 2 + A_Index, y), white := white || img[i] >= 0.5, moved += Abs(img[i] - last.img[i])
+        }
+        return white && moved > WAVE_SAME_MAX
+    }
+    changed := 0
+    for one in last.digits
+        for there in one.tpl.at
+            changed += Abs(img[one.k + there] - last.img[one.k + there])
+    same := last.text != "" && changed <= WAVE_SAME_MAX
+    if (same && (last.digits.Length = 3 || !NewAt(last.after)))
+        return Integer(last.text)
+
+    text := same ? last.text : "", at := same ? last.after : WAVE_FIRST_X, digits := same ? last.digits.Clone() : []
+    while (digits.Length < 3) {
+        best := 0, bestS := 0, bestX := 0, bestK := 0
         for tpl in pics {
-            for ox in (A_Index = 1 && text = "" ? [-1, 0, 1] : [-1, 0, 1, 2]) {
-                x0 := at + ox
-                if (x0 + tpl.w > z[3])
+            for ox in (digits.Length ? [-1, 0, 1, 2] : [-1, 0, 1]) {
+                if (at + ox + tpl.w > z[3])
                     continue
-                for oy in [0, -1, 1] {
-                    sb := sbb := sab := 0, k := (WAVE_FIRST_Y + oy - 1) * 1000 + x0 - 1
-                    for i, spot in tpl.at
-                        b := img[k + spot], sb += b, sbb += b * b, sab += tpl.a[i] * b
-                    i := tpl.at.Length, vb := sbb - sb * sb / i, s := vb > 0 ? (sab - tpl.s * sb / i) / Sqrt(tpl.v * vb) : 0
-                    if (s > bestS)
-                        best := tpl, bestS := s, bestX := x0
-                }
+                for oy in [0, -1, 1]
+                    if ((s := Fit(tpl, k := Spot(at + ox - 1, WAVE_FIRST_Y - 1 + oy))) > bestS)
+                        best := tpl, bestS := s, bestX := at + ox, bestK := k
             }
         }
         if (bestS < WAVE_DIGIT_MIN)
             break
-        text .= best.d, at := bestX + best.w + 2
+        text .= best.d, at := bestX + best.w + 2, digits.Push({ tpl: best, k: bestK })
     }
-    return text = "" ? -1 : Integer(text)
+    if (text = "")
+        return -1
+    last := { text: text, digits: digits, after: at, img: img }
+    return Integer(text)
 }
 
 ; During a Survival match (CheckScheduledTasks): keeps the best wave read

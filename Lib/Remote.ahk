@@ -424,7 +424,7 @@ BotSendEmbed(embed, screenshot, wait) {
 BotSend(msg, screenshot, wait, embed := "") {
     if !BotReady()
         return false
-    png := screenshot ? CaptureScreenshotPng() : ""
+    png := MessagePicture(screenshot)
     if (png != "") {
         if IsObject(embed)
             embed["image"] := Map("url", "attachment://screenshot.png")
@@ -739,6 +739,7 @@ RemoteHeartbeat() {
     WriteWatchdogState(Map("Beat", A_NowUTC, "Running", isRunning ? 1 : 0, "Paused", remote.paused ? 1 : 0))
     if (accountName != "")                                   ; Accounts window (AccountInside.ahk)
         WriteWatchdogState(Map("Text", AccountText(), "Note", AccountNoteText()))
+    try KeepFpsLimit()                                       ; Roblox closed since: its FPS (FpsLimit.ahk)
     CheckStuck()
 }
 

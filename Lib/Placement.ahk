@@ -151,7 +151,7 @@ PlaceUnit(x, y, slot, target := "First") {
     CloseDefensePanel()               ; left open by the try before: it would be read as the answer of this one
     redBefore := RedTextVisible()     ; red text of an older try (see IsPlacementSuccessful)
     SendInput(String(slot))
-    Sleep(50)
+    PictureWait(50)
     BetterClick(x, y)
     Sleep(50)
     SendGameKey("q")
@@ -248,7 +248,7 @@ SetTargetPriority(target) {
 ; message still on screen would make a good placement look failed.
 IsPlacementSuccessful(redBefore := true) {
     loop 2 {
-        Sleep(100)
+        PictureWait(100)
         if UpgradeTabOpened()
             return true
         if NotEnoughMoneyVisible()
@@ -998,14 +998,20 @@ StartLotusSlot(lotus) {
 ; ------------------------------------------------------------------------------
 ; Farms far away (21/12/2026, user): a Farm is big and does not attack, it went among
 ; the other units and took their room. With "Farms far away" (Units tab):
-; - the 4 corners of the screen in turn, one spot each, until one takes a Farm (the
-;   corner farthest from the units first);
+; - all along the edges of the screen (user 26/12/2026: "all the sides, at the edge of the
+;   screen"; 72 s for one Farm in the 4 corners of Cursed Festival), each spot far from the
+;   refused ones and from the units, until one takes a Farm. Heaven's Stadium: the 4 corners
+;   in turn as before (its sides are walls and paths);
 ; - the next Farms around it, at the distance that works.
 ; Before 23/12/2026: one Farm per corner, and the same corner until a spot worked (the
 ; user's match on Planet Greenie: 29 s for one Farm, all refused in the first corner).
-; Corners: inside LOTUS_BOUNDS, clear of the game's buttons.
+; Corners (Stadium): inside LOTUS_BOUNDS, clear of the game's buttons.
 ; ------------------------------------------------------------------------------
 global FARM_CORNERS     := [[220, 200], [600, 180], [220, 440], [600, 440]]   ; client: top left, top right, bottom left, bottom right
+global FARM_BOUNDS      := { minX: 60, minY: 143, maxX: 735, maxY: 500 }   ; client: the edges (not in the Stadium)
+global FARM_SELL_RECT   := { x: 70, y: 370, width: 75, height: 40 }       ; "Sell" of the unit panel: no Farm to click there
+global FARM_EDGE_STEP   := 25      ; px between two of the spots looked at
+global FARM_EDGE_FAR    := 170     ; px: the next try this far from the refused ones, as long as there is an edge left
 global FARM_CORNER_STEP := 36      ; px between two spots of a corner...
 global FARM_CORNER_SIZE := 3       ; ...and how many on each side of it
 global FARM_RINGS       := [52, 69, 92, 115]   ; px between two Farms, the closest first...
@@ -1023,7 +1029,7 @@ PlaceFarmUnits(slot, s, farms, lotus) {
     try placed := PlaceOnSpots(slot, s, 0, () => NextFarmSpot(farms), (x, y, ok) => FarmSpotDone(farms, x, y, ok), &none)
     finally CoordToTest := mainList
     if (none && placed < s.count) {
-        AddToLog("Slot " slot ": no room left for a Farm in the corners, placed with the other units")
+        AddToLog("Slot " slot ": no room left for a Farm far away, placed with the other units")
         StartLotusSlot(lotus)
         placed := PlaceLotusUnits(slot, s, lotus, placed, s.count)
     }
@@ -1053,6 +1059,8 @@ NextFarmSpot(farms) {
             return spot
         farms.ring++, farms.miss := 0
     }
+    if !InStadiumMatch()
+        return EdgeSpot(farms)
     loop farms.corners.Length
         if IsObject(spot := CornerSpot(farms.corners[Mod(farms.turn + A_Index - 2, farms.corners.Length) + 1]))
             return spot
@@ -1068,6 +1076,8 @@ FarmSpotDone(farms, x, y, ok) {
         return
     }
     farms.bad.Push([x, y])
+    if (!beside && !InStadiumMatch())
+        return
     if !beside {                                    ; the corner after this one (a known spot may be in any of them)
         near := 1
         for i, c in farms.corners
@@ -1099,6 +1109,33 @@ BesideFarms(farms) {
     return best
 }
 
+; The next spot along the edges of the screen: close to an edge, far from the refused ones and
+; from the other units. 0 = none left
+EdgeSpot(farms) {
+    b := FARM_BOUNDS, best := 0, bestS := 0, units := [], y := b.minY + 1
+    for u in successfulCoordinates
+        if !IsBigUnit(SlotSettings(u.slot).option)
+            units.Push([u.x, u.y])
+    while (y <= b.maxY) {
+        x := b.minX + 1
+        while (x <= b.maxX) {
+            if FarmSpotFree(x, y) {
+                open := FARM_EDGE_FAR ** 2, room := 250 ** 2
+                for bad in farms.bad
+                    open := Min(open, (bad[1] - x) ** 2 + (bad[2] - y) ** 2)
+                for u in units
+                    room := Min(room, (u[1] - x) ** 2 + (u[2] - y) ** 2)
+                s := Sqrt(open) + 0.4 * Sqrt(room) - 0.9 * Min(x - b.minX, b.maxX - x, y - b.minY, b.maxY - y)
+                if (!best || s > bestS)
+                    best := [x, y], bestS := s
+            }
+            x += FARM_EDGE_STEP
+        }
+        y += FARM_EDGE_STEP
+    }
+    return best
+}
+
 ; The free spot closest to this corner, rather away from the middle
 CornerSpot(corner) {
     step := FARM_CORNER_STEP * UnitGap(), c := PlacementCenter(), best := 0, bestD := 0, n := 2 * FARM_CORNER_SIZE + 1
@@ -1114,7 +1151,8 @@ CornerSpot(corner) {
     return best
 }
 
-FarmSpotFree(x, y) => UnitSpotOk(x, y) && !CoordAlreadyTested(x, y) && !TooCloseToBigUnit(x, y) && !OnKnownRock(x, y, FARM_ROCK_GAP)
+FarmBounds() => InStadiumMatch() ? LOTUS_BOUNDS : FARM_BOUNDS
+FarmSpotFree(x, y) => UnitSpotOk(x, y, FarmBounds()) && !IsInsideRect(FARM_SELL_RECT, x, y) && !CoordAlreadyTested(x, y) && !TooCloseToBigUnit(x, y) && !OnKnownRock(x, y, FARM_ROCK_GAP)
 
 ; Places the units of a slot on spots chosen as they are tried (Farms, hills). next(): the
 ; best spot left [x, y], the same one again until it is done, 0 = none; done(x, y, ok): what
@@ -1439,7 +1477,7 @@ ClickUnit(x, y, waitMs := 0, hoverMs := 0, from := 0) {
                 }
             }
             MouseMove(ox + park[1], oy + park[2], 0)
-            Sleep(Max(UNIT_HOVER_WAIT, hoverMs))
+            PictureWait(Max(UNIT_HOVER_WAIT, hoverMs))
         }
         if from {
             side := UnitApproachSide(x, y, from)

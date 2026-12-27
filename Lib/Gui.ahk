@@ -378,6 +378,11 @@ BuildDungeonTab(g) {
             g.Add("Text", "x" x " y" (y + 3) " w115 h20", key ":"),
             BindNumber(g, "x" (x + 120) " y" y " w65 h22", ["DungeonScores", key]))
     }
+    general.Push(
+        BindCheck(g, "x832 y464 w410 h22", "Send the dungeon pictures to Discord", "DungeonCaptures"),
+        g.Add("Text", "x850 y488 w392 h34 c9AA5CE",
+            "Paths, boss room, shop, shrine and chest menu, with the points. "
+            . "Discord: System tab. Also kept in the Debug folder (15 MB an hour)."))
 
     ; --- Shop auto-buy (same items / order as SHOP_ITEMS in Dungeon.ahk) ---
     shop := ui.dungeonViews["Shop"]
@@ -832,6 +837,10 @@ BuildSystemTab(g) {
     several := g.Add("Button", "x1087 y518 w155 h26", "Several Accounts...")          ; AccountInside.ahk
     several.OnEvent("Click", ShowAccounts)
     general.Push(SectionTitle(g, "x832 y494 w410 h20", "More Desktops"), second, several)
+    fpsBox := g.Add("CheckBox", "x832 y590 w200 h22", "30 FPS, less CPU (beta)")               ; FpsLimit.ahk
+    fpsBox.Value := fpsLimit.on, fpsBox.OnEvent("Click", OnFpsBox)
+    general.Push(SectionTitle(g, "x832 y566 w410 h20", "Roblox"), fpsBox,
+        g.Add("Text", "x1041 y593 w201 h20 c9AA5CE", "Clicks missed? Turn it off."))
 
     ; --- Image Tools ---
     images := ui.systemViews["Images"]
@@ -1116,12 +1125,34 @@ ShowActivityOptions() {
 }
 
 ShowDungeonView(name, *) {
+    ; another view: some 60 controls hidden and 60 shown. Play: its rows change too
+    if (name != ui.dungeonView || name = "Play")
+        DrawOnce(SetDungeonView.Bind(name))
+    else
+        SetDungeonView(name)
+}
+
+; Many controls of the tab in front changed at once: Windows draws the tab once,
+; at the end, and not after each of them (seen as slow over Remote Desktop)
+DrawOnce(change) {
+    box := DllCall("GetParent", "Ptr", ui.noOptions.Hwnd, "Ptr")       ; what holds the controls of all the tabs
+    if !DllCall("IsWindowVisible", "Ptr", box)                         ; minimized, or being built
+        return change()
+    DllCall("SendMessageW", "Ptr", box, "UInt", 0x000B, "Ptr", 0, "Ptr", 0)            ; WM_SETREDRAW off
+    try change()
+    finally {
+        DllCall("SendMessageW", "Ptr", box, "UInt", 0x000B, "Ptr", 1, "Ptr", 0)
+        DllCall("RedrawWindow", "Ptr", box, "Ptr", 0, "Ptr", 0, "UInt", 0x185)         ; invalidate, erase, children, now
+    }
+}
+
+SetDungeonView(name) {
     ui.dungeonView := name
     isDungeon := (name != "Stadium" && name != "Survival" && name != "Other" && name != "Play")
     if isDungeon
         ui.dungeonPage := name
-    if ui.noOptions
-        ui.noOptions.Text := "No options for " AppConfig.Mode "."
+    if (ui.noOptions && ui.noOptions.Text != (none := "No options for " AppConfig.Mode "."))
+        ui.noOptions.Text := none
     for viewName, controls in ui.dungeonViews {
         shown := viewName = "Buttons" ? isDungeon : (viewName = name || (viewName = "Stadium" && name = "Survival"))
         for ctrl in controls

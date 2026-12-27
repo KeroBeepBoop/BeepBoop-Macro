@@ -21,6 +21,7 @@ global ENEL_PANEL_WAIT    := 1500   ; Sky Ark: wait this long for Enel's name in
 global ENEL_RETAKE_AFTER  := 2      ; Sky Ark: name not matching this many times in a row on Enel's spot -> taken again
 
 global R_UPGRADE_TAB     := [50, 110, 400, 460]
+global FIRST_PLACE       := [48, 420, 110, 452]    ; where "First" always is in it (its middle at 79, 436)
 global R_UNIT_EXISTENCE  := [280, 280, 300, 300]
 global R_MAX_UPGRADE     := [220, 320, 260, 350]
 global MAX_TAG           := { x: 199, y: 237, cols: 27, rows: 13, yellow: 45, dark: 90 }   ; client: "(MAX)" beside the level: its yellow points and the dark ones of the panel around it
@@ -65,8 +66,9 @@ global MEGUMIN_TARGET_DELAY := 300         ; between the ability click and the t
 global MISTY_PLACE_LEVEL    := 2           ; Misty is upgraded to this level as soon as he is placed
 global MISTY_UPGRADE_TIMEOUT := 90000      ; ...for this long at most (no money), then the placement goes on (ms)
 
+; The quickest first: this is asked all the time
 UpgradeTabOpened() {
-    return Seen(FirstPriority, R_UPGRADE_TAB) || Seen(UnitExistence, R_UNIT_EXISTENCE)
+    return Seen(UnitExistence, R_UNIT_EXISTENCE) || SeenInPlace(FirstPriority, R_UPGRADE_TAB, FIRST_PLACE)
 }
 
 ; ------------------------------------------------------------------------------
@@ -317,8 +319,27 @@ global ABILITY_KEY_AT     := [346, 333]      ; client: top left of the letter (7
 global ABILITY_KEY_WHITE  := [[0, 0], [3, 0], [6, 0], [0, 3], [0, 5], [3, 4], [0, 8], [0, 9], [3, 9], [6, 9]]
 global ABILITY_KEY_DARK   := [[3, 2], [6, 2], [3, 7], [6, 7], [-3, 0], [-3, 5], [-3, 9], [9, 0], [9, 5], [9, 9]]
 
-AbilityKeySeen(dx := 0, dy := 0, shot := true) {
-    x := ABILITY_KEY_AT[1], y := ABILITY_KEY_AT[2] + AbilityDy(), w := 18, h := 18      ; from 5 px left of it, 4 px above
+AbilityKeySeen(dx := 0, dy := 0, shot := true) => KeyLetterAt(ABILITY_KEY_AT[1], ABILITY_KEY_AT[2], ABILITY_KEY_WHITE, ABILITY_KEY_DARK, dx, dy, shot)
+
+; The button drawn smaller: while it recharges, and sometimes for a whole match although it is
+; ready (Griffin 26/12/2026 04:28 and 10:08, Chrollo 10:24: taken for "no button")
+global ABILITY_SMALL_AT    := [343, 332]
+global ABILITY_SMALL_WHITE := [[0, 0], [2, 0], [4, 0], [0, 2], [0, 5], [2, 3], [2, 4], [0, 7], [2, 7], [4, 7]]
+global ABILITY_SMALL_DARK  := [[2, 2], [4, 2], [2, 5], [4, 5], [-2, 0], [-2, 3], [-2, 7], [6, 0], [6, 3], [6, 7]]
+AbilityKeySmall(dx := 0, dy := 0, shot := true) => KeyLetterAt(ABILITY_SMALL_AT[1], ABILITY_SMALL_AT[2], ABILITY_SMALL_WHITE, ABILITY_SMALL_DARK, dx, dy, shot)
+
+; Two ability buttons, one above the other (Chrollo's "Phantom Tome" and "Bookmark", 26/12/2026 10:27)
+global ABILITY_TWO_DY := [-35, 30]             ; px from the place of a single one
+TwoAbilityKeys(dx := 0, dy := 0, shot := true) {
+    for off in ABILITY_TWO_DY
+        if !KeyLetterAt(ABILITY_KEY_AT[1], ABILITY_KEY_AT[2] + off, ABILITY_KEY_WHITE, ABILITY_KEY_DARK, dx, dy, shot)
+            return false
+    return true
+}
+
+; The letter with these white and dark points, its top left there (2 px around)
+KeyLetterAt(x, y, white, dark, dx, dy, shot) {
+    y += AbilityDy(), w := 18, h := 18                          ; from 5 px left of it, 4 px above
     grey := []
     for c in GridColors(x - 5, y - 4, w, h, 1, dx, dy, shot)
         grey.Push((((c >> 16) & 0xFF) * 38 + ((c >> 8) & 0xFF) * 75 + (c & 0xFF) * 15) >> 7)
@@ -326,10 +347,10 @@ AbilityKeySeen(dx := 0, dy := 0, shot := true) {
     for sy in [0, 1, 2, 3, -1, -2] {
         for sx in [0, -1, 1] {
             ok := true
-            for pt in ABILITY_KEY_WHITE
+            for pt in white
                 ok := ok && at(sx + pt[1], sy + pt[2]) >= 170
             if ok
-                for pt in ABILITY_KEY_DARK
+                for pt in dark
                     ok := ok && at(sx + pt[1], sy + pt[2]) <= 110
             if ok
                 return true

@@ -473,6 +473,13 @@ OpenUnitPanel(unit, want := "", &why := "") {
             unit.badPts := []
     }
     loop BUFFER_OPEN_TRIES {
+        ; not a timed click itself: the Buffer / Rukia clicks due go first (26/12/2026 10:23: 13 s
+        ; looking for a unit, a Rukia 6 s late and a Buffer left out)
+        if (want = "") {
+            BufferTick()
+            RukiaTick()
+            BufferTick()
+        }
         if (i > points.Length || misses >= BUFFER_MISSES || wrong >= UNIT_WRONG_TRIES)
             break
         pt := points[i]

@@ -206,35 +206,19 @@ MySid() {
 ; ==============================================================================
 ; Windows account (lower case) -> { id, active } of its desktop. active = false:
 ; nobody shows it (its window is closed), the mouse does not work in it
+; One question to Windows for all of it (26/12/2026): one more for each name took 6
+; times as much work, every 2 s
 WindowsSessions() {
-    found := Map(), list := 0, count := 0
-    if !DllCall("Wtsapi32\WTSEnumerateSessionsW", "Ptr", 0, "UInt", 0, "UInt", 1, "Ptr*", &list, "UInt*", &count)
+    found := Map(), list := 0, count := 0, level := 1
+    if !DllCall("Wtsapi32\WTSEnumerateSessionsExW", "Ptr", 0, "UInt*", &level, "UInt", 0, "Ptr*", &list, "UInt*", &count)
         return found
     loop count {
-        at := list + (A_Index - 1) * 24, id := NumGet(at, 0, "UInt"), state := NumGet(at, 16, "Int")
-        text := 0, size := 0
-        if !DllCall("Wtsapi32\WTSQuerySessionInformationW", "Ptr", 0, "UInt", id, "Int", 5, "Ptr*", &text, "UInt*", &size)    ; user
-            continue
-        user := StrLower(StrGet(text, "UTF-16"))
-        DllCall("Wtsapi32\WTSFreeMemory", "Ptr", text)
+        at := list + (A_Index - 1) * 56, state := NumGet(at, 4, "Int"), name := NumGet(at, 32, "Ptr")      ; WTS_SESSION_INFO_1
+        user := name ? StrLower(StrGet(name, "UTF-16")) : ""
         if (user != "" && !(found.Has(user) && found[user].active))
-            found[user] := { id: id, active: state = 0 }
+            found[user] := { id: NumGet(at, 8, "UInt"), active: state = 0 }
     }
-    DllCall("Wtsapi32\WTSFreeMemory", "Ptr", list)
-    return found
-}
-
-; Numbers of the sessions where Roblox is open, as the keys of a Map
-RobloxSessions() {
-    found := Map(), list := 0, count := 0
-    if !DllCall("Wtsapi32\WTSEnumerateProcessesW", "Ptr", 0, "UInt", 0, "UInt", 1, "Ptr*", &list, "UInt*", &count)
-        return found
-    loop count {
-        at := list + (A_Index - 1) * 24, name := NumGet(at, 8, "Ptr")          ; WTS_PROCESS_INFO: session, process, name, account
-        if (name && StrGet(name, "UTF-16") = "RobloxPlayerBeta.exe")
-            found[NumGet(at, 0, "UInt")] := true
-    }
-    DllCall("Wtsapi32\WTSFreeMemory", "Ptr", list)
+    DllCall("Wtsapi32\WTSFreeMemoryExW", "Int", 2, "Ptr", list, "UInt", count)
     return found
 }
 
@@ -269,6 +253,27 @@ DesktopSize(id) {
     return found
 }
 
+; Is that program open? For one of another Windows account, ProcessExist goes through all
+; the programs of the PC: 15-20 ms of processor, asked every second (26/12/2026). Windows
+; does not let us look at such a program, and says it does not exist once it is gone. It
+; can keep the number of a program that has ended: the long way too, every 10 s.
+ProcessOpen(pid) {
+    static sure := Map()                     ; pid -> A_TickCount of the last long way
+    if (h := DllCall("OpenProcess", "UInt", 0x100000, "Int", false, "UInt", pid, "Ptr")) {        ; SYNCHRONIZE
+        runs := DllCall("WaitForSingleObject", "Ptr", h, "UInt", 0, "UInt") = 258                  ; it has not ended
+        DllCall("CloseHandle", "Ptr", h)
+        return runs
+    }
+    if (A_LastError != 5)                    ; not "access denied": nobody has this number
+        return false
+    if (A_TickCount - sure.Get(pid, -10000) < 10000)
+        return true
+    if !ProcessExist(pid)
+        return false
+    sure[pid] := A_TickCount
+    return true
+}
+
 ; What the macro of that folder says (watchdog.ini, Remote.ahk). place: "old" =
 ; it does not say it (from before 22/12/2026)
 ; session: the one of its account; a macro of this folder open in another one is
@@ -282,7 +287,7 @@ MacroState(folder, session := "") {
     }
     Key(name, def := "") => RegExMatch(text, "im`a)^" name "=(.*)$", &m) ? Trim(m[1]) : def
     pid := Key("Pid", 0), beat := Key("Beat"), paused := Key("Paused", 0) = 1
-    alive := (session = "" || Key("Session") = "" || Key("Session") = session) && Key("Exit", 1) = 0 && IsInteger(pid) && pid && ProcessExist(Integer(pid)) != 0
+    alive := (session = "" || Key("Session") = "" || Key("Session") = session) && Key("Exit", 1) = 0 && IsInteger(pid) && pid && ProcessOpen(Integer(pid))
     fresh := beat ~= "^\d{14}$" && Abs(DateDiff(A_NowUTC, beat, "Seconds")) <= BEAT_MAX_S
     return { alive: alive, open: alive && (paused || fresh), running: Key("Running", 0) = 1, paused: paused,
              text: Key("Text"), note: Key("Note"), place: Key("Place", "old"), session: Key("Session"),
@@ -488,6 +493,8 @@ CopySettings(folder) {
         try IniDelete(A_LoopFilePath, "Team", "InGame")
     for key in ["RobloxX", "RobloxY", "Screen"]
         try IniDelete(to "active.ini", "Meta", key)
+    for key in ["FpsBefore", "FpsWritten"]                 ; of the other account's Roblox (FpsLimit.ahk)
+        try IniDelete(to "active.ini", "Roblox", key)
     return true
 }
 

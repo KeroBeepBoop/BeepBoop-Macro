@@ -104,7 +104,19 @@ SendChestMenuWebhook() {
     SendEmbed(MakeEmbed("🎁 Last room - chests", "Chest menu before opening the chests.", COLOR_INFO, [
         Field("Activity", CurrentMode()),
         Field("Session", FormatDuration(MacroStartTime))
-    ]), true)
+    ]), true, AppConfig.DungeonCaptures)
+}
+
+; A picture of the dungeon with what was read on it (DungeonShot, Dungeon.ahk). The box of
+; the Activity tab asks for it: sent with "Results & Alerts" off too.
+SendDungeonPicture(title, read, path) {
+    static warned := false
+    if DiscordSetUp(DiscordPrefs())
+        return SendEmbed(MakeEmbed(title, SubStr(read, 1, 3900), COLOR_INFO), path, true)
+    if !warned
+        AddToLog("Dungeon pictures: Discord is not set up (System tab), they are only kept in Debug.")
+    warned := true
+    return false
 }
 
 ; Something needs your attention (also written to the log)
@@ -151,6 +163,7 @@ FormatDuration(startTick) {
 ; ==============================================================================
 ; force: send even if "Results & Alerts" is off (disconnect alerts, test)
 ; wait : wait for Discord and return true on success (test button only)
+; screenshot: true = the macro window now, or the path of a picture already taken
 SendEmbed(embed, screenshot := false, force := false, wait := false) {
     static botWarned := false
     prefs := DiscordPrefs()
@@ -174,7 +187,7 @@ SendEmbed(embed, screenshot := false, force := false, wait := false) {
     }
 
     payload := ToJson(Map("embeds", [embed]))
-    png := screenshot ? CaptureScreenshotPng() : ""
+    png := MessagePicture(screenshot)
     if (png != "") {
         embed["image"] := Map("url", "attachment://screenshot.png")
         payload := ToJson(Map("embeds", [embed]))
@@ -255,6 +268,18 @@ WebhookSucceeded(http, who := "Webhook") {
         hint := " This webhook was deleted: make a new one (System tab)."
     AddToLogQuiet(who " refused by Discord (HTTP " status (reason != "" ? ": " reason : "") (code != "" ? ", code " code : "") ")." hint)
     return false
+}
+
+; The picture of a message, as a file that MultipartBody() deletes: a picture already
+; taken is copied, it stays in Debug
+MessagePicture(screenshot) {
+    if !InStr(screenshot, "\")
+        return screenshot ? CaptureScreenshotPng() : ""
+    try {
+        FileCopy(screenshot, WEBHOOK_SCREENSHOT, true)
+        return WEBHOOK_SCREENSHOT
+    }
+    return ""
 }
 
 ; Screenshot of the macro window (Roblox is visible through it) as a PNG file.

@@ -16,7 +16,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Off        ; only one all the same: OnlyThisMacro(), below
 
-global MACRO_VERSION := "v2.7"  ; shown in the title bar of the macro
+global MACRO_VERSION := "v2.7a"  ; shown in the title bar of the macro
 
 SendMode("Event")
 SetWorkingDir(A_ScriptDir)
@@ -39,6 +39,7 @@ CoordMode("Pixel", "Client")
 ; --- Macro ---
 #Include %A_ScriptDir%\Lib\Core.ahk
 #Include %A_ScriptDir%\Lib\SafeWin.ahk       ; window calls that never fail on a closed window
+#Include %A_ScriptDir%\Lib\FpsLimit.ahk      ; option: Roblox at 30 FPS
 #Include %A_ScriptDir%\Lib\LogFile.ahk       ; the log kept in Logs\ (one file a day)
 #Include %A_ScriptDir%\Lib\Web.ahk           ; JSON, zip, fingerprint of a file
 #Include %A_ScriptDir%\Lib\Webhook.ahk
@@ -87,6 +88,7 @@ InitSettings()
 LoadRemoteSettings()             ; Discord "Send with" (Lib/Remote.ahk), shown by the System tab
 LoadPlaylist()                   ; shown by the Main tab
 LoadAccount()                    ; its name, in the title bar
+LoadFpsLimit()                   ; option "30 FPS", shown by the System tab (Lib/FpsLimit.ahk)
 LogFileHeader()
 CheckScreenScale()               ; not 100 %: only an error message, the macro does not open (Lib/Core.ahk)
 BuildGui()

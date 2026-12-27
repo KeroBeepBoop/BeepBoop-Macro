@@ -203,7 +203,7 @@ KnownSpotFree(spot, option, group) {
     x := spot.x, y := spot.y
     if (option = "Griffin")                     ; far from the others (Griffin.ahk)
         return !spot.source.off && GriffinSpotOk(x, y)
-    if (spot.source.off || !UnitSpotOk(x, y, IsHillOption(option) ? HILL_BOUNDS : LOTUS_BOUNDS) || CoordAlreadyTested(x, y)
+    if (spot.source.off || !UnitSpotOk(x, y, IsHillOption(option) ? HILL_BOUNDS : option = "Farm" ? FarmBounds() : LOTUS_BOUNDS) || CoordAlreadyTested(x, y)
         || TooCloseToBigUnit(x, y) || NearOtherUnit(x, y, Floor(SPOT_ROOM * UnitGap())))
         return false
     if IsObject(group)

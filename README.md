@@ -82,7 +82,7 @@ Maps sets the camera and the walk at the start of each map. Most people never ne
 
 Cards is the order in which cards are picked. Drag a card to move it.
 
-System has the Discord messages, the keys and the picture tools.
+System has the Discord messages, the keys, the picture tools and an option to run Roblox at 30 FPS to use less CPU (beta).
 
 ## Presets
 

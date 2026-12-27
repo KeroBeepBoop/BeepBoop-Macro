@@ -27,6 +27,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 #NoTrayIcon
+#Include %A_ScriptDir%\Helper.ahk
 
 global STATE_INI := A_ScriptDir "\Settings\watchdog.ini"
 global CHECK_MS := 15000
@@ -39,7 +40,12 @@ global started := 0                ; copy just started: { pid, tick, tries, why,
 global lastCheck := A_TickCount    ; the PC slept: a check much later than CHECK_MS (Check)
 
 ProcessSetPriority("BelowNormal")
-SetTimer(Check, CHECK_MS)
+loop {
+    WaitQuietly(CHECK_MS)
+    if NewerCopyOpen()
+        ExitApp()
+    try Check()                    ; a file that can't be read or written for a moment: next time
+}
 
 Check() {
     global goneSince, gonePid, lastCheck, started

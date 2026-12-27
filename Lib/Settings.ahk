@@ -167,6 +167,7 @@ global SETTINGS_SCHEMA := [
     ["Dungeon", "StopAt2HP",         "StopAt2HP",         "bool"],
     ["Dungeon", "StopAt2HPMap",      "StopAt2HPMap",      "str"],
     ["Dungeon", "NoKeysMap",         "NoKeysMap",         "str"],
+    ["Dungeon", "SaveCaptures",      "DungeonCaptures",   "bool"],   ; pictures of the paths, shop, shrine, chests to Discord and Debug (DungeonShot, Dungeon.ahk)
     ["Infinite", "Leave",            "InfiniteLeave",     "bool"],   ; infinite left at a wave (LeaveWave, Match.ahk; user 24/12/2026), off = never
     ["Infinite", "LeaveWave",        "InfiniteLeaveWave", "int"],
     ["Survival", "HostKeys",         "SurvivalHostKeys",  "str"],    ; SURVIVAL_HOST_KEYS
@@ -215,7 +216,7 @@ DefaultConfig() {
         FarmsApart: true, InGameTeam: "Don't change",
         MegumiForm: "Atk", MegumiAdapt1: "Divine Wings", MegumiAdapt2: "Heavenly Force", MegumiAdapt3: "AdaptedSlash", ChrolloSlot: "None",
                 ReplayDungeon: true, BuyKeys: false, StopAt2HP: true,
-        StopAt2HPMap: "Shibuya Portal", NoKeysMap: "Shibuya Portal",
+        StopAt2HPMap: "Shibuya Portal", NoKeysMap: "Shibuya Portal", DungeonCaptures: false,
         InfiniteLeave: true, InfiniteLeaveWave: 40,
         SurvivalHostKeys: "Use first", SurvivalNoKeys: "Join Players", SurvivalSearchSec: 60, SurvivalWaitFull: true, SurvivalBoosts: "Best wave", SurvivalBuyCandy: true,     ; Stadium Survival with no Host Key left (SURVIVAL_NO_KEYS)
         StadiumUnitsAt: "Path entry",                              ; Heaven's Stadium units: octagon point by the way in, or the way in (STADIUM_UNITS_AT)
