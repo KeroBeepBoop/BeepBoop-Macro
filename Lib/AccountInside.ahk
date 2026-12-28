@@ -79,6 +79,7 @@ AccountReady() => accountName = "" || IniRead(ACCOUNT_INI, "Account", "Ready", 1
 ; Orders of the Accounts window
 ; ==============================================================================
 AccountPoll() {
+    brief := BriefThread()
     static asked := 0, place := "?"
     if (place != (new := WindowPlace()))
         WriteWatchdogState(Map("Place", place := new))
@@ -167,6 +168,8 @@ InstallThenSignIn() {
 ; The note stays unwritten when it starts (AccountNoteText): StartMacro comes
 ; back, or waits for a click, only when it did not
 AccountGo() {
+    if StartMustWait(AccountGo)
+        return
     global accountNote := "Not started: see its desktop."
     StartMacro()
     RemoteHeartbeat()

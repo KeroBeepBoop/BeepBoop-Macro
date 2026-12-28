@@ -253,6 +253,11 @@ PresetCodeWalk(c, cfg) {
         cfg.BuffCurse2 := c.Flag(Round(cfg.BuffCurse2, 2) != Round(cfg.BuffCurse, 2), 2) ? CodeCurse(c, cfg.BuffCurse2) : cfg.BuffCurse
     if roles.Has("Chrollo")                      ; (no older code has him)
         cfg.ChrolloSlot := c.Pick(cfg.ChrolloSlot, CODE_STEAL, 8)
+    for mode in played                           ; the same: 0 (an older code) = on
+        if (mode = STADIUM_CLIMB) {
+            cfg.StadiumBuyUpgrades := !c.Flag(!cfg.StadiumBuyUpgrades, 7)
+            break
+        }
 }
 
 ; A SPA curse (%), the usual ones shorter
@@ -384,7 +389,7 @@ CodeSettings(from) {
     for name in ["Mode", "AutoAbility", "DoQuests", "DoChallenges", "PriorityUpgrade", "UpgradeEqually", "FarmsApart",
                  "MegumiForm", "MegumiAdapt1", "MegumiAdapt2", "MegumiAdapt3", "ChrolloSlot", "BuffCurse", "BuffCurse2", "ReplayDungeon", "BuyKeys",
                  "StopAt2HP", "StopAt2HPMap", "NoKeysMap", "SurvivalHostKeys", "SurvivalNoKeys", "SurvivalSearchSec",
-                 "SurvivalWaitFull", "SurvivalBoosts", "SurvivalBuyCandy", "StadiumUnitsAt", "StadiumTimeStop", "InfiniteLeave", "InfiniteLeaveWave"]
+                 "SurvivalWaitFull", "SurvivalBoosts", "SurvivalBuyCandy", "StadiumUnitsAt", "StadiumTimeStop", "StadiumBuyUpgrades", "InfiniteLeave", "InfiniteLeaveWave"]
         cfg.%name% := from.%name%
     for name in ["UpgradeOrder", "CardPriority", "DungeonScores", "ShopBuy", "ShrineScores", "Matchmaking", "Replay"]
         cfg.%name% := from.%name%.Clone()

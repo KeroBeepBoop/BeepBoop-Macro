@@ -56,6 +56,7 @@ NoUpdatesHere() => UPDATE_REPO = "" || A_IsCompiled || FileExist(A_ScriptDir "\L
 
 ; Never waited for: read by a timer, the macro goes on meanwhile
 AskLastVersion() {
+    brief := BriefThread()
     SetTimer(AskLastVersion, -UPDATE_EVERY_MS)
     if (newVersion.busy || newVersion.ask)
         return
@@ -73,6 +74,7 @@ AskGitHub() {
 }
 
 ReadLastVersion() {
+    brief := BriefThread()
     http := newVersion.ask, answer := -1
     try answer := http.WaitForResponse(0) ? http.Status : 0
     if (answer = 0 && A_TickCount - newVersion.since < UPDATE_ANSWER_MS)

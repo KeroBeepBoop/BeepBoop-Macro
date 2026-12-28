@@ -293,6 +293,8 @@ SpotTried(ok, remembered, slot := 0) {
     }
 }
 
+SpotYenWaited() => IsObject(spotNow) ? spotNow.yen : 0
+
 ; Time spent waiting for yen (SpotMemoryDone)
 SpotYenWait(waiting) {
     if !IsObject(spotNow)

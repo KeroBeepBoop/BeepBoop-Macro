@@ -127,7 +127,7 @@ PlaylistPlay(row, matches := 0, minutes := 0) {
     modeOverride := ""
     playlist.row := row, playlist.matches := matches, playlist.start := A_TickCount - minutes * 60000
     SavePlaylistState()
-    SetStatus("Running - " AppConfig.Mode)
+    SetStatus("Running - " CurrentMode())
     AddToLog("Playlist " PlaylistText() ": " PresetLabel() " (" AppConfig.Mode ")")
 }
 
@@ -207,7 +207,7 @@ PlayAskedPreset(presetNum) {
         playlist.discord := prefs        ; Discord never set up in this preset: the messages go on (DiscordPrefs)
     modeOverride := ""
     if isRunning
-        SetStatus("Running - " AppConfig.Mode)
+        SetStatus("Running - " CurrentMode())
 }
 
 ; After a restart: the one asked before it, not played yet. True: changed.

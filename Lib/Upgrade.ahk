@@ -940,7 +940,7 @@ UpgradeUnit(x, y, nbUpgrade := 3, levelCap := 0, retry := false) {
         ; Stadium walls followed: the panel is closed before the scheduled
         ; tasks, not just after (they don't look at the walls while a unit
         ; panel is open: 17/12, 121 looks put off, Misty's panel open)
-        if ((stadiumWalls.Length || wallLater.Length || wallToBuy.Length || DefenseLookDue()) && UpgradeTabOpened())
+        if ((WallsWatched() || wallLater.Length || wallToBuy.Length || DefenseLookDue()) && UpgradeTabOpened())
             ClickPoint(PT_CLOSE_UPGRADE)
         CheckScheduledTasks()
         if cardSelectorOpened()
@@ -1014,14 +1014,14 @@ UpgradeUnit(x, y, nbUpgrade := 3, levelCap := 0, retry := false) {
             return false
         ; one unit at a time (priority): all the money; else nbUpgrade levels at most, then the next unit
         UpgradeByAuto(unit, (AppConfig.PriorityUpgrade && !AppConfig.UpgradeEqually) ? 99 : nbUpgrade)
-        if stadiumWalls.Length
+        if WallsWatched()
             StadiumWallTick(true)
         return false
     }
 
     if (isAccessible && levelCap > 0 && (level := ReadUnitLevel()) >= 0) {
         capped := UpgradeToCap(level, nbUpgrade, levelCap, unit)
-        if (!capped && stadiumWalls.Length)
+        if (!capped && WallsWatched())
             StadiumWallTick(true)
         return capped
     }
@@ -1032,7 +1032,7 @@ UpgradeUnit(x, y, nbUpgrade := 3, levelCap := 0, retry := false) {
         if (levelCap > 0 && LevelSeen(levelCap))
             return true
         if !MayUpgrade(unit, &last) {        ; Stadium: the price of a wall stays aside
-            if (stadiumWalls.Length && StadiumWallTick(true))
+            if (WallsWatched() && StadiumWallTick(true))
                 return false
             break
         }
@@ -1044,7 +1044,7 @@ UpgradeUnit(x, y, nbUpgrade := 3, levelCap := 0, retry := false) {
         ; Stadium: "A wall has fallen!" and the walls looked at after each R,
         ; not once per cycle (user 19/12/2026). A wall placed closes the
         ; panel: the next visit opens it again.
-        if (isAccessible && stadiumWalls.Length && StadiumWallTick(true))
+        if (isAccessible && WallsWatched() && StadiumWallTick(true))
             return false
     }
     Sleep(100 + UPGRADE_CYCLE_WAIT)   ; end of the cycle, before the "max upgrade" check and the next cycle

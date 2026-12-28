@@ -178,6 +178,7 @@ global SETTINGS_SCHEMA := [
     ["Survival", "SearchSeconds",    "SurvivalSearchSec", "int"],
     ["Stadium", "UnitsAt",           "StadiumUnitsAt",    "str"],    ; STADIUM_UNITS_AT (user 21/12/2026)
     ["Stadium", "TimeStop",          "StadiumTimeStop",   "bool"],   ; time stop charm (TimeStop.ahk)
+    ["Stadium", "BuyUpgrades",       "StadiumBuyUpgrades", "bool"],  ; Climb: the shop's upgrades (StadiumUpgrades.ahk)
     ["Cards",   "Priority",          "CardPriority",      "list"],
     ["System",  "WebhookURL",        "WebhookURL",        "str"],
     ["System",  "WebhookEnabled",    "WebhookEnabled",    "bool"],
@@ -220,7 +221,7 @@ DefaultConfig() {
         InfiniteLeave: true, InfiniteLeaveWave: 40,
         SurvivalHostKeys: "Use first", SurvivalNoKeys: "Join Players", SurvivalSearchSec: 60, SurvivalWaitFull: true, SurvivalBoosts: "Best wave", SurvivalBuyCandy: true,     ; Stadium Survival with no Host Key left (SURVIVAL_NO_KEYS)
         StadiumUnitsAt: "Path entry",                              ; Heaven's Stadium units: octagon point by the way in, or the way in (STADIUM_UNITS_AT)
-        StadiumTimeStop: true,
+        StadiumTimeStop: true, StadiumBuyUpgrades: true,
         DungeonScores: Map(
             "Shop", 50, "Shrine", 80, "Hoard", 30, "Chest", 20, "RareChest", 100,
             "Explosive", -10, "Flying", -15, "Health", -200, "HoardDrop", -30, "Shield", -22,

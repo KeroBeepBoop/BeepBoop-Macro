@@ -40,7 +40,7 @@ global ui := {
     syncers: [],               ; functions refreshing a control from AppConfig
     pickers: [],               ; activity pickers (category / activity / stage)
     dungeonViews: Map("General", [], "Shop", [], "Shrine", []    ; Activity tab: the Dungeon views,
-        , "Buttons", [], "Stadium", [], "Survival", [], "Other", []),   ; their buttons, the Stadium, the other activities
+        , "Buttons", [], "Stadium", [], "Survival", [], "Climb", [], "Other", []),   ; their buttons, the Stadium, the other activities
     dungeonView: "General",    ; view shown in the Activity tab
     dungeonPage: "General",    ; last Dungeon view opened
     systemViews: Map("General", [], "Webhook", [], "Bot", [], "Images", []),   ; System tab: its 2 views (Webhook / Bot: parts of General)
@@ -94,7 +94,7 @@ BuildGui() {
     ui.presetMenuBtn := g.Add("Button", "x1220 y40 w34 h24", "•••")
     ui.presetMenuBtn.OnEvent("Click", ShowPresetMenu)
 
-    tab := g.Add("Tab3", "x818 y72 w440 h554 +0x02000000 Background0x1E2129", ["Main", "Units", "Activity", "Maps", "Cards", "System"])
+    tab := g.Add("Tab3", "x818 y72 w440 h554 +0x02000000 Background0x1E2129", ["Main", "Units", "Activity", "Maps", "Cards", "Party", "System"])
     tab.OnEvent("Change", (*) => (ShowUnitOptions(), ShowActivityOptions(), RefreshActivityPickers()))
     ui.tab := tab
 
@@ -103,7 +103,8 @@ BuildGui() {
     tab.UseTab(3), BuildDungeonTab(g)
     tab.UseTab(4), BuildMapsTab(g)
     tab.UseTab(5), BuildCardsTab(g)
-    tab.UseTab(6), BuildSystemTab(g)
+    tab.UseTab(6), BuildPartyTab(g)                                       ; Party.ahk
+    tab.UseTab(7), BuildSystemTab(g)
     tab.UseTab()
 
     LoadRobloxHome()       ; where the macro window was dragged last time (Roblox picture at 35, 46 by default)
@@ -421,6 +422,14 @@ BuildDungeonTab(g) {
             "Middle circle: next to the base. Path entry: where the path comes in. "
             . "Deep in the path: as far as possible along the path."),
         BindCheck(g, "x832 y204 w300 h22", "Use the time stop charm when it is ready", "StadiumTimeStop"))
+
+    ; --- Stadium Climb (under the Stadium options, user 27/12/2026) ---
+    ui.dungeonViews["Climb"].Push(
+        SectionTitle(g, "x832 y238 w410 h20", "Stadium Climb"),
+        BindCheck(g, "x832 y264 w400 h22", "Buy upgrades with the tickets (Stadium Shop)", "StadiumBuyUpgrades"),
+        g.Add("Text", "x832 y294 w410 h52 c9AA5CE",
+            "After a floor: the walls first, then the other defenses. "
+            . "Max Health only when there is no defense left to buy."))
 
     ; --- Stadium Survival (under the Stadium options) ---
     ui.dungeonViews["Survival"].Push(
@@ -1078,6 +1087,7 @@ ShowLogTab() {
 ActivityView() {
     return AppConfig.Mode = "Dungeon" ? ui.dungeonPage
         : AppConfig.Mode = STADIUM_SURVIVAL ? "Survival"          ; Stadium options + Survival ones
+        : AppConfig.Mode = STADIUM_CLIMB ? "Climb"                ; Stadium options + Climb ones
         : IsStadiumMode(AppConfig.Mode) ? "Stadium"
         : PlayItemsOf(AppConfig.Mode).Length ? "Play" : "Other"
 }
@@ -1142,19 +1152,22 @@ DrawOnce(change) {
     try change()
     finally {
         DllCall("SendMessageW", "Ptr", box, "UInt", 0x000B, "Ptr", 1, "Ptr", 0)
+        ; the tab first: just clicked, it was still to be drawn, and its background went over the
+        ; options (26/12/2026: nothing in the Activity tab for an infinite)
+        DllCall("RedrawWindow", "Ptr", ui.tab.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x105) ; invalidate, erase, now
         DllCall("RedrawWindow", "Ptr", box, "Ptr", 0, "Ptr", 0, "UInt", 0x185)         ; invalidate, erase, children, now
     }
 }
 
 SetDungeonView(name) {
     ui.dungeonView := name
-    isDungeon := (name != "Stadium" && name != "Survival" && name != "Other" && name != "Play")
+    isDungeon := (name != "Stadium" && name != "Survival" && name != "Climb" && name != "Other" && name != "Play")
     if isDungeon
         ui.dungeonPage := name
     if (ui.noOptions && ui.noOptions.Text != (none := "No options for " AppConfig.Mode "."))
         ui.noOptions.Text := none
     for viewName, controls in ui.dungeonViews {
-        shown := viewName = "Buttons" ? isDungeon : (viewName = name || (viewName = "Stadium" && name = "Survival"))
+        shown := viewName = "Buttons" ? isDungeon : (viewName = name || (viewName = "Stadium" && (name = "Survival" || name = "Climb")))
         for ctrl in controls
             SetVisible(ctrl, shown)
     }
@@ -1758,6 +1771,7 @@ OnForegroundChange(hHook, event, hwnd, idObject, idChild, idThread, dwmsTime) {
 ; Windows does not always tell that the window in front changed: twice a second,
 ; the overlay found under Roblox goes back above it (nothing done otherwise)
 KeepAboveRoblox() {
+    brief := BriefThread()
     if (!ui.win || ui.winDrag || ui.syncingWin)
         return
     try {

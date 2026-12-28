@@ -153,6 +153,7 @@ IdAfter(a, b) => StrLen(a) != StrLen(b) ? StrLen(a) > StrLen(b) : StrCompare(a, 
 ; Reading the channel (timer, never waits: the macro goes on meanwhile)
 ; ==============================================================================
 BotPoll() {
+    brief := BriefThread()
     if !BotReady() || remote.badToken
         return
     if IsObject(remote.req) {
@@ -659,7 +660,7 @@ ResumeAfterRestart(args) {
         RemoteNotify("🔁 Macro restarted", why != "" ? "Reason: " why : "", false)
         return
     }
-    RemoteNotify("🔁 Macro restarted", (why != "" ? "Reason: " why "`n" : "") "Starting " AppConfig.Mode " again.", false)
+    RemoteNotify("🔁 Macro restarted", (why != "" ? "Reason: " why "`n" : "") "Starting " CurrentMode() " again.", false)
     SetTimer(StartMacro, -50)
 }
 
@@ -735,7 +736,21 @@ WriteWatchdogState(values) {
         try IniWrite(value, WATCHDOG_INI, "State", key)
 }
 
+; What a timer started must be finished before the run starts: the run never ends, and a timer it
+; interrupted never comes back. 27/12/2026 20:28: Start came during the heartbeat, no sign of life
+; for 3 min, the watchdog took the macro for frozen and started it again in the middle of a match.
+global START_WAIT_TIMERS := 5000     ; ms at most
+StartMustWait(who := StartMacro) {
+    static since := 0
+    if (!BriefThread.open || (since && A_TickCount - since > START_WAIT_TIMERS))
+        return (since := 0)
+    since := since || A_TickCount
+    SetTimer(who, -60)
+    return true
+}
+
 RemoteHeartbeat() {
+    brief := BriefThread()
     WriteWatchdogState(Map("Beat", A_NowUTC, "Running", isRunning ? 1 : 0, "Paused", remote.paused ? 1 : 0))
     if (accountName != "")                                   ; Accounts window (AccountInside.ahk)
         WriteWatchdogState(Map("Text", AccountText(), "Note", AccountNoteText()))

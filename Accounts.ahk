@@ -22,7 +22,8 @@
 ;                (RobloxBesides). The desktop closes once they have stopped
 ;   Start All    all the desktops first, then Roblox and the macros
 ;   Show / Hide  its window in front, or out of the way: it plays on. In front,
-;                it is under a gray film: the mouse stays out until a click
+;                it is under a gray film: the mouse stays out until a click.
+;                This window comes back in front of it, to have Hide at hand
 ;   + Add        makes a Windows account (AccountSetup.ahk, as administrator)
 ;   ••• > Delete deletes one made here, with all that is in it (same file)
 ;   Install RDP  puts RDP Wrapper in and turns Remote Desktop on (24/12/2026).
@@ -51,7 +52,9 @@ global MACRO_VERSION := VersionIn(A_ScriptDir)
 global PANEL_TITLE := "BeepBoop Accounts", PANEL_W := 700, ROW_H := 58
 global SLOW_S      := 90                ; an order not read after this: something is in the way
 global MACRO_CLOSED := "Its macro is closed.", WINDOW_CLOSED := "Its window is closed: the macro cannot play."
-global NEXT_DESKTOP_MS := 45000         ; Start All: a desktop that opens takes the PC for a while
+global NEXT_DESKTOP_MS := 45000         ; Start All: a desktop that opens takes the PC for a while; the next one once its macro is open, or after this
+global OPENING_MS := 60000              ; a desktop asked for with Show has this long to be on the screen (LookInFront)
+global FRONT_MS := 1500                 ; ... then this long to be the active window
 global MACRO_WAIT_S := 180              ; Start All: then its macro has this long to open (FIRST_S the first time)
 global STATE_GREEN := "9ECE6A", STATE_BLUE := "7AA2F7", STATE_ORANGE := "E0AF68", STATE_RED := "F7768E", STATE_GRAY := "6B7394"
 global ui := { win: 0, logoColor: LOGO_COLORS[Random(1, LOGO_COLORS.Length)] }      ; Popup.ahk, Look.ahk
@@ -60,6 +63,9 @@ global remote := { state: { kind: "ok", short: "", why: "" }, key: "ok|", next: 
 global covered := { film: 0, hwnd: 0, place: "" }                 ; film over a window of Windows (ShowUnderFilm)
 global REMOTE_LOOK_MS := 10000                                  ; Remote Desktop is looked at this often while all is well
 global accounts := [], startQueue := []
+global backInFront := 0                                         ; { a, until, seen }: Show was pressed, this window comes back in front of that desktop (ComeBack)
+global newFilesFor := Map()                                     ; folder -> the macro (its Pid) opened before its new files (KeepCopiesFresh)
+global copiesSeen := { marks: "", done: Map(), failed: Map() }
 
 SetWorkingDir(A_ScriptDir)
 OnError((e, *) => (AddToLog("Error: " e.Message " (" e.What ", line " e.Line ")"), 0))
@@ -74,6 +80,7 @@ KnowTheirMacros()
 LookAtRemote(true)
 BuildPanel()
 SetTimer(LookAtAll, 2000)
+SetTimer(KeepCopiesFresh, 10000)
 InitUpdate({ found: ShowNewVersion, playing: (*) => false, again: (*) => newVersion.seen := "" })      ; again: OpenAgainIfUpdated
 
 ; Every 2 s. The list of the desktops that are open: asked once for all
@@ -304,6 +311,8 @@ AccountState(a, sessions) {
         a.closeAt := 0
         if (closing >= 0)                                 ; it is closed
             waiting := 0
+        if (InQueue(a) && !a.openAt)                      ; "Closed." for 45 s: the user thought Start All had forgotten it (27/12/2026)
+            return S("Waiting for its turn: opens after " ((now := OpeningNow()) ? now.name : "the others") ".", STATE_BLUE)
         if (waiting && !slow)
             return S("Opening its desktop...", STATE_BLUE, , "Show")
         return waiting ? S("Its desktop did not open. Open it to see why.", STATE_ORANGE, "start", "Open")
@@ -346,6 +355,8 @@ AccountState(a, sessions) {
         return S(m.note, STATE_ORANGE, , "Show")
     if (m.note != "")
         return m.note ~= "^Not" ? S(m.note, STATE_RED, "start", "Show") : S(m.note, STATE_BLUE, "stop", "Show")
+    if (InQueue(a) && (now := OpeningNow()) && now != a)       ; started now, its Roblox would crash when that desktop opens
+        return S("Ready. Starts once " now.name " is open.", STATE_BLUE, "stop", "Show")
     return S("Ready - " m.text, STATE_BLUE, "start", "Show")
 }
 
@@ -419,6 +430,45 @@ SessionOf(a, sessions := 0) {
     return sessions.Has(StrLower(a.user)) ? sessions[StrLower(a.user)].id : ""
 }
 
+; The macros of the other accounts run from a copy of this folder. It was only made by the
+; Start of this window: Stop then Start in their desktop loaded the old files again
+; (27/12/2026, the portals). Now the copies follow by themselves, once the files of this
+; folder have stayed the same between two looks (an update may be writing them).
+KeepCopiesFresh() {
+    others := []
+    for a in accounts
+        if (a.folder != MACRO_DIR && a.set && !a.elsewhere && FileExist(a.folder "\Lib\Settings\account.ini"))
+            others.Push(a)
+    if !others.Length
+        return
+    marks := ""
+    try for path in MacroFiles()
+        marks .= FileGetSize(MACRO_DIR "\" path) " " FileGetTime(MACRO_DIR "\" path) "|" path "`n"
+    catch
+        return                                                              ; a file is being replaced: next time
+    if (marks != copiesSeen.marks) {
+        copiesSeen.marks := marks
+        return
+    }
+    for a in others {
+        if (copiesSeen.done.Get(a.folder, "") = marks)
+            continue
+        its := MacroState(a.folder, SessionOf(a))
+        try count := CopyMacro(a.folder)
+        catch as e {
+            if (copiesSeen.failed.Get(a.folder, "") != marks)               ; said once, tried again each time
+                copiesSeen.failed[a.folder] := marks, AddToLog(a.name ": its new files could not be copied yet (" e.Message ")")
+            continue
+        }
+        copiesSeen.done[a.folder] := marks
+        if !count
+            continue
+        if its.open
+            newFilesFor[a.folder] := its.pid
+        AddToLog(a.name ": " count " new files copied, read at its next Stop or Start")
+    }
+}
+
 StartAccount(a, ask := true) {
     if WindowWaits(a)
         TellWindow(a, false)
@@ -431,7 +481,8 @@ StartAccount(a, ask := true) {
         return
     }
     changed := a.folder != MACRO_DIR && CopyMacro(a.folder), its := MacroState(a.folder, SessionOf(a))
-    SendOrder(a.folder, its.open && (changed || its.place = "old") ? "restart" : "start", a.user)      ; it was opened with older files
+    older := its.pid && newFilesFor.Get(a.folder, 0) = its.pid
+    SendOrder(a.folder, its.open && (changed || older || its.place = "old") ? "restart" : "start", a.user)      ; it was opened with older files
     AddToLog(a.name ": start" (changed ? " (" changed " files copied)" : ""))
 }
 
@@ -542,8 +593,25 @@ StartAll(*) {
                 open.Push(a)
         startQueue.Length := 0, startQueue.Push(open*)
     }
-    if startQueue.Length
+    if startQueue.Length {
+        AddToLog("Start All: " startQueue.Length " account(s), " closed " desktop(s) to open")
         SetTimer(StartNext, -10)
+    }
+}
+
+InQueue(a) {
+    for other in startQueue
+        if (other = a)
+            return true
+    return false
+}
+
+; Start All: the desktop that opens now, 0 = none
+OpeningNow() {
+    for a in startQueue
+        if (a.openAt && A_TickCount - a.openAt < NEXT_DESKTOP_MS && !(DesktopActive(a) && MacroState(a.folder, SessionOf(a)).open))
+            return a
+    return 0
 }
 
 StartNext() {
@@ -551,12 +619,16 @@ StartNext() {
     for a in startQueue
         if (!a.openAt && !DesktopActive(a))
             next ? more++ : next := a
+    if (next && OpeningNow()) {
+        SetTimer(StartNext, -1000)
+        return
+    }
     if next {
         next.openAt := A_TickCount, done := false
         Guarded("Start", (*) => done := OpenDesktop(next, false))()
         if !done
             Forget(startQueue, next)
-        SetTimer(StartNext, -(done && more ? NEXT_DESKTOP_MS : 2000))
+        SetTimer(StartNext, -(done || !more ? 2000 : 10))
         return
     }
     if !startQueue.Length
@@ -573,6 +645,7 @@ StartNext() {
 }
 
 StopAll(*) {
+    AddToLog("Stop All" (startQueue.Length ? ", during Start All" : ""))
     startQueue.Length := 0
     SetTimer(StartNext, 0)
     for a in accounts
@@ -718,6 +791,7 @@ HideDesktop(a) {
     static told := false
     hwnd := WindowOf(a)
     RemoveFilm()
+    SetTimer(LookInFront, 0)
     if !WinThere(hwnd)
         return
     if OwnWindow(a) {
@@ -734,6 +808,33 @@ HideDesktop(a) {
     }
 }
 
+; After Show, this window comes back in front of the desktop, once, as if it was
+; clicked: Hide is at hand (27/12/2026, user: "you have to move the window to take
+; it away", "not on top, just as if it was active"). Any window can cover it after
+ComeBack(a) {
+    global backInFront := { a: a, until: A_TickCount + OPENING_MS, seen: 0 }
+    SetTimer(LookInFront, 100)
+}
+
+; The desktop can take a while to open. The user is in another window by then: nothing
+LookInFront() {
+    s := backInFront, hwnd := WindowOf(s.a), front := DllCall("GetForegroundWindow", "Ptr")
+    if (!panel.p || !WinThere(panel.p.hwnd) || DllCall("IsIconic", "Ptr", panel.p.hwnd))
+        return SetTimer(LookInFront, 0)
+    if !(hwnd && WinThere(hwnd) && !DllCall("IsIconic", "Ptr", hwnd) && DllCall("MonitorFromWindow", "Ptr", hwnd, "UInt", 0, "Ptr")) {
+        if (A_TickCount > s.until)
+            SetTimer(LookInFront, 0)
+        return
+    }
+    s.seen := s.seen ? s.seen : A_TickCount
+    ours := front = panel.p.hwnd, late := A_TickCount - s.seen > FRONT_MS
+    if (front = hwnd || (covered.film && covered.film.Is(front)) || (late && ours)) {
+        SetTimer(LookInFront, 0)
+        SafeWinActivate(panel.p.hwnd)
+    } else if late
+        SetTimer(LookInFront, 0)
+}
+
 ; "Show" / "Open". The window of Windows cannot show the macro alone nor have
 ; another bar: once, ours is offered for an account that has a file of the user
 ShowAccount(a) {
@@ -743,7 +844,8 @@ ShowAccount(a) {
             . "No: the window of Windows, as before. To change later: •••.", PANEL_TITLE, 0x24) = "Yes" ? 1 : 0
         SaveAccount(a)
     }
-    OpenDesktop(a)
+    if (OpenDesktop(a) || WindowOf(a))
+        ComeBack(a)
 }
 
 ; Its desktop moves from one window to the other, nothing in it stops
@@ -751,8 +853,8 @@ ChangeWindow(a) {
     a.own := OwnWindow(a) ? 0 : 1
     SaveAccount(a)
     AddToLog(a.name ": shown in the window of " (a.own ? "BeepBoop" : "Windows"))
-    if DesktopActive(a)
-        OpenDesktop(a)
+    if (DesktopActive(a) && OpenDesktop(a))
+        ComeBack(a)
 }
 
 ; The window of Windows takes the mouse as soon as it is the active one: a gray

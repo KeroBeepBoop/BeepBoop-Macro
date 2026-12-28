@@ -11,7 +11,8 @@
 ; - some units can't be stolen: the game writes an error, nothing else happens.
 ; So:
 ; - the slot to steal is chosen in the Units tab ("Chrollo steals slot", ChrolloSlot);
-; - as soon as he is placed (user 26/12/2026) he is upgraded to level CHROLLO_LEVEL, which has
+; - once every unit is placed (user 27/12/2026; not when yen is short: RaiseAbilities,
+;   Placement.ahk) he is upgraded to level CHROLLO_LEVEL, which has
 ;   the button ("Phantom Tome", key E, on the user's picture of "Lucil (Bookmark)", UPG [3]);
 ; - as soon as a unit of that slot is there (now, or after the placements of its slot), the one
 ;   closest to him is eaten, then placed again and upgraded with the others;

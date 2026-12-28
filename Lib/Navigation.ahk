@@ -105,18 +105,23 @@ global PT_STAGE_6_DOWN  := [290, 388]    ; the 6th one with its list scrolled do
 ; Portals (inventory -> portals tab -> search)
 global PORTALS := Map(
     "Shibuya Portal", {
-        tab: [540, 225], search: "Shibuya",
-        text: ShibuyaPortalText, textRegion: "",
-        use: [330, 370],
+        search: "Shibuya", text: ShibuyaPortalText,
         fallback: "Shibuya District Infinite"
     },
     "Deception Portal", {
-        tab: [435, 225], search: "Deception",
-        text: DeceptionPortalText, textRegion: [295, 215, 400, 250],
-        use: [350, 380],
+        search: "Deception", text: DeceptionPortalText,
         fallback: "Dungeon"
     }
 )
+; Inventory window measured on the captures of 27/12/2026 01:51 (UPD 21.6): the tabs are
+; 205-222 high, the search box 163-186. The old clicks (225, 190) were just under them.
+global PT_INV_PORTALS    := [532, 214]   ; "Portals" tab
+global PT_INV_SEARCH     := [500, 174]
+global PT_INV_FIRST      := [220, 290]   ; first card
+global PT_INV_CLOSE      := [660, 180]   ; red cross
+global PT_PORTAL_FRIENDS := [400, 352]   ; "Open Portal?": Open (Friends Only)
+global PORTAL_OPEN_WAIT  := 8000         ; ms: Open clicked -> "Game will begin soon..."
+global PORTAL_TRIES      := 2            ; then the fallback activity
 
 global currentActivity := "none"
 global legendStageOrder := 1    ; rotation used by "Legend Stage 1-2-3" and "1-2-3-4-5-6"
@@ -132,39 +137,44 @@ StartActivity(mode) {
     global playItem := ""
     ForgetActivity()
     if RegExMatch(mode, "^(.+) Infinite$", &m)
-        return GoToInfinite(m[1], !PlayMatchmaking(playItem := mode))
+        return GoToInfinite(m[1], !UsesMatchmaking(playItem := mode))
     if (RegExMatch(mode, LEGEND_NAME, &m) && LEGEND_WORLDS.Has(m[1])) {
         n := NextLegendStage(m[2], LegendStages(m[1]))
         playItem := m[1] " Legend Stage " n
-        return GoToLegendStage(m[1], n, !PlayMatchmaking(playItem))
+        return GoToLegendStage(m[1], n, !UsesMatchmaking(playItem))
     }
     if IsObject(ParseRaid(mode))
-        return GoToRaid(mode, !PlayMatchmaking(playItem := mode))
+        return GoToRaid(mode, !UsesMatchmaking(playItem := mode))
     if PORTALS.Has(mode)
         return GoToPortal(mode)
 
     switch mode {
         case "Dungeon":               GoToDungeon()
         case "Cursed Womb":           GoToCursedWomb()
-        case "Infinity Castle":       GoToInfinityCastle(!PlayMatchmaking(playItem := mode))
-        case "Summer Event":          GoToSummerEvent(!PlayMatchmaking(playItem := mode))
-        case "Misty Village - Day":   GoToMistyVillage("Day", !PlayMatchmaking(playItem := mode))
-        case "Misty Village - Night": GoToMistyVillage("Night", !PlayMatchmaking(playItem := mode))
-        case "Misty Village - Blood Moon": GoToMistyVillage("BloodMoon", !PlayMatchmaking(playItem := mode))
-        case "Misty Tower":           GoToMistyTower(!PlayMatchmaking(playItem := mode))
+        case "Infinity Castle":       GoToInfinityCastle(!UsesMatchmaking(playItem := mode))
+        case "Summer Event":          GoToSummerEvent(!UsesMatchmaking(playItem := mode))
+        case "Misty Village - Day":   GoToMistyVillage("Day", !UsesMatchmaking(playItem := mode))
+        case "Misty Village - Night": GoToMistyVillage("Night", !UsesMatchmaking(playItem := mode))
+        case "Misty Village - Blood Moon": GoToMistyVillage("BloodMoon", !UsesMatchmaking(playItem := mode))
+        case "Misty Tower":           GoToMistyTower(!UsesMatchmaking(playItem := mode))
         case "Stadium Climb", "Stadium Fight", "Stadium Survival":
             ; Lib/Stadium.ahk (Climb at floor 200: Fight; Fight lost: Climb back;
             ; Survival with no Host Key left: players joined, or Fight)
             StadiumSurvivalPlan()            ; new Host Keys at 00:00 UTC: own Survival again
             GoToStadiumFight(StadiumPlaysFight(), StadiumPlaysSurvival())
-        case "Artifacts":             GoToArtifacts(1, !PlayMatchmaking(playItem := mode))
-        case "Artifacts2":            GoToArtifacts(2, !PlayMatchmaking(playItem := mode))
+        case "Artifacts":             GoToArtifacts(1, !UsesMatchmaking(playItem := mode))
+        case "Artifacts2":            GoToArtifacts(2, !UsesMatchmaking(playItem := mode))
         default:                      SendAlert("Unknown activity: " mode)
     }
 }
 
+; Find Match for this stage? Never with a party: Play Here (Party.ahk)
+UsesMatchmaking(item) => !PartyHost() && PlayMatchmaking(item)
+
 ; Activity selected in the UI (can be overridden at runtime, e.g. low HP in dungeon)
 CurrentMode() {
+    if PartyGuest()                      ; the host chooses (Party.ahk)
+        return PARTY_GUEST
     return (modeOverride != "") ? modeOverride : AppConfig.Mode
 }
 
@@ -184,8 +194,9 @@ PlaySolo(solo := true) {
 }
 
 PlayMisty(solo := true) {
+    solo := solo || PartyHost()
     global lastStartSolo := solo      ; end of match: Replay (solo) or Find Match (Match.ahk)
-    if solo
+    if (solo && !PartyHost())         ; the party may not be friends
         ClickWait(PT_FRIENDS_ONLY[1], PT_FRIENDS_ONLY[2], 500)
     ClickPoint(PT_PLAY)
     if WaitUntil(() => Seen(SelectModeText, R_SELECT_MODE), MODE_POPUP_WAIT) {
@@ -207,7 +218,8 @@ PlayMisty(solo := true) {
 
 ; "Friends only" + "Start" on the Misty / Infinity Castle style start screen
 StartFriendsOnly(delay := 200) {
-    ClickWait(PT_FRIENDS_ONLY_2[1], PT_FRIENDS_ONLY_2[2], delay)
+    if !PartyHost()
+        ClickWait(PT_FRIENDS_ONLY_2[1], PT_FRIENDS_ONLY_2[2], delay)
     ClickPoint(PT_START_2)
 }
 
@@ -237,11 +249,73 @@ GoToPlayWaitingRoom(roomNumber := 1) {
 ; font of 10/12/2026 (0 of 168 captures with this window).
 FindWeeklyPopUp() {
     CloseGameWindows()                       ; the other windows the lobby opens by itself (Match.ahk)
+    ClosePlayerProfile()
     if !WeeklyPopUpSeen()
         return false
     AddToLog("'Don't Miss Out!' window closed")
     ClickWait(PT_WEEKLY_CLOSE[1], PT_WEEKLY_CLOSE[2], 500)
     return true
+}
+
+; The profile of another player (units, titles), opened by a click that fell on them: it stays over
+; the "Select World" list until its red X is clicked. In the night of 27/12/2026 the way to Shibuya
+; Infinite was made 5 times in 5 minutes, then 11 times in 15, for nothing.
+; In a match it is higher, and lower again with the party's box above it: its X is looked for there.
+; 27/12/2026 21:17 (user): never closed in a party, it hid the right of the field and the wall clicked
+; there was refused.
+global PT_PROFILE_X  := [765, 212]       ; lobby
+global PROFILE_X_LOOK := [718, 100, 190] ; match: x, and y from .. to (156 with a party of 2)
+ClosePlayerProfile() {
+    if !PlayerProfileSeen(&x, &y)
+        return false
+    ClickPoint([x, y])
+    gone := WaitUntil(() => !PlayerProfileSeen(), 1000)
+    AddToLog("Another player's profile " (gone ? "closed" : "still open"))
+    Sleep(200)
+    return gone
+}
+
+PlayerProfileSeen(&x := 0, &y := 0) {
+    if ProfileWindowAt(PT_PROFILE_X[1], PT_PROFILE_X[2]) {
+        x := PT_PROFILE_X[1], y := PT_PROFILE_X[2]
+        return !WeeklyPopUpSeen()        ; (over the list of the teams: Load and Accept, two green bars too)
+    }
+    ; one look at the column of its X: red on both sides of the white
+    look := PROFILE_X_LOOK, cols := 17, px := GridColors(look[1] - 8, look[2], cols, look[3] - look[2] + 1)
+    loop look[3] - look[2] + 1 {
+        i := (A_Index - 1) * cols
+        if (IsRed(px[i + 1]) && IsWhite(px[i + 9]) && IsRed(px[i + 17]) && ProfileWindowAt(look[1], at := look[2] + A_Index - 1)) {
+            x := look[1], y := at
+            return true
+        }
+    }
+    return false
+    IsRed(c) => (c >> 16 & 0xFF) >= 150 && (c >> 16 & 0xFF) - Max(c >> 8 & 0xFF, c & 0xFF) >= 80
+    IsWhite(c) => Min(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF) >= 170
+}
+
+; The window whose red X is at x, y: its two green tabs (Units, Titles) and the dark between them
+ProfileWindowAt(x, y) {
+    return ShowsColour("white", x, y) && ShowsColour("red", x - 8, y - 6) && ShowsColour("red", x + 8, y)
+        && ShowsColour("green", x - 189, y + 84) && ShowsColour("green", x - 135, y + 84) && ShowsColour("green", x - 125, y + 84) && ShowsColour("green", x - 71, y + 84)
+        && ShowsColour("dark", x - 131, y + 77)
+}
+
+; In the room of an Infinite / a Story, no match started: only its red Cancel (no green Start above)
+global PT_ROOM_CANCEL := [400, 525]
+LeaveRoom() {
+    if !RoomSeen()
+        return false
+    ClosePlayerProfile()
+    ClickPoint(PT_ROOM_CANCEL)
+    gone := WaitUntil(() => !RoomSeen(), 2000)
+    AddToLog("Still in the room of the last start: " (gone ? "left" : "Cancel clicked, still in it"))
+    Sleep(500)
+    return gone
+}
+RoomSeen() {
+    return ShowsColour("red", 348, 525) && ShowsColour("red", 452, 525) && ShowsColour("red", 360, 512) && ShowsColour("red", 440, 512)
+        && !ShowsColour("red", 330, 525) && !ShowsColour("red", 470, 525) && !ShowsColour("green", 360, 465) && !ShowsColour("green", 440, 465)
 }
 
 ; Its red X (white cross in the middle), and its dark left side twice
@@ -437,7 +511,7 @@ GoToMistyVillage(stage := "Day", solo := "") {
         if PixelSeen(COLOR_RED_TEXT, 380, 420, 440, 470) {
             ClickWait(590, 205, 200)
             global playItem := "Misty Village - Day"
-            return GoToMistyVillage("Day", !PlayMatchmaking(playItem))
+            return GoToMistyVillage("Day", !UsesMatchmaking(playItem))
         }
         if (stage = "BloodMoon") {
             Sleep(300)                       ; stage panel drawn
@@ -550,28 +624,127 @@ GoToArtifacts(stage := 1, solo := true) {
 ; ==============================================================================
 ; Portals / Cursed Womb
 ; ==============================================================================
+; Inventory > Portals > search > first card > Use > Open (Friends Only) > Start
+; (27/12/2026, user: "macro doesn't manage to do shibuya portals"). A portal already
+; open: only Start. None left, or not opened PORTAL_TRIES times: the fallback.
 GoToPortal(portalName) {
-    portal := PORTALS[portalName]
+    portal := PORTALS[portalName], result := ""
     SetActivity(StrReplace(portalName, " ") "s", "Going To " portalName)
-    ClickWait(PT_INVENTORY[1], PT_INVENTORY[2], 1000)
-    ClickWait(portal.tab[1], portal.tab[2], 1000)
-    ClickWait(530, 190, 1000)  ; search box
-    Send(portal.search)
-    Sleep(500)
-    ClickWait(220, 290, 1000)  ; first portal
-
-    if Seen(portal.text, portal.textRegion) {
-        AddToLog("Found " portalName)
-        ClickWait(portal.use[1], portal.use[2], 1000)
-        ClickWait(400, 350, 500)   ; play with friends
-        ClickWait(400, 460, 500)   ; play
-        WaitForLoadingScreen()
-        return
+    if !PortalPanelSeen()
+        LeaveRoom()                          ; (the inventory can't be opened there)
+    loop PORTAL_TRIES {
+        result := PortalPanelSeen() ? "open" : OpenPortal(portalName, portal)
+        if (result != "failed")
+            break
+        path := SaveDebugCapture("PortalNotOpened", , true)
+        AddToLog(portalName " not opened, try " A_Index "/" PORTAL_TRIES (path != "" ? " (capture: " path ")" : ""))
+        ClosePortalWindows()
     }
-
-    AddToLog(portalName " not found")
-    ClickWait(PT_CLOSE_LIST[1], PT_CLOSE_LIST[2], 500)
+    if (result = "open")
+        return StartPortal()
+    if (result = "none") {
+        AddToLog(portalName " not found")
+        ClosePortalWindows()
+    }
     StartActivity(portal.fallback)
+}
+
+; "open" (its lobby, or the loading screen already), "none" = no such portal, "failed"
+OpenPortal(portalName, portal) {
+    if !InventorySeen() {
+        ClickPoint(PT_INVENTORY)
+        WaitUntil(InventorySeen, 2000)
+        Sleep(400)
+    }
+    ClickWait(PT_INV_PORTALS[1], PT_INV_PORTALS[2], 800)
+    ClickWait(PT_INV_SEARCH[1], PT_INV_SEARCH[2], 400)
+    Send("{End}{BackSpace 20}")          ; what an earlier search left
+    Send(portal.search)
+    typed := WaitUntil(PortalSearchTyped, 1000)
+    Sleep(500)
+    ClickPoint(PT_INV_FIRST)
+    use := 0
+    WaitUntil(() => use := PortalUseButton(), 1500)
+    if !use
+        return typed ? "none" : "failed"
+    ; the search did not take: only a card with the right name is used
+    if (!Seen(portal.text) && !typed)
+        return "failed"
+    AddToLog("Found " portalName)
+    ClickPoint(use)
+    WaitUntil(PortalConfirmSeen, 2000)
+    Sleep(200)
+    ClickPoint(PT_PORTAL_FRIENDS)
+    return WaitUntil(() => PortalPanelSeen() || IsLoadingScreen(), PORTAL_OPEN_WAIT, 200) ? "open" : "failed"
+}
+
+StartPortal() {
+    loop 3 {
+        if IsLoadingScreen()
+            return
+        AddToLog("Portal open, Start")
+        ClickPoint(PT_STADIUM_PORTAL_START)
+        if WaitForLoadingScreen()
+            return
+    }
+    AddToLog("Portal: no loading screen after Start")
+}
+
+ClosePortalWindows() {
+    if PortalConfirmSeen()
+        ClickWait(546, 352, 500)         ; its Cancel
+    if InventorySeen()
+        ClickWait(PT_INV_CLOSE[1], PT_INV_CLOSE[2], 500)
+}
+
+; "Game will begin soon...": the same panel as the Stadium's
+PortalPanelSeen() => SeenExact(StadiumPortalText, R_STADIUM_PORTAL)
+
+; Its red cross
+InventorySeen() {
+    return ShowsColour("red", 645, 180) && ShowsColour("red", 677, 180)
+        && ShowsColour("red", 650, 166) && ShowsColour("red", 672, 190)
+}
+
+; "Open Portal?": Open (green), Friends Only, Cancel (red)
+PortalConfirmSeen() {
+    return ShowsColour("green", 200, 365) && ShowsColour("green", 305, 340)
+        && ShowsColour("red", 495, 365) && ShowsColour("red", 600, 340)
+        && ShowsColour("dark", 326, 352) && ShowsColour("dark", 474, 352)
+}
+
+; Black letters in the search box (none when it is empty)
+PortalSearchTyped() {
+    black := 0
+    for c in GridColors(432, 167, 64, 8, 2)
+        black += Max(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF) <= 48
+    return black >= 12
+}
+
+; Middle of the green "Use" of a card's panel, 0 = not there. Delete is 5 px under it and
+; the panel's height changes with the portal's modifiers: never a fixed click. Use = a green
+; bar 16-24 px high with a red one just under it.
+PortalUseButton() {
+    static X0 := 200, Y0 := 60, STEP := 4, COLS := 101, ROWS := 116
+    grid := GridColors(X0, Y0, COLS, ROWS, STEP), found := Map()
+    loop COLS {
+        col := A_Index, kinds := ""
+        loop ROWS {
+            c := grid[(A_Index - 1) * COLS + col], r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
+            kinds .= g >= 130 && g - r >= 80 && g - b >= 80 ? "g" : r >= 120 && r - g >= 80 && r - b >= 80 ? "r" : "."
+        }
+        if (at := RegExMatch(kinds, "(?<!g)(g{4,6})\.{1,2}r{4,6}(?!r)", &m)) {
+            key := at "|" m.Len[1]
+            if !found.Has(key)
+                found[key] := { n: 0, left: col, right: col, top: at, rows: m.Len[1] }
+            found[key].n++, found[key].right := col
+        }
+    }
+    best := 0
+    for , bar in found
+        if (bar.n >= 10 && (!best || bar.n > best.n))
+            best := bar
+    return best ? [X0 + (best.left + best.right - 2) * STEP // 2, Y0 + (2 * best.top + best.rows - 3) * STEP // 2] : 0
 }
 
 GoToCursedWomb() {

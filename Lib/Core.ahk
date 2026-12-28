@@ -79,7 +79,7 @@ global R_CANNOT_PLACE_LEFT  := [262, 448, 282, 484]  ; CLIENT: start of "Cannot 
 global R_CANNOT_PLACE_RIGHT := [520, 448, 538, 484]  ; CLIENT: end of it (red up to x 532; "Not enough money!" only up to x 509)
 global R_WAVE_COUNTER      := [155, 86, 365, 141]   ; "Wave NN" counter at the top left (client 120-330, 40-95; "Wave 50" found centred at 198, 66)
 global WAVE_CHECK_EVERY    := 2000                  ; ms between two looks at the wave number (ShouldLeaveNow)
-global MATCH_CHECK_EVERY   := 1000                  ; ms between two end of match / disconnect checks while placing (Spiral Lotus)
+global MATCH_CHECK_EVERY   := 2000                  ; ms between two end of match / disconnect checks while placing (Spiral Lotus)
 global R_SELECT_MODE       := [320, 261, 450, 311]   ; "Select" of the Misty "Select Mode" popup (client 285-415, 215-265)
 global R_HOLIDAY_TITLE     := [428, 178, 623, 218]   ; "CALENDAR" of the Holiday Calendar title (client 393-588, 132-172)
 global R_HOLIDAY_CLAIM     := [399, 530, 471, 558]   ; text of its Claim button (client 364-436, 484-512)
@@ -96,7 +96,6 @@ global PT_BACK_TO_LOBBY  := [376, 117]   ; fallback only (dungeon): since "Find 
 global PT_CLOSE_MENU     := [670, 145]   ; close dungeon menu
 global PT_SETTINGS       := [27, 574]
 global PT_EXIT_SETTINGS  := [580, 150]
-global PT_PROFILE_TAB    := [720, 125]
 global PT_SKIP_DIALOGUE  := [400, 400]
 
 ; ---------- Pixel colors ----------
@@ -441,6 +440,13 @@ OnePicture(look) {
         lookOnPicture := false
         Critical(before)
     }
+}
+
+; The color of a point (client) on that picture, -1 = outside
+PictureColor(x, y) {
+    bits := FindText().GetBitsFromScreen(, , , , 0, &zx, &zy, &zw, &zh)
+    x += SCREEN_TO_CLIENT_X - zx, y += SCREEN_TO_CLIENT_Y - zy
+    return bits.Scan0 && x >= 0 && y >= 0 && x < zw && y < zh ? NumGet(bits.Scan0 + y * bits.Stride + x * 4, "UInt") & 0xFFFFFF : -1
 }
 
 ; PixelSeen (exact color) on that picture
@@ -945,7 +951,7 @@ SaveDebugCapture(label, subDir := "", force := false, under := "") {
 ; Snapshots and the other pictures are never touched.
 global STADIUM_CAPTURES_KEPT := 300
 global CAPTURES_TRIM_MAX     := 15
-global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey)_(\d{8}_\d{6}_\d{3})\.png$"
+global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey|Portal(?:NotOpened|End))_(\d{8}_\d{6}_\d{3})\.png$"
 
 OldStadiumCaptures(dir, kept, most) {
     list := "", count := 0, old := []
@@ -986,7 +992,7 @@ CaptureRectPng(x, y, w, h, path, under := "") {
 ; The picture with a dark strip under it where text is written (user 26/12/2026: what was
 ; read in the dungeon, with the points). The game itself stays as it was, at the same place.
 TextUnder(pBitmap, w, h, text) {
-    Draw(gr, y, height, measure) => Gdip_TextToGraphics(gr, text, "x6 y" y " w" (w - 12) " h" height " cffe8e8ee r4 s13", "Segoe UI", w, height, measure)
+    Draw(gr, y, height, measure) => Gdip_TextToGraphics(gr, text, "x6 y" y " w" (w - 12) " h" height " cffe8e8ee r4 s18", "Segoe UI", w, height, measure)
     small := Gdip_GraphicsFromImage(pBitmap), box := StrSplit(Draw(small, 0, 2000, 1), "|"), Gdip_DeleteGraphics(small)
     if (box.Length < 4 || !IsNumber(box[4]))
         return pBitmap                              ; not measured: the picture alone

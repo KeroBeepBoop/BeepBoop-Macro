@@ -58,6 +58,8 @@ RunTask(task) {
 ; Called very often: queues time based tasks (challenges, dungeon keys)
 ; and runs the buffer activations that are due
 CheckScheduledTasks() {
+    GuestNewMatch()       ; guest of a party: the host is already in the next match (Party.ahk)
+    LeavePartyTick()      ; "Leave party?" (Party.ahk)
     CheckChallengeAvailable()
     CheckBuyKeys()
     TimeStopTick()        ; Heaven's Stadium: the time stop charm (TimeStop.ahk)

@@ -4,7 +4,8 @@
 ; ==============================================================================
 ; Lib/Rukia.ahk - "Rukia" units (new way, asked 13/12/2026)
 ; ==============================================================================
-; 1. Every unit of the Rukia slot is placed first.
+; 1. Every unit of the Rukia slot is placed, then the ones of the other slots
+;    (user, 27/12/2026; not when yen is short: RaiseAbilities, Placement.ahk).
 ; 2. Then each one is upgraded until its ability switch shows ("Off"); the
 ;    switch is not clicked yet.
 ; 3. Then their auto ability is turned ON one by one: never before
@@ -45,6 +46,7 @@ global rukiaStartAt := 0      ; A_TickCount fixed for the first ON click (0: not
 
 global rukiaQueue  := []      ; units waiting for their ON click, in order: {unit, ready (placed at), tries, name}
 global rukiaLastOn := 0       ; A_TickCount of the last ON click of the match (0: none yet)
+global rukiaToCome := 0       ; Rukias of the chain whose ability is not there yet (RaiseRukias)
 global rukiaBusy   := false   ; an ON click is running (no re-entry)
 
 ; A Rukia turned ON late leaves a gap in the slow at every turn, for the whole match (user 26/12/2026:
@@ -59,19 +61,23 @@ global rukiaMends       := 0
 
 ; New match: forget the Rukias of the previous one
 ResetRukia() {
-    global rukiaQueue := [], rukiaLastOn := 0, rukiaBusy := false, rukiaStartAt := 0, rukiaOn := [], rukiaMends := 0
+    global rukiaQueue := [], rukiaLastOn := 0, rukiaBusy := false, rukiaToCome := 0, rukiaStartAt := 0, rukiaOn := [], rukiaMends := 0
 }
 
-; Places the units of a Rukia slot, then upgrades each to its ability and
-; queues its ON click. Returns the number of units placed.
+; Places the units of a Rukia slot. Returns the number of units placed.
 PlaceRukiaUnits(slot, s, lotus) {
     StartLotusSlot(lotus)
-    placed := PlaceLotusUnits(slot, s, lotus, 0, s.count)
+    return PlaceLotusUnits(slot, s, lotus, 0, s.count)
+}
+
+; Upgrades each Rukia of the slot to its ability and queues its ON click
+RaiseRukias(slot) {
+    global rukiaToCome
     units := SlotUnits(slot)
     chain := Min(units.Length, RUKIA_CHAIN)
     AddToLog("Rukia slot " slot ": " units.Length " placed, the first " chain " upgraded to their ability (21 s chain)"
         . (units.Length > chain ? ", the others are normal units" : ""))
-    missed := []
+    missed := [], rukiaToCome := chain
     for i, unit in units {
         if (i > chain)
             break
@@ -80,6 +86,7 @@ PlaceRukiaUnits(slot, s, lotus) {
         name := "Rukia " i " (slot " slot ")"
         if !RukiaToAbility(unit, name)
             missed.Push({ unit: unit, name: name, why: RukiaMissedWhy() })
+        rukiaToCome--
     }
     ; its switch not seen (an attack or an enemy over it, another unit opened):
     ; once more after the others (23/12/2026: 2 matches with a Rukia never ON)
@@ -91,7 +98,6 @@ PlaceRukiaUnits(slot, s, lotus) {
             SaveDebugCapture("RukiaNoSwitch", , true)
         }
     }
-    return placed
 }
 
 ; Why the switch of the unit just visited was not seen (for the log)
@@ -171,9 +177,9 @@ RukiaTick(inBuffer := false) {
     due := RukiaDue(1)
     if (!rukiaLastOn && !rukiaStartAt && due - A_TickCount <= RUKIA_PLAN_AHEAD) {
         offsets := []
-        loop rukiaQueue.Length
+        loop rukiaQueue.Length + rukiaToCome           ; (placed long ago: the 1st may go ON before the next ones are ready)
             offsets.Push((A_Index - 1) * RUKIA_GAP)
-        due := Max(due, A_TickCount)
+        due := Max(due, A_TickCount + (unitsPacked ? UNIT_PACKED_PREPARE : RUKIA_PREPARE))
         rukiaStartAt := FreeStart(due, offsets, inBuffer ? [] : BufferTimes())
         if (rukiaStartAt > due)
             AddToLog("Rukia: 1st auto ability ON " Round((rukiaStartAt - due) / 1000, 1) " s later, away from the Buffer casts")

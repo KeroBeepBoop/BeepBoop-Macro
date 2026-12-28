@@ -146,3 +146,11 @@ SafeWinSetTransparent(n, win) {
     }
     return false
 }
+
+; Kept here: Update.ahk is also loaded by Accounts.ahk and Make Release.ahk, which have no Remote.ahk
+; First line of each repeated timer: brief := BriefThread() (gone when its function returns)
+class BriefThread {
+    static open := 0
+    __New() => BriefThread.open++
+    __Delete() => BriefThread.open--
+}

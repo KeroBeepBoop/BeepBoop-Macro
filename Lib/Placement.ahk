@@ -227,7 +227,7 @@ SetTargetPriority(target) {
         }
         Sleep(100)                               ; the list may still be opening
     }
-    if (IsStadiumMode(CurrentMode()) && PRIORITY_POINTS.Has(target)) {
+    if (PlaysStadium() && PRIORITY_POINTS.Has(target)) {
         ClickPoint(PRIORITY_POINTS[target])
         AddToLog("Target priority: " target " clicked at its place in the list (picture not found)")
         return true
@@ -372,8 +372,24 @@ QuickPlacementChecks() {
     if (A_TickCount - lastCheck < MATCH_CHECK_EVERY)
         return
     lastCheck := A_TickCount
+    if (!ExtraRewardsSeen() && OnePicture(MatchGoesOn)) {
+        if !ShouldLeaveNow()
+            return                   ; the usual case: 3 looks at the screen instead of 11
+        LeaveMatchNow()
+        throw MatchOver(afterMatch)
+    }
     EndMatchIfOver(1)
     Reconnect()
+}
+; Nothing that EndMatchIfOver and Reconnect look for, all on the same picture (OnePicture)
+MatchGoesOn() => IsPlayerLoaded() && !IsInLobby() && !PixelSeenNear(COLOR_UPGRADE_MENU, 20, 350, 85, 380, 3)
+    && !Seen(NextText, R_NEXT_BUTTON) && !Seen(NextText2, R_NEXT_BUTTON) && !Seen(XPProgressText, R_XP_PROGRESS) && !LobbyButtonVisible()
+; On the picture of OnePicture()
+PixelSeenNear(color, x1, y1, x2, y2, variation) {
+    for c in GridColors(x1, y1, x2 - x1 + 1, y2 - y1 + 1, 1, , , false)
+        if (Abs((c >> 16 & 0xFF) - (color >> 16 & 0xFF)) <= variation && Abs((c >> 8 & 0xFF) - (color >> 8 & 0xFF)) <= variation && Abs((c & 0xFF) - (color & 0xFF)) <= variation)
+            return true
+    return false
 }
 
 ; ==============================================================================
@@ -730,7 +746,7 @@ InStadiumMatch() {
     return currentActivity = "StadiumFight"
         || (currentActivity = "none" && lastMapKey = "HeavensStadium" && IsStadiumMode(AppConfig.Mode))
 }
-StadiumMapAllowed() => currentActivity = "StadiumFight" || (currentActivity = "none" && IsStadiumMode(AppConfig.Mode))
+StadiumMapAllowed() => currentActivity = "StadiumFight" || PartyGuest() || (currentActivity = "none" && IsStadiumMode(AppConfig.Mode))
 
 ; Why the match is played as the Stadium (in the log before the walls)
 StadiumMatchReason() {
@@ -904,6 +920,7 @@ SpiralLotusPlacement() {
     SpotMemoryStart(lotus.home)                ; same map as before: its spots first (SpotMemory.ahk)
     PlanGriffin(lotus.home)                    ; the place kept for him (Griffin.ahk)
     farms := { corners: 0, turn: 1, at: [], bad: [], ring: 1, miss: 0 }          ; PlaceFarmUnits
+    later := []                                ; slots placed whose abilities come after the other units (RaiseAbilities)
 
     for slot in [1, 2, 3, 4, 5, 6] {           ; always in this order (user 23/12/2026: Carrot went before a Vego of a slot above his)
         CheckScheduledTasks()
@@ -916,7 +933,7 @@ SpiralLotusPlacement() {
             case "Hill", "Carrot": placed := PlaceHillUnits(slot, s, lotus.home)
             case "Buffer": placed := PlaceBufferUnits(slot, s, lotus)
             case "Griffin": placed := PlaceGriffin(slot, s)             ; Griffin.ahk: out of reach of the others
-            case "Rukia":  placed := PlaceRukiaUnits(slot, s, lotus)    ; Rukia.ahk: all placed, then ability, ON 21 s apart
+            case "Rukia":  placed := PlaceRukiaUnits(slot, s, lotus)    ; Rukia.ahk: ability after the other units, ON 21 s apart
             case "Farm":
                 if AppConfig.FarmsApart {
                     placed := PlaceFarmUnits(slot, s, farms, lotus)   ; far from the other units
@@ -931,14 +948,39 @@ SpiralLotusPlacement() {
         RememberSlotSpots(slot, s.option)
         AddToLog("Completed " placed " placements for Slot " slot ".")
         GumTick(true)                          ; a Magician is there: his gums (Gums.ahk)
-        ChrolloSlotPlaced(slot)                ; Chrollo upgraded to his ability, his theft (Chrollo.ahk)
+        if (s.option = "Rukia" || s.option = "Chrollo")
+            later.Push(slot)
+        if (s.option != "Chrollo")
+            ChrolloSlotPlaced(slot)            ; a unit he can steal, once he is ready (Chrollo.ahk)
+        if (SpotYenWaited() >= ABILITIES_YEN_SHORT)
+            RaiseAbilities(later)
     }
     PlaceLateHillUnits(lotus.home)             ; no hill was found in their turn (Hill.ahk)
     PlaceLeftSlots(lotus)
     SellSpareBuffers()                         ; Griffin will eat others (Griffin.ahk)
+    RaiseAbilities(later)
     ChrolloSlotPlaced(0)                       ; the units placed late can be stolen too
     SpotMemoryDone()
     AddToLog("All slot placements completed.")
+}
+
+; User 27/12/2026: every unit is placed first, then the Rukias and Chrollo are upgraded to their
+; ability (the last unit came 35 s later). Yen already short in this match: right after their slot
+; as before, else they would wait for the price of all the other units.
+global ABILITIES_YEN_SHORT := 10000    ; ms spent waiting for yen since the first unit
+RaiseAbilities(later) {
+    if !later.Length
+        return
+    slots := later.Clone(), later.Length := 0
+    for option in ["Rukia", "Chrollo"]
+        for slot in slots
+            if (SlotSettings(slot).option = option) {
+                CheckScheduledTasks()
+                if (option = "Rukia")
+                    RaiseRukias(slot)          ; ability, then ON 21 s apart (Rukia.ahk)
+                else
+                    ChrolloSlotPlaced(slot)    ; upgraded to his ability, his theft (Chrollo.ahk)
+            }
 }
 
 ; Spiral state shared by every slot
@@ -1576,8 +1618,8 @@ PushCoordsGrid(startX, startY, option := "") {
     }
 
     s := UnitGap()                       ; Stadium: half the gaps
+    CheckScheduledTasks()                ; once: it was at each of the 20 spots
     for offset in offsets {
-        CheckScheduledTasks()
         gx := startX + Round(offset[2] * s), gy := startY + Round(offset[1] * s)
         if !UnitSpotOk(gx, gy) || CoordAlreadyTested(gx, gy) || CoordAlreadyInToTest(gx, gy)
             continue

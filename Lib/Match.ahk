@@ -334,14 +334,19 @@ LobbyCycle() {
     PlaylistAdvance()                     ; playlist: the next preset when this one is done (Lib/Playlist.ahk)
     ; Heaven's Stadium lobby: back to the main lobby when another activity,
     ; a task or the quests need it (Elevator > Leave Stadium, Lib/Stadium.ahk)
-    if (InStadium() && StadiumNeedsMainLobby())
+    if (InStadium() && !PartyGuest() && StadiumNeedsMainLobby())
         LeaveStadium()
     EquipPresetTeam()                     ; the preset's in-game team (Lib/Teams.ahk)
+    if PartyGuest() {                     ; the host starts the matches (Lib/Party.ahk)
+        GuestWait(), PlayMatch()
+        return
+    }
     stadium := InStadium()
     if !stadium
         lastLobbyTick := A_TickCount      ; main lobby visit (quests checked here)
     if (AppConfig.DoQuests && !stadium)
         CheckQuests()
+    stadium ? PartyInStadium() : PartyGather()        ; host of a party: everybody there first (Lib/Party.ahk)
 
     task := ""
     loop {
@@ -532,7 +537,7 @@ CloseHolidayCalendar() {
 ; replayMap: map of the last match (after Replay: same map), used when no
 ; loading screen was seen (loadingSeen) or its map name was not found.
 PlayMatch(waitMs := 100000, replayMap := "", loadingSeen := false) {
-    global lastMapKey, spotRun
+    global lastMapKey, spotRun, guestInGame := false
     if (replayMap = "")
         spotRun++                           ; maybe another map (SpotMemory.ahk)
     SurvivalWaveReset(), MatchWaveReset()
@@ -579,11 +584,13 @@ ReplayDungeon() {
 ; v1.7 LobbyLoop (without the recursive call): wait until we are back in the lobby.
 ; Still in the match LEAVE_AGAIN_AFTER ms later (a click that was lost): left again
 WaitForLobby() {
-    start := A_TickCount
+    start := A_TickCount, away := AwayFromLobby()
     loop {
         CheckScheduledTasks()
         Sleep(1000)
-        if LeaveWindowSeen()
+        if PickPublicServer()
+            start := A_TickCount
+        else if LeaveWindowSeen()
             PressLeave()
         else
             ClickLobbyButton()
@@ -595,8 +602,56 @@ WaitForLobby() {
             TPtoLobby()
             start := A_TickCount
         }
+        if away.TooLong()
+            RelaunchStuck(away)
     }
     AddToLog("Returned to lobby, going back to raids")
+}
+
+; Not back in the lobby after LOBBY_STUCK_MS: something the macro does not know is on the screen
+; (27/12/2026: 6 h 46 in front of a window). The log goes on meanwhile, so CheckStuck (Remote.ahk)
+; sees nothing. A picture, a message on Discord, Roblox opened again (user 27/12/2026: yes).
+global LOBBY_STUCK_MS   := 600000
+global LOBBY_STUCK_STEP := 120000     ; ms counted at most between two looks: a pause, a locked session
+
+class AwayFromLobby {
+    ms := 0, last := A_TickCount, times := 0      ; times: RelaunchStuck called for it
+    TooLong() {
+        passed := A_TickCount
+        this.ms += Min(passed - this.last, LOBBY_STUCK_STEP), this.last := passed
+        if (this.ms < LOBBY_STUCK_MS)
+            return false
+        this.ms := 0                  ; the next one: as long again
+        return true
+    }
+}
+
+; Lobby reached with the new Roblox: back to the main loop. Else the caller goes on, and it comes again
+; after LOBBY_STUCK_MS. "Restart the macro if it ... gets stuck" off (System tab): only told.
+RelaunchStuck(away) {
+    global hasReconnect, survivalPopupDue
+    if WaitForScreen()                ; nothing can be seen: no reason to close Roblox
+        return
+    away.times++
+    path := SaveDebugCapture("LobbyStuck", , true)
+    text := "Not back in the lobby after " LOBBY_STUCK_MS // 60000 " min. " (remote.watchdog ? "Roblox is opened again." : "Check it.")
+        . (path != "" ? "`nCapture: Debug\" RegExReplace(path, "^.*\\") : "")
+    if (away.times <= 3 || !Mod(away.times, 6))                                ; a game that is down all night: not a message every 10 min
+        RemoteNotify("⚠️ Stuck", text, true, true)
+    else
+        AddToLog("Stuck: " StrReplace(text, "`n", " "))
+    if !remote.watchdog
+        return
+    if !RejoinGame() {
+        AddToLog("Roblox opened again, but the lobby was not reached")
+        return
+    }
+    AddToLog("Roblox opened again: in the lobby")
+    hasReconnect := true, survivalPopupDue := StadiumPlaysSurvival()
+    SafeWinActivate(RobloxWin())
+    SnapGuiToRoblox()
+    SyncZOrder(DllCall("GetForegroundWindow", "Ptr"))
+    throw MatchOver("start")
 }
 
 ; ==============================================================================
@@ -617,6 +672,7 @@ MapFinder() {
                 continue
             if Seen(intro.pattern, intro.region, , , exact) {
                 AddToLog(intro.key " found!")
+                GuestMapFound(intro.key)
                 return intro.key
             }
         }
@@ -694,6 +750,7 @@ StartedLoop(mapKey := "Normal") {
     Sleep(100)
     BackInLobbyCheck("before the spawn setup")
     VotePlayersReset()                  ; players in the match, from the vote box (Lib/VoteCount.ahk)
+    PartyAtVote()                       ; somebody of the party missing? (Lib/Party.ahk)
     if IsPlayerLoaded() {
         Sleep(100)
         CheckDamageTab()
@@ -702,6 +759,8 @@ StartedLoop(mapKey := "Normal") {
         Sleep(100)
         TPtoSpawn()
         Sleep(200)
+        CloseLeaveParty()
+        mapKey := GuestStadiumLook(mapKey)
         RunSpawnSetup(SetupKeyFor(mapKey))
         if InStadiumMatch() {           ; walls before the vote (Lib/StadiumWalls.ahk)
             WallLog("Stadium match (" StadiumMatchReason() ")")
@@ -735,6 +794,7 @@ StartedLoop(mapKey := "Normal") {
     ; No more 6 s wait for income here (removed 05/12/2026: units are placed
     ; as soon as the game starts)
     InDungeon := false
+    global guestInGame := PartyGuest()       ; a vote box from now on = another match (GuestNewMatch, Party.ahk)
     AddToLog("Game started")
 }
 
@@ -855,6 +915,8 @@ CheckChatBox() {
 }
 
 CloseProfileIfOpen(region := "") {
+    if ClosePlayerProfile()              ; by its colours (Navigation.ahk); the picture: the old place of its X
+        return
     if Seen(closeProfile, region, &x, &y) {
         ClickFound(x, y)
         Sleep(200)
@@ -920,8 +982,9 @@ TPtoSpawn() {
     } else
         AddToLog("Settings: 'Teleport back to Spawn' row not found")
     if !settingsOk {
-        ClickWait(PT_PROFILE_TAB[1], PT_PROFILE_TAB[2], 200)
-        CloseProfileIfOpen()
+        ; (no click at 720, 125 any more: it fell on the party's box and opened "Leave party?", 27/12/2026)
+        ClosePlayerProfile()
+        CloseProfileIfOpen(R_CLOSE_PROFILE)
         if Seen(DisableAutoOpenUpgradeUICheck, R_AUTO_OPEN_UPGRADE, &x, &y) {
             AddToLog("Wrong setting detected. Turning Auto Open Upgrade OFF")
             ClickFound(x, y)
@@ -1044,11 +1107,45 @@ LeaveWindowSeen() {
         && ShowsColour("green", 299, 338) && ShowsColour("green", 299, 344)
 }
 
-; A window of the game known by its colours: the pixel x, y (client) is "green", "red", "white" or "dark"
+; "Back to Lobby?": Public Server / the user's own server. Asked sometimes after Return to lobby
+; (27/12/2026, 03:00: not known, the macro waited 6 h 46 in front of it). Public Server, as for
+; "Public or Private?" of the Stadium (same window, user 19/12/2026); the host of a party goes
+; back to the own server. true: it was there
+global PT_PUBLIC_SERVER := [335, 325]
+global PT_OWN_SERVER    := [465, 325]
+PickPublicServer() {
+    static shots := 0
+    if !PublicServerAsked()
+        return false
+    loop 3 {
+        ClickPoint(PartyHost() ? PT_OWN_SERVER : PT_PUBLIC_SERVER)
+        if (gone := WaitUntil(() => !PublicServerAsked(), 2000))
+            break
+    }
+    path := gone ? "" : SaveDebugCapture("BackToLobby", , ++shots <= 3)
+    AddToLog("Back to Lobby? -> " (PartyHost() ? "your own server" : "Public Server") (gone ? "" : ", but its window is still open") (path != "" ? " (capture: " path ")" : ""))
+    return true
+}
+
+; Its red X, dark around the two cards, one of them at least (the one under the mouse may be drawn
+; larger), and the light blue word of its title: "Select Mode:" of the Stadium is the same window, all yellow
+PublicServerAsked() {
+    if !(ShowsColour("red", 575, 206) && ShowsColour("red", 610, 190) && ShowsColour("dark", 240, 300) && ShowsColour("dark", 560, 300) && ShowsColour("dark", 230, 390))
+        return false
+    if !(ShowsColour("green", 281, 300) && ShowsColour("green", 281, 350) && ShowsColour("green", 390, 300)
+        || ShowsColour("blue", 410, 300) && ShowsColour("blue", 519, 350) && ShowsColour("blue", 464, 271))
+        return false
+    blue := 0
+    for c in GridColors(405, 224, 110, 28)
+        blue += (c & 0xFF) >= 200 && ((c >> 8) & 0xFF) >= 170 && ((c >> 16) & 0xFF) <= 80
+    return blue >= 200
+}
+
+; A window of the game known by its colours: the pixel x, y (client) is "green", "red", "blue", "white" or "dark"
 ShowsColour(kind, x, y) {
     c := SafePixelGetColor(x, y), r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
     return c >= 0 && (kind = "green" ? g >= 130 && g - r >= 80 && g - b >= 80 : kind = "red" ? r >= 120 && r - g >= 80 && r - b >= 80
-        : kind = "white" ? Min(r, g, b) >= 170 : Max(r, g, b) <= 48)
+        : kind = "blue" ? b >= 160 && b - r >= 80 : kind = "white" ? Min(r, g, b) >= 170 : Max(r, g, b) <= 48)
 }
 
 ; Presses Leave, again if the window stays. Not seen in time: pressed all the same, where it always
@@ -1110,7 +1207,7 @@ ClickLobbyButton(fallback := false) {
 
 ; Replay the dungeon instead of going back to the lobby?
 ShouldReplayDungeon() {
-    return toDoList.Length < 1 && AppConfig.ReplayDungeon && !PlaylistDue() && Seen(OpenDungeonText, R_OPEN_DUNGEON)
+    return toDoList.Length < 1 && AppConfig.ReplayDungeon && !PlaylistDue() && !PartyNeedsLobby() && Seen(OpenDungeonText, R_OPEN_DUNGEON)
 }
 
 ; End of a match of the main activity: "Replay" (started solo) or "FindMatch"
@@ -1119,7 +1216,7 @@ ShouldReplayDungeon() {
 ; Open Dungeon already), Misty Village after the start of a new hour, or quests
 ; ON and no lobby visit for QUESTS_LOBBY_EVERY (quests are checked there).
 PlayAgainChoice() {
-    if (!playingMain || toDoList.Length > 0)
+    if (!playingMain || toDoList.Length > 0 || PartyBackToLobby())
         return ""
     if PlaylistDue() {
         AddToLog("Back to the lobby for the next preset")
@@ -1195,7 +1292,9 @@ ClickPlayAgain(choice) {
         Sleep(300)
     }
     ; picture of the end screen: the buttons may differ in some activities
-    path := SaveDebugCapture("No" choice, , IsStadiumMode(CurrentMode()))   ; Stadium: always kept (Survival's end screen: no capture of it yet)
+    static portalEnd := false                       ; portals: their end screen was never seen, one picture is enough
+    portal := !portalEnd && PORTALS.Has(CurrentMode()), portalEnd := portalEnd || portal
+    path := SaveDebugCapture(portal ? "PortalEnd" : "No" choice, , portal || IsStadiumMode(CurrentMode()))   ; Stadium: always kept (Survival's end screen: no capture of it yet)
     AddToLog(name " button not seen, back to the lobby" (path != "" ? " (capture: " path ")" : ""))
     return false
 }
@@ -1206,6 +1305,8 @@ ClickPlayAgain(choice) {
 ; The loading screen after Replay is almost instant: looked for every
 ; PLAY_AGAIN_POLL ms; the slower checks only every PLAY_AGAIN_SLOW ms.
 PlayAgain() {
+    if PartyGuest()
+        return GuestPlayAgain()
     findMatch := (lastStartSolo != "" && !lastStartSolo)
     waitMs := findMatch ? FIND_MATCH_WAIT : REPLAY_WAIT
     endTick := A_TickCount + waitMs
@@ -1297,6 +1398,8 @@ ShouldLeaveNow() {
 ; Wave to leave the match at, 0 = never
 LeaveWave() {
     static last := "", since := 0
+    if PartyGuest()
+        return GuestLeaveWave()
     if (playingMain && (CurrentMode() = "Summer Event" || StadiumPlaysSurvival()))
         return 0
     if !PlaysChosenInfinite()
@@ -1354,9 +1457,19 @@ WaveSeen(screenshot := 1) {
 ; "Wave" of the counter, whatever its number: we are in a match
 WaveTextSeen() => Seen(WaveWord, R_WAVE_COUNTER) || Seen(WaveWord2, R_WAVE_COUNTER)
 
+; The wave or the hour to leave at is there
+LeaveMatchNow() {
+    global afterMatch := "lobby"
+    SendInput("{Tab}")
+    Sleep(100)
+    RecordMatchResult("left")
+    TPtoLobby()
+}
+
 ; True when the match is over (and handles the end screen: webhook, lobby click)
 ShouldStopUpgrading(sleepMs := 0) {
     global afterMatch := "lobby"
+    GuestNewMatch()
     Sleep(sleepMs)
     if IsInLobby() {
         ForgetStadiumWalls()
@@ -1366,17 +1479,14 @@ ShouldStopUpgrading(sleepMs := 0) {
         ClickPoint(PT_CLOSE_UPGRADE)
 
     if ShouldLeaveNow() {
-        SendInput("{Tab}")
-        Sleep(100)
-        RecordMatchResult("left")
-        TPtoLobby()
+        LeaveMatchNow()
         return true
     }
 
     ; Heaven's Stadium end screen: "Don't Use" of the "Extra Rewards!" panel
     ; before Next (user 14/12/2026: Don't Use, Next, rewards, heal, Replay;
     ; Lib/Stadium.ahk)
-    if IsStadiumMode(CurrentMode())
+    if PlaysStadium()
         StadiumDontUse()
 
     ; 14/12/2026 (user): the "Next" text is sometimes covered by the "Not
@@ -1400,9 +1510,12 @@ ShouldStopUpgrading(sleepMs := 0) {
     if !LobbyButtonVisible()
         return false
     ForgetStadiumWalls()
+    ResetRukia()
+    ResetBufferChains()          ; 27/12/2026 21:17: the check of the Buffers went on in the next match, 28 s lost before the walls
 
     ; base HP bar at "0.0/..." = loss (DeathText_v2: new font, 12/12/2026)
-    result := SeenAny([DeathText_v2, DeathText], R_DEATH_TEXT) ? "loss" : "win"
+    ; Exact search: with a tolerance "3.0/100" was taken for it (27/12/2026, a floor won counted lost)
+    result := MatchLost() ? "loss" : "win"
     if DiscordPrefs().results {
         SendInput("{Tab}")      ; damage board on the screenshot
         Sleep(150)
@@ -1416,8 +1529,13 @@ ShouldStopUpgrading(sleepMs := 0) {
     StadiumAfterMatch(result)   ; Stadium: floor 200 reached / Fight lost / floor won back (Lib/Stadium.ahk)
     HealStadiumBase()           ; Stadium Fight: player HP at 75 % or less -> Heal (Lib/Stadium.ahk)
     StadiumBuyGums()            ; Stadium Fight: Texture Gums bought again every 5 games
+    ClimbBuyUpgrades()          ; Stadium Climb: walls and other defenses upgraded with the tickets (Lib/StadiumUpgrades.ahk)
 
-    if ShouldReplayDungeon() {
+    if PartyGuest() {
+        afterMatch := "again"       ; at the end screen, the host decides (GuestPlayAgain, Party.ahk)
+    } else if PartyGoneAtEnd() {
+        ClickLobbyButton()          ; a player of the party left: waited for in the lobby (Party.ahk)
+    } else if ShouldReplayDungeon() {
         afterMatch := "replay"
         if UpgradeTabOpened()
             ClickPoint(PT_CLOSE_UPGRADE)
@@ -1427,6 +1545,14 @@ ShouldStopUpgrading(sleepMs := 0) {
         ClickLobbyButton()      ; the text was seen just above: no fixed-point fallback (it would be Replay)
     }
     return true
+}
+
+; The end screen says that the match is lost. "Next Floor" (Climb, Fight): only after a floor won,
+; a lost one has "Retry" at the same place
+MatchLost() {
+    if !SeenAnyExact([DeathText_v2, DeathText], R_DEATH_TEXT)
+        return false
+    return !(PlaysStadium() && SeenExact(NextFloorText, R_LOBBY_BUTTON) && !SeenExact(RetryText, R_LOBBY_BUTTON))
 }
 
 ; The end screen is up: "Next", "XP Progress", "Extra Rewards!" or "Return to

@@ -64,7 +64,11 @@ global BUFFER_MISS_MAX      := 5       ; a unit not cast: tried again at its tim
 global BUFFER_MAX_RESTARTS  := 3       ; missed chain: restarted at most this many times in a row (then stopped)
 global BUFFER_UNLOCK_UPGRADES := 0    ; no "Off" seen: upgrade at most this many times (0 = never: the switch is clicked anyway)
 
+global BUFFER_CHECK_WAIT    := 1500    ; ms after the last cast: every unit opened again, is its switch really ON?
+global BUFFER_CHECK_ROOM    := 9000    ; ms: no other timed click due this soon (4 units to open)
+global BUFFER_CHECK_MAX     := 3       ; checks of a chain at most
 global bufferChains := []          ; running chains
+global bufferChecks := []          ; chains cast, to look at (BufferCheckTick)
 global bufferBusy := false         ; a cast is running (no re-entry)
 global bufferPaused := false       ; card picker on screen: don't click units
 
@@ -104,7 +108,7 @@ BufferCurse(slot) {
 
 ; New match: forget the chains of the previous one
 ResetBufferChains() {
-    global bufferChains := [], bufferBusy := false, bufferPaused := false, unitsPacked := false
+    global bufferChains := [], bufferChecks := [], bufferBusy := false, bufferPaused := false, unitsPacked := false
 }
 
 ; Places the units of a Buffer slot and starts the buff chain.
@@ -145,7 +149,7 @@ StartBufferChain(slot, units) {
     ; it ~700 ms late, which shifted every other cast of the chain.
     for unit in units
         unit.chained := true          ; for the whole match: the chain leaves bufferChains once it runs by itself
-    chain := { slot: slot, units: units, timing: t, round: 1, next: [], lastClick: [], restarts: 0, missed: 0 }
+    chain := { slot: slot, units: units, timing: t, round: 1, next: [], lastClick: [], restarts: 0, missed: 0, turns: [0, 0, 0, 0], checks: 0 }
     PlanBufferRound(chain, A_TickCount + BUFFER_FIRST_LEAD)
     bufferChains.Push(chain)
     RunDueBufferActivations()     ; 1st at once (start is within BUFFER_PREPARE)
@@ -239,6 +243,51 @@ BufferAutoOff(chain) {
 BufferTick() {
     if (bufferChains.Length > 0 && !bufferBusy && !bufferPaused)
         RunDueBufferActivations()
+    if (bufferChecks.Length && !bufferBusy && !bufferPaused)
+        BufferCheckTick()
+}
+
+; User 27/12/2026: "it says the buff chain is done but one of them was not clicked": the cast was
+; believed when the "Off" was no longer read. Once the 4 are cast, each is opened again and its switch
+; read; one still OFF is cast at its own time of a next round, then they are looked at again.
+BufferCheckTick() {
+    global bufferBusy
+    chain := bufferChecks[1]
+    if (A_TickCount < chain.checkAt || UnitClickDueWithin(BUFFER_CHECK_ROOM) || TimeStopped())
+        return
+    bufferChecks.RemoveAt(1), chain.checks++
+    if CardBannerSeen() || MatchEndSeen()
+        return
+    bufferBusy := true, off := "", unread := "", ons := 0
+    try {
+        for index, unit in chain.units {
+            why := "", state := ""
+            if (!UnitClickDueWithin(2500) && OpenUnitPanel(unit, "", &why)) {
+                Sleep(120)                          ; the panel just opened
+                state := SwitchStateWithin(500)
+            }
+            ClickPoint(PT_CLOSE_UPGRADE)
+            if (state = "on")
+                ons++
+            else if (state = "off") {
+                period := chain.timing.period, next := (chain.turns[index] ? chain.turns[index] : A_TickCount) + period
+                while (next - A_TickCount < UNIT_PACKED_PREPARE)
+                    next += period
+                chain.next[index] := next, chain.lastClick[index] := 0
+                off .= " " index, AddToLog("Buffer unit " index ": still OFF, not cast. Again at its time (" Round((next - A_TickCount) / 1000) " s)")
+            } else
+                unread .= " " index
+        }
+    } finally {
+        bufferBusy := false
+    }
+    if (off != "") {
+        bufferChains.Push(chain)
+        return
+    }
+    AddToLog("Buffer slot " chain.slot ": checked, " ons " of " chain.units.Length " ON" (unread != "" ? " (not read:" unread ")" : ""))
+    if (unread != "" && chain.checks < BUFFER_CHECK_MAX)
+        chain.checkAt := A_TickCount + 15000, bufferChecks.Push(chain)
 }
 
 ; (two chains: always the cast that comes first)
@@ -296,7 +345,7 @@ CastBufferUnit(chain, index) {
         }
         return true
     }
-    chain.lastClick[index] := clickTick
+    chain.lastClick[index] := clickTick, chain.turns[index] := turn
     ; later than the margin: its buff no longer meets the other pair's one
     if (first && clickTick - turn > BUFFER_LATE_ALERT) {     ; the 1st cast sets the clock: the others move with it
         for j, tick in chain.next
@@ -308,8 +357,11 @@ CastBufferUnit(chain, index) {
         chain.restarts := 0              ; a whole round went fine
     if !BUFFER_MANAGED {
         chain.next[index] := 0           ; auto ability ON: the game goes on alone
-        if (NextBufferCast(chain) = 0)
-            AddToLog("Buffer slot " chain.slot ": buff chain started (auto ability).")
+        if (NextBufferCast(chain) = 0) {
+            AddToLog("Buffer slot " chain.slot ": buff chain started (auto ability)" (chain.checks < BUFFER_CHECK_MAX ? ", checked now" : "") ".")
+            if (chain.checks < BUFFER_CHECK_MAX)
+                chain.checkAt := A_TickCount + BUFFER_CHECK_WAIT, bufferChecks.Push(chain)
+        }
         return true
     }
     ; fixed clock: next = planned + P (not click + P), but never before the cooldown is over

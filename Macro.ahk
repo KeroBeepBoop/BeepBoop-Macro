@@ -16,7 +16,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Off        ; only one all the same: OnlyThisMacro(), below
 
-global MACRO_VERSION := "v2.7a"  ; shown in the title bar of the macro
+global MACRO_VERSION := "v2.8"  ; shown in the title bar of the macro
 
 SendMode("Event")
 SetWorkingDir(A_ScriptDir)
@@ -54,10 +54,12 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\Navigation.ahk
 #Include %A_ScriptDir%\Lib\Match.ahk
 #Include %A_ScriptDir%\Lib\VoteCount.ahk     ; players in the match, read in the Vote start box
+#Include %A_ScriptDir%\Lib\Party.ahk         ; several players in the same matches: host, guest
 #Include %A_ScriptDir%\Lib\Stadium.ahk
 #Include %A_ScriptDir%\Lib\StadiumWalls.ahk
 #Include %A_ScriptDir%\Lib\SurvivalWaves.ahk   ; Survival: wave reached, boosts at the best one
 #Include %A_ScriptDir%\Lib\Candy.ahk         ; Stadium Survival: Candy Buckets bought with the tickets left over
+#Include %A_ScriptDir%\Lib\StadiumUpgrades.ahk ; Stadium Climb: defense upgrades bought with the tickets
 #Include %A_ScriptDir%\Lib\MinimapArrow.ahk
 #Include %A_ScriptDir%\Lib\MapSetups.ahk
 #Include %A_ScriptDir%\Lib\Cards.ahk
@@ -88,6 +90,7 @@ InitSettings()
 LoadRemoteSettings()             ; Discord "Send with" (Lib/Remote.ahk), shown by the System tab
 LoadPlaylist()                   ; shown by the Main tab
 LoadAccount()                    ; its name, in the title bar
+LoadParty()                      ; host / guest, shown by the Party tab (Lib/Party.ahk)
 LoadFpsLimit()                   ; option "30 FPS", shown by the System tab (Lib/FpsLimit.ahk)
 LogFileHeader()
 CheckScreenScale()               ; not 100 %: only an error message, the macro does not open (Lib/Core.ahk)
@@ -194,6 +197,8 @@ StartMacro() {
     global isRunning
     if (isRunning || newVersion.busy)                                   ; busy: being updated (Lib/Update.ahk)
         return
+    if StartMustWait()               ; a timer is at work under this: it would never come back (Lib/Remote.ahk)
+        return
     CloseOffer()                     ; what is new: not in front of the game
     if !AlignRoblox()
         return
@@ -207,8 +212,8 @@ StartMacro() {
     ResetPresetTeam()                ; its in-game team: chosen again (Lib/Teams.ahk)
     ShowLogTab()
     ResetStats()
-    SetStatus("Running - " AppConfig.Mode)
-    AddToLog("Macro started (" AppConfig.Mode ").")
+    SetStatus("Running - " CurrentMode())
+    AddToLog("Macro started (" CurrentMode() (PartyHost() ? ", party host" : "") ").")
     if (accountName != "")
         RemoteHeartbeat()            ; the Accounts window sees it now
     SendStartWebhook()

@@ -15,6 +15,7 @@ global PT_DUNGEON_LOBBY_2   := [89, 400]
 global PT_DUNGEON_CHEST_BTN := [35, 400]
 global PT_DUNGEON_IN_GAME   := [520, 120]
 global PT_DUNGEON_CONTINUE  := [500, 400]
+global PT_DIED_CONTINUE     := [400, 385]   ; "You Died!": Continue (green button 310-490, 362-406)
 global PT_DUNGEON_ENTER     := [390, 390]
 global PT_DUNGEON_CLOSE     := [668, 144]   ; red X of the "Dungeon Run" window (641-695, 124-164). (89, 400) was the Servers button.
 global PT_TRADE_DECLINE     := [760, 245]
@@ -26,6 +27,7 @@ global R_SHRINE_MENU  := [180, 260, 410, 300]
 global LEAVE_POPUP_PATTERNS := [LeaveDungeonText, LastRoomText]
 global CHEST_MENU_PATTERNS := [ChestMenu_v2, ChestMenu]   ; title "OPEN CHESTS" (12/12/2026), then the old line under it
 global R_ENTER_DUNGEON := [330, 400, 530, 450]
+global R_DIED_TEXT     := [285, 245, 585, 315]   ; "You Died!", title of the window
 global R_NO_KEY       := [290, 480, 430, 530]
 global R_NO_KEY_TEXT  := [135, 485, 735, 540]   ; red "Need a [Dungeon Run Key]..." (client 100-700, 439-494)
 global R_NO_MORE_CHESTS      := [390, 280, 440, 330]
@@ -36,6 +38,7 @@ global DUNGEON_PATH_REGIONS := [[380, 350, 490, 450], [220, 350, 410, 450], [460
 global NORMAL_ROOM_PATTERNS := [NormalDungeon, NormalDungeon2, NormalDungeon3, NormalDungeon4, NormalDungeon5, NormalDungeon6]
 global UPPER_ROOM_PATTERNS  := [UpperDungeonPurple, UpperDungeonPurple2, UpperDungeonGreen, UpperDungeonGreen2]
 global UPPER_ROOM_BONUS := 15          ; bonus per room reachable after this path
+global LIFE_X := [245, 400, 554], LIFE_Y := 397, LIFE_STEP := 13      ; the 5 hearts under a room (client): the middle one of each path, then their spacing
 global PATH_SAME_FOR   := 1000         ; ms: the paths are read the same for that long = they are all loaded
 global PATH_READ_MAX   := 4000         ; ms at most
 global PATH_CURSE_WAIT := 10000        ; ms at most when the icon of a curse is not recognized (maybe not loaded yet)
@@ -189,13 +192,14 @@ LeaveDungeonToLobby() {
 DungeonMenu(replaying := false) {
     global InDungeon := true
 
-    if Seen(DiedText, R_FULL, &x, &y) {
+    if Seen(DiedText, R_DIED_TEXT) {
         AddToLog("You died")
         global BossRoomEntered := false
         if replaying
             LeaveDungeonToLobby()
-        ClickFound(x, y)
-        Sleep(500)
+        ClickPoint(PT_DIED_CONTINUE)
+        WaitUntil(() => Seen(EnterDungeonText, R_ENTER_DUNGEON), 3000, 200)
+        Sleep(300)
     }
     if IsLoadingScreen()
         return
@@ -238,15 +242,8 @@ DungeonMenu(replaying := false) {
     if IsLoadingScreen()
         return
 
-    ; Only 2 lives left: switch to the "low HP" activity
-    if (AppConfig.StopAt2HP && Seen(LowHp)) {
-        SendAlert("2 lives left: stopping dungeons, switching to " AppConfig.StopAt2HPMap ".")
-        SetModeOverride(AppConfig.StopAt2HPMap)
-        if replaying
-            LeaveDungeonToLobby()
-        ClickPoint(PT_CLOSE_MENU)
+    if StopAtLowLives(replaying)
         return
-    }
     if IsLoadingScreen()
         return
 
@@ -260,6 +257,8 @@ DungeonMenu(replaying := false) {
     } else {
         global BossRoomEntered := false   ; a normal room: its chest menu is a checkpoint
         room := DungeonPicker()
+        if StopAtLowLives(replaying)      ; again: the menu was still opening the first time
+            return
         if !IsObject(room) {
             ClickWait(PT_CLOSE_MENU[1], PT_CLOSE_MENU[2], 10000)
             return
@@ -276,6 +275,38 @@ DungeonMenu(replaying := false) {
     }
     Sleep(1000)
     ClickWait(PT_CLOSE_MENU[1], PT_CLOSE_MENU[2], 1000)
+}
+
+; "Stop at 2 HP": 2 lives left or less, the "2-HP Fallback" activity is played instead
+StopAtLowLives(replaying) {
+    if (!AppConfig.StopAt2HP || !(lives := OnePicture(LivesLeft)) || lives > 2)
+        return false
+    SendAlert(lives (lives = 1 ? " life" : " lives") " left: stopping dungeons, switching to " AppConfig.StopAt2HPMap ".")
+    SetModeOverride(AppConfig.StopAt2HPMap)
+    if replaying
+        LeaveDungeonToLobby()
+    ClickPoint(PT_CLOSE_MENU)
+    return true
+}
+
+; Lives left: the red hearts under the room, once a room was lost ("2/5"). 0 = no hearts there.
+; Counted by their colour (26/12/2026: the old picture of the "2" was not found any more on any of
+; 17 screens): full = pure red, darker to the right, empty = always 352B42. The 5 must be there.
+LivesLeft() {
+    for middle in LIFE_X {
+        lives := 0, empty := 0
+        loop 5 {
+            color := PictureColor(middle + (A_Index - 3) * LIFE_STEP, LIFE_Y)
+            r := color >> 16, g := color >> 8 & 0xFF, b := color & 0xFF
+            if (!empty && r >= 110 && r <= 210 && g <= 12 && b <= 12)
+                lives++
+            else if (Abs(r - 0x35) <= 8 && Abs(g - 0x2B) <= 8 && Abs(b - 0x42) <= 8)
+                empty++
+        }
+        if (lives && lives + empty = 5)
+            return lives
+    }
+    return 0
 }
 
 ; "Need a [Dungeon Run Key] to enter!" (red, searched across the whole width:
@@ -299,7 +330,8 @@ ChooseNoKeysMap() {
 ; Picture of a dungeon screen in Debug\<subDir> and on Discord, with the option "Send the
 ; dungeon pictures to Discord" (Activity tab, user 26/12/2026). needed: kept in Debug
 ; without it too, a few per run. title: "" = not sent (the last chests: SendChestMenuWebhook).
-; Always after the screen was read: read = what was found, written under the picture.
+; Always after the screen was read: read = what was found, written under the picture and not in
+; the message (user 27/12/2026: "put in the image the log but not in the embed").
 DungeonShot(label, subDir, title := "", read := "", needed := false) {
     static taken := Map()
     most := AppConfig.DungeonCaptures || DEBUG_CAPTURES ? DUNGEON_CAPTURE_MAX : needed ? UNKNOWN_CAPTURE_MAX : 0
@@ -308,7 +340,7 @@ DungeonShot(label, subDir, title := "", read := "", needed := false) {
         return ""
     taken[subDir] := count + 1
     if (title != "" && AppConfig.DungeonCaptures)
-        SendDungeonPicture(title, read, path)
+        SendDungeonPicture(title, path)
     return path
 }
 

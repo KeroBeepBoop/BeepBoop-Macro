@@ -76,13 +76,20 @@ Leave the role on Other for a normal unit. These units need their own role:
 
 ## The other tabs
 
-Activity shows the options of what you play: Find Match and Replay, dungeon shop and shrine choices, or where units go in Heaven's Stadium. For an infinite, you can also choose the wave to leave at.
+Activity shows the options of what you play: Find Match and Replay, dungeon shop and shrine choices, or where units go in Heaven's Stadium. For an infinite, you can also choose the wave to leave at. For Stadium Climb, "Buy upgrades with the tickets" buys the shop's upgrades after each floor.
 
 Maps sets the camera and the walk at the start of each map. Most people never need to touch it.
 
 Cards is the order in which cards are picked. Drag a card to move it.
 
 System has the Discord messages, the keys, the picture tools and an option to run Roblox at 30 FPS to use less CPU (beta).
+
+## Play as a party (beta)
+
+The Party tab lets several players run the macro in the same matches.
+
+- Host: choose Host and the number of players. The macro opens its own server, sends the invites, waits for everybody, then plays the activity of the Main tab. Its Server ID is sent to your Discord: give it to the guests.
+- Guest: choose Guest and type the host's Server ID. The macro joins, accepts the invite and plays what the host starts.
 
 ## Presets
 

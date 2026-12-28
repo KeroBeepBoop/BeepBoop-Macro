@@ -107,12 +107,12 @@ SendChestMenuWebhook() {
     ]), true, AppConfig.DungeonCaptures)
 }
 
-; A picture of the dungeon with what was read on it (DungeonShot, Dungeon.ahk). The box of
+; A picture of the dungeon, what was read is written on it (DungeonShot, Dungeon.ahk). The box of
 ; the Activity tab asks for it: sent with "Results & Alerts" off too.
-SendDungeonPicture(title, read, path) {
+SendDungeonPicture(title, path) {
     static warned := false
     if DiscordSetUp(DiscordPrefs())
-        return SendEmbed(MakeEmbed(title, SubStr(read, 1, 3900), COLOR_INFO), path, true)
+        return SendEmbed(MakeEmbed(title, "", COLOR_INFO), path, true)
     if !warned
         AddToLog("Dungeon pictures: Discord is not set up (System tab), they are only kept in Debug.")
     warned := true
@@ -219,6 +219,7 @@ PostWebhook(url, request, wait) {
 
 ; Background check of the uploads (timer)
 CheckPendingWebhooks() {
+    brief := BriefThread()
     i := pendingWebhooks.Length
     while (i >= 1) {
         item := pendingWebhooks[i]

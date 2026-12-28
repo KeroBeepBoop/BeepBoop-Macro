@@ -289,7 +289,7 @@ MacroState(folder, session := "") {
     pid := Key("Pid", 0), beat := Key("Beat"), paused := Key("Paused", 0) = 1
     alive := (session = "" || Key("Session") = "" || Key("Session") = session) && Key("Exit", 1) = 0 && IsInteger(pid) && pid && ProcessOpen(Integer(pid))
     fresh := beat ~= "^\d{14}$" && Abs(DateDiff(A_NowUTC, beat, "Seconds")) <= BEAT_MAX_S
-    return { alive: alive, open: alive && (paused || fresh), running: Key("Running", 0) = 1, paused: paused,
+    return { pid: pid, alive: alive, open: alive && (paused || fresh), running: Key("Running", 0) = 1, paused: paused,
              text: Key("Text"), note: Key("Note"), place: Key("Place", "old"), session: Key("Session"),
              orders: Key("Orders", 0) = 1, need: Key("Need") }
 }

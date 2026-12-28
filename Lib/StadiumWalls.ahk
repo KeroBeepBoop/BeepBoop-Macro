@@ -189,8 +189,8 @@ global CANNON_TURN_SHOTS  := 6       ; pictures "StadiumCannonTurn" (before the 
 global cannonTurnShots    := 0
 global defenseSpots       := []        ; towers, statues and cannons clicked in this match
 global stadiumRocks       := Map()     ; ring squares read as rocks (WallRing): "i,j"
-; Survival: a cross, not a square (user 26/12/2026, with a drawing: "do the corners toward the
-; inside"). The 4 corner squares stay outside, closed by their 2 sides on the base's side: as many
+; A cross, not a square (Survival, user 26/12/2026, with a drawing: "do the corners toward the
+; inside"; Climb and Fight too since 27/12/2026, user: "oui, mets la croix"). The 4 corner squares stay outside, closed by their 2 sides on the base's side: as many
 ; walls at most, closer to the base, and fewer next to a rock. The game takes them there (more than
 ; 300 placed so in the log, the top left most of all).
 global WALL_CROSS_ON      := true
@@ -213,6 +213,15 @@ global R_WALL_COUNT       := [26, 338, 70, 368]   ; client
 global WALL_COUNT_CHANGED := 12        ; mask pixels apart = the number changed
 global WALL_COUNT_MIN     := 10        ; orange pixels at least (else the panel is covered: unknown)
 global WALL_COUNT_WAIT    := 100       ; ms after the Q before the counter is read (the card no longer selected)
+; The number itself (columns 17-32, rows 14-24 of that mask; pictures of 14 to 27/12/2026, no 8 seen yet)
+global WALL_COUNT_SIGNS := Map(1, "0000000000000110 0000000000001110 0000000000001110 0000000000011110 0000000010000110 0001000110000011 0001111100000011 0000111100000011 0000011100000010 0000011110000000 0000000000000000"
+    , 2, "0000000000110000 0000000001111100 0000000011100110 0000000011000110 0000000011000010 0000010000000110 1100110000000100 1111100000011000 0111100000011000 0011110000000000 0010000000000000"
+    , 3, "0000000000111000 0000000001111110 0000000011100110 0000000001000110 0000000000001110 0000010000001110 1100110000000011 1111100000000001 0111100000000000 0011110000000000 0010000000000000"
+    , 4, "0000000000000100 0000000001000110 0000000001100110 0000000001100110 0000000001000010 0000010001000010 1100110001111111 1111100001111111 0111100000000010 0011110000000000 0010000000000000"
+    , 5, "0000000000111100 0000000001111100 0000000001110000 0000000001100000 0000000000111100 0000011000111110 0110011000110011 0011110000000011 0001110000000000 0001111000000000 0001000000000000"
+    , 6, "0000000000001100 0000000000111100 0000000001110000 0000000001100000 0000000001100000 0000010001111100 1100110001110110 1111100001100010 0111100001100010 0011110000000000 0010000000000000"
+    , 7, "0000000000111100 0000000011111110 0000000011101110 0000000000001100 0000000000001100 0000010000001000 1100110000011000 1111100000011000 0111100000010000 0011110000000000 0010000000000000"
+    , 9, "0000000000110000 0000000001111100 0000000011100110 0000000011000110 0000000011001110 0000010001111110 1100110000000110 1111100000000110 0111100000000100 0011110000000000 0010000000000000")
 global WALL_FIX_SHOTS     := 2         ; pictures of failed repairs per match
 global WALL_IDLE_LOG      := 3000      ; ms: walls not looked at for longer than this = a line in the log (why)
 global wallFixShots       := 0
@@ -368,6 +377,8 @@ global WALL_FIX_MARGIN    := 1000      ; ms: no wall clicks this close to a Buff
 ; someone you place no walls, only if after 30 s there are still several
 ; paths"): they close the ways in, the macro waits for one path to be left.
 global GUEST_WALL_WAIT := 30000        ; ms at most with several paths, then the walls as usual
+global PARTY_WALL_WAIT := 15000        ; guest of a party: its host is done sooner (27/12/2026: after 30 s the vote was nearly over)...
+global PARTY_WALL_STILL := 7000        ; ... and for good when the paths have not changed for this long
 global GUEST_LOOK_WAIT := 1000         ; ms between two looks at the paths
 global GUEST_ONE_READS := 3            ; looks in a row with one path: the others are closed
 global GUEST_ALONE_READS := 2          ; looks in a row with "0/1" in the vote box: nobody to wait for (user 25/12/2026)
@@ -414,7 +425,7 @@ global stadiumWayIn    := 0            ; [x, y] where the enemies come in (the o
 ; End of the match (end screen, lobby, MatchOver): no more wall checks
 ForgetStadiumWalls() {
     global stadiumWalls := [], wallBusy := false, stadiumCore := 0, stadiumWayIn := 0, wallLater := [], wallToBuy := [], defenseWatch := 0
-    global wallVoteGone := false, wallCover := Map()
+    global wallVoteGone := false, wallCover := Map(), stadiumFarWalls := [], wallOpenSides := [], wallNewWay := 0
 }
 
 ; Number of "Can't place a wall flat against cover!" on screen (red, bottom
@@ -461,7 +472,9 @@ PlaceStadiumWalls() {
     global stadiumWalls := [], stadiumWallGrid, wallNextCheck, stadiumCore := 0, wallNoticeShots := 0, stadiumWayIn := 0, stadiumDeepSpot := 0, decoysDone := false, statuesFront := 0, statueNear := 0, wallLater := [], defenseSpots := [], stadiumRocks := Map(), stadiumOut := Map(), stadiumRing := []
     global wallToBuy := [], stadiumUnitsPlaced := false, wallBuyNext := 0, wallBuyOther := false, defenseWatch := 0, wallPriceNow := 0, wallPriceSeen := 0, wallKeepTold := 0
     global stadiumMines := NewMines(), mineWeakNext := 0, stadiumOtherWalls := []
+    global stadiumFarWalls := [], wallOpenSides := [], wallNewWay := 0
     global wallCannons := [], wallFixShots := 0, wallLastLook := 0, wallIdleLogged := 0, wallAlertAt := 0, wallFixedAt := 0, wallPanelNext := 0, stadiumPathsKept := 0
+    ClosePlayerProfile()          ; opened by the clicks on the middle, where the other player stands: over the right side
     SaveDebugCapture("StadiumWallsStart", , STADIUM_WALL_CAPTURES)      ; the arrows before any wall (Debug folder)
     g := FindWallGrid()
     if (stadiumJoins && (g.cx < GUEST_CORE_X[1] || g.cx > GUEST_CORE_X[2] || g.cy < GUEST_CORE_Y[1] || g.cy > GUEST_CORE_Y[2])) {
@@ -509,6 +522,8 @@ PlaceStadiumWalls() {
         PlaceStadiumMines(g, openAt, paths, st.start)
     SendGameKey("q")              ; nothing left in hand (user 14/12: a wall still selected, the units' clicks failed)
     DeepSpotLook(g)
+    if st.HasOwnProp("few")
+        FindFarWalls(g)
     path := SaveDebugCapture("StadiumWalls", , STADIUM_WALL_CAPTURES)
     WallLog(st.placed " wall(s) placed, " st.tries " tries, " Round((A_TickCount - st.start) / 1000) " s"
         . (path != "" ? " (capture: " path ")" : ""))
@@ -559,9 +574,8 @@ DefenseWatchStart(openAt, paths) {
     if (!DEFENSE_REFILL_ON || !StadiumPlaysSurvival())
         return
     defenseWatch := Map()
-    for c in DefenseCards()
-        if (DefensesShared() || c[1] = "mines")
-            defenseWatch[c[1]] := { left: DefenseWanted(c), back: false, tries: 0, lastTry: A_TickCount }
+    for c in DefenseCards()             ; all of them, even alone: a player may still join before the start (26/12/2026 23:50: "Item has no value")
+        defenseWatch[c[1]] := { left: DefenseWanted(c), back: false, tries: 0, lastTry: A_TickCount }
     defenseNext := A_TickCount + DEFENSE_LOOK_EVERY
 }
 
@@ -674,7 +688,7 @@ StadiumDefenseTick() {
         return
     todo := [], later := !stadiumUnitsPlaced && A_TickCount - stadiumStartAt < DEFENSE_UNITS_MAX
     for c in DefenseCards() {
-        if !defenseWatch.Has(c[1])
+        if !(DefensesShared() || c[1] = "mines")
             continue
         w := defenseWatch[c[1]], left := DefenseWanted(c)
         if (left > w.left)
@@ -724,8 +738,8 @@ StadiumDefenseTick() {
 ; wall to place; false: still several after GUEST_WALL_WAIT, walls as usual.
 GuestWaitOnePath(g) {
     global wallVoteGone
-    start := A_TickCount, ones := 0, last := -1, alone := 0
-    AddToLog("Heaven's Stadium: another player's match, waiting for one path to be left (" GUEST_WALL_WAIT // 1000 " s at most)")
+    start := A_TickCount, ones := 0, last := -1, alone := 0, most := PartyGuest() ? PARTY_WALL_WAIT : GUEST_WALL_WAIT, waysWere := [], stillSince := start
+    AddToLog("Heaven's Stadium: another player's match, waiting for one path to be left (" most // 1000 " s at most)")
     loop {
         BackInLobbyCheck("while the other players place their walls")
         wallVoteGone := !VoteBoxSeen()                  ; started meanwhile: the top can be read
@@ -744,7 +758,12 @@ GuestWaitOnePath(g) {
             AddToLog("Heaven's Stadium: one path left")
             return true
         }
-        if (A_TickCount - start >= GUEST_WALL_WAIT)
+        same := ways.Length = waysWere.Length
+        for i, a in waysWere                               ; (a degree or two of play)
+            same := same && Min(Abs(a - ways[i]), 360 - Abs(a - ways[i])) <= 8
+        if !same
+            waysWere := ways, stillSince := A_TickCount
+        if (A_TickCount - start >= most || (PartyGuest() && n > 1 && A_TickCount - stillSince >= PARTY_WALL_STILL))
             break
         Sleep(GUEST_LOOK_WAIT)
     }
@@ -752,7 +771,7 @@ GuestWaitOnePath(g) {
         WallLog("another player's match: " n " path(s) at the end of the wait, no walls")
         return true
     }
-    AddToLog("Heaven's Stadium: still " n " paths after " GUEST_WALL_WAIT // 1000 " s, walls placed")
+    AddToLog("Heaven's Stadium: still " n " paths after " Round((A_TickCount - start) / 1000) " s, walls placed")
     return false
 }
 
@@ -901,7 +920,8 @@ GuestRowPlan(g, st, paths, angle, openAt, budget := GUEST_ROW_WALLS, refused := 
         ; a square next to the 4 middle ones is always in it: no wall goes between
         ; them, the game says "too close to the base" (user 20/12 16:12, 3 walls
         ; refused; none ever placed there). Only the corners can be left out.
-        if (Abs(sq[1] + 0.5) < 1 || Abs(sq[2] + 0.5) < 1 || ArrowsInSquare(g, paths, sq) >= WALL_PATH_MIN || (!sure && Near(x, y)) || (top && sq[2] = -2 && Abs(sq[1] + 0.5) < 1))
+        ; So is the corner that the way in goes through: closed on the base's side, no way in left
+        if (Abs(sq[1] + 0.5) < 1 || Abs(sq[2] + 0.5) < 1 || (Abs(openAt[1] - x) <= g.cw / 2 + 5 && Abs(openAt[2] - y) <= g.ch / 2 + 5) || ArrowsInSquare(g, paths, sq) >= WALL_PATH_MIN || (!sure && Near(x, y)) || (top && sq[2] = -2 && Abs(sq[1] + 0.5) < 1))
             must |= 1 << i
     }
     ; every side between two squares, or a square and the outside: its cost in walls
@@ -940,9 +960,10 @@ GuestRowPlan(g, st, paths, angle, openAt, budget := GUEST_ROW_WALLS, refused := 
     for s in sides
         if s.cost
             costly.Push(s)
-    ; Survival: a cross here too (user 26/12/2026: "la macro a pas l'air de placer en croix"): the
+    ; A cross here too (Survival: user 26/12/2026, "la macro a pas l'air de placer en croix"; Climb and
+    ; Fight, forgotten until the party's guest of 27/12/2026 22:13: "en carré plutôt qu'en croix"): the
     ; fewest walls, and a corner is left outside when its 2 sides toward the base don't cost more
-    cross := WALL_CROSS_ON && StadiumPlaysSurvival()
+    cross := WALL_CROSS_ON
     best := 0, bestScore := -100000
     loop 1 << 12 {
         m := (A_Index - 1) << 1
@@ -1570,13 +1591,24 @@ GuestRing(g, st) {
 ; wall they go through is closed. The way in by the opening stays. Returns how
 ; many were closed.
 CloseSecondWays(g, st, openAt, paths) {
-    closed := 0, done := Map()
-    loop SECOND_WAY_TRIES {
-        if (WallCardBuy() != "" || !(e := SecondWaySide(g, openAt, paths, done)))
+    closed := 0, done := Map(), few := st.HasOwnProp("few") ? st.few : 0
+    loop (few ? few + SECOND_WAY_TRIES : SECOND_WAY_TRIES) {
+        if (few && (closed >= few || (n := CorePaths(g).Length) = 1)) {
+            WallLog(closed >= few ? "no wall left in hand" : "one path left: " few - closed " wall(s) kept in hand")
             break
+        }
+        if (WallCardBuy() != "")
+            break
+        if !(e := few ? FewWaySide(g, openAt, paths, done) : SecondWaySide(g, openAt, paths, done)) {
+            if few
+                WallLog(n " paths, but no open side found on the other one(s): " few - closed " wall(s) left")
+            break
+        }
         done[e.key] := true, st.edges[e.key] := e, st.tried[e.key] := true
         WallLog("2nd way in by side " e.key " at " e.x "," e.y " (" e.arrows " arrow points): wall, mouse " e.hx "," e.hy)
         QuickWall(e, st)
+        if (e.counted != 1 && ClosePlayerProfile())      ; the click fell on it
+            QuickWall(e, st)
         if (e.counted != 1) {
             WallLog("   refused")
             continue
@@ -1591,12 +1623,52 @@ CloseSecondWays(g, st, openAt, paths) {
         stadiumWalls.Push(e)
         paths := ArrowPaths(g)
     }
+    if (few >= SPARE_WALLS_FROM && few - closed > WALLS_SPARE)
+        closed += SpareOnOpenSides(g, st, few - closed - WALLS_SPARE)
     return closed
+}
+
+; One path left and still many walls (user 27/12/2026: "place more walls, there are still too many left",
+; 6 in hand): on the open sides where the next path would come, WALLS_SPARE kept for the ones that
+; fall. Stops as soon as the arrows change. A low account (under SPARE_WALLS_FROM) keeps them all.
+global SPARE_WALLS_FROM := 6
+SpareOnOpenSides(g, st, most) {
+    list := [], n := 0, keys := ""
+    for o in wallOpenSides {
+        if (SideOfAny(stadiumWalls, o.key) || wallCover.Has(o.key) || st.tried.Has(o.key) || (o.HasOwnProp("hidden") && o.hidden) || !(e := WallEdge(g, StrSplit(o.key, ",")*)))
+            continue
+        e.arrows := 0, e.rank := o.rank, at := 1
+        while (at <= list.Length && list[at].rank <= e.rank)
+            at++
+        list.InsertAt(at, e)
+    }
+    for e in list {
+        if (n >= most || WallCardBuy() != "" || CorePaths(g).Length != 1)       ; (none: the match has started)
+            break
+        st.edges[e.key] := e, st.tried[e.key] := true
+        QuickWall(e, st)
+        if (e.counted != 1)
+            continue
+        n++, st.placed++, keys .= " " e.key
+        e.why := "spare", e.cross := 0, e.broken := 0, e.fails := 0, e.nextTry := 0
+        Sleep(SECOND_WAY_WAIT)
+        if (WallThere(g, e) != 1)
+            e.noLine := true, e.line := "counter went down, life line not seen"
+        stadiumWalls.Push(e)
+    }
+    if n
+        WallLog(n " more wall(s) on the open sides:" keys)
+    return n
 }
 
 ; The ring side with no wall that an arrow not coming by the opening goes
 ; through (most arrow points close to it), 0 if none
-SecondWaySide(g, openAt, paths, done) {
+; crossed: the side the arrow goes through first, not one it passes by (few walls in hand)
+global FEW_CROSS_MIN := 3                ; arrow points on both sides of it, slantwise too
+; slack: px past the ends of a side. 27/12/2026 21:06: the arrow went 7 px past the end of a wall, by the
+; next side: no side found, 2 paths left with 1 wall in hand (host) and 6 (guest)
+global WALL_END_SLACK := 25
+SecondWaySide(g, openAt, paths, done, crossed := false, slack := 0, only := 0) {
     best := 0
     for way in paths {
         byOpening := false
@@ -1604,16 +1676,59 @@ SecondWaySide(g, openAt, paths, done) {
             byOpening := byOpening || (pt[1] - openAt[1]) ** 2 + (pt[2] - openAt[2]) ** 2 < 70 ** 2
         if byOpening
             continue
-        for s in (stadiumRing.Length ? stadiumRing : RingSides()) {
+        for s in (only ? only : stadiumRing.Length ? stadiumRing : RingSides()) {
             if !(e := WallEdge(g, s*))
                 continue
             if (done.Has(e.key) || wallCover.Has(e.key) || SideOfAny(stadiumWalls, e.key) || (Round(e.x) = Round(openAt[1]) && Round(e.y) = Round(openAt[2])))
                 continue
-            half := (e.vertical ? g.ch : g.cw) / 2, n := 0
+            half := (e.vertical ? g.ch : g.cw) / 2 + slack, n := 0
             for pt in way.pts
                 n += Abs(e.vertical ? pt[1] - e.x : pt[2] - e.y) <= SECOND_WAY_NEAR && Abs(e.vertical ? pt[2] - e.y : pt[1] - e.x) <= half
-            if (n >= SECOND_WAY_POINTS && (!best || n > best.arrows))
+            e.score := crossed && ArrowCrossing(g, e, [way], 20 + slack) >= FEW_CROSS_MIN ? 1000 + ArrowsOnSide(g, e, [way]) : n
+            if (n >= SECOND_WAY_POINTS && (!best || e.score > best.score))
                 e.why := "2nd way", e.arrows := n, e.cross := 0, best := e
+        }
+    }
+    return best
+}
+
+; Few walls: the side of another path. The open sides first (one the arrow crosses, one it goes by the end
+; of a wall, then one its end at the core looks at), last a side called closed
+FewWaySide(g, openAt, paths, done) {
+    open := []
+    for o in wallOpenSides
+        open.Push(StrSplit(o.key, ","))
+    if (open.Length && ((e := SecondWaySide(g, openAt, paths, done, true, , open)) || (e := SecondWaySide(g, openAt, paths, done, true, WALL_END_SLACK, open)) || (e := CoreWaySide(g, openAt, done, open))))
+        return e
+    return SecondWaySide(g, openAt, paths, done, true)
+}
+
+; 27/12/2026 21:14 (user's picture): the arrow was hidden by the light of the defenses, only its end at the
+; core was read: 2 paths, 1 wall in hand, no side found. The open side in that direction. The end closest
+; to the opening's direction is the way in.
+global CORE_WAY_ANGLE := 25              ; degrees at most between that end and the side
+CoreWaySide(g, openAt, done, open) {
+    Turn(a, b) => Min(Abs(a - b), 360 - Abs(a - b))
+    ways := CorePaths(g), home := AngleAt(openAt[1] - g.cx, openAt[2] - g.cy), own := 1, best := 0
+    if (ways.Length < 2)
+        return 0
+    for a in ways
+        if (Turn(a, home) < Turn(ways[own], home))
+            own := A_Index
+    for a in ways {
+        if (A_Index = own)
+            continue
+        for s in open {
+            if (!(e := WallEdge(g, s*)) || done.Has(e.key) || wallCover.Has(e.key) || SideOfAny(stadiumWalls, e.key))
+                continue
+            e.off := 360
+            loop 5 {                                   ; along the side, one end to the other
+                k := (A_Index - 3) / 4
+                e.off := Min(e.off, Turn(a, AngleAt(e.x + (e.vertical ? 0 : k * g.cw) - g.cx, e.y + (e.vertical ? k * g.ch : 0) - g.cy)))
+            }
+            e.far := (e.x - g.cx) ** 2 + (e.y - g.cy) ** 2
+            if (e.off <= CORE_WAY_ANGLE && (!best || Round(e.off / 5) < Round(best.off / 5) || (Round(e.off / 5) = Round(best.off / 5) && e.far < best.far)))
+                e.why := "2nd way", e.arrows := 0, e.cross := 0, best := e
         }
     }
     return best
@@ -2376,6 +2491,8 @@ PlaceStadiumMines(g, openAt, paths := 0, start := 0) {
         return PlaceSurvivalMines(g, openAt, paths, start)
     WallLog("mines (key " STADIUM_MINE_KEY "):")
     n := 0, placed := PlaceMinesAtWalls(g, openAt, paths, start, &n, 99, 3)
+    if !placed                                 ; no wall to put them behind (27/12/2026: 5 mines left in hand)
+        placed := PlaceMinesOnPath(g, openAt, paths, start, &n, 99)
     WallLog("   " placed " mine(s) placed, " n " tries" (DefenseLeft(R_MINE_COUNT) ? ", some left" : ", none left"))
     return placed
 }
@@ -3076,7 +3193,7 @@ WallRing(g, st, shot := true, place := true) {
     for k in rockList
         rocks[k] := true
     global stadiumRocks := rocks, stadiumOut := Map(), stadiumRing := RingSides()
-    if (place && WALL_CROSS_ON && StadiumPlaysSurvival())
+    if (place && WALL_CROSS_ON)
         stadiumRing := CrossSides(g, rocks, Outlined, outl, stadiumOut)
     if place {                                         ; EntryL: read now, a wall's life line looks like an outline later
         for s in RingSides()
@@ -3168,11 +3285,22 @@ WallRing(g, st, shot := true, place := true) {
     ; "always close the top", it is under the vote bar, not seen): the side
     ; an arrow crosses the most (ArrowCrossing), else the side with the most
     ; arrow pixels. Every other side gets a wall, arrows or not.
+    ; Only one path, and it comes by the top or under a panel (user 27/12/2026: "sometimes there was
+    ; a path alone at the top, you cut it and then it was a mess"): that side stays open.
     wayIn := 0
     for e in sides
         if (!WallTopSide(g, e) && e.cross >= WALL_COMES_IN_MIN && (!wayIn || e.cross > wayIn.cross))
             wayIn := e
-    if wayIn {
+    ways := CorePaths(g, shot)
+    if (!wayIn && ways.Length = 1 && IsObject(alone := AlonePathSide(g, ways[1], sides, uiS, paths))) {
+        openAt := [alone.x, alone.y]
+        WallLog("ring: opening kept on side " alone.key " at " openAt[1] "," openAt[2] " (the only path comes by it, " alone.arrows " arrow points): no wall there")
+        if (at := ArrayIndexOf(sides, alone))
+            sides.RemoveAt(at)
+        else
+            uiS := ArrayWithout(uiS, alone.side)
+        WallUiSidesLater(g, uiS, sides, st, paths)
+    } else if wayIn {
         openAt := [wayIn.x, wayIn.y]
         WallLog("ring: opening kept on side " wayIn.key " at " openAt[1] "," openAt[2] " (an arrow comes in by it, " wayIn.cross " points each side): no wall there")
         sides.RemoveAt(ArrayIndexOf(sides, wayIn))
@@ -3195,6 +3323,19 @@ WallRing(g, st, shot := true, place := true) {
             t := sides[i], sides[i] := sides[i - 1], sides[i - 1] := t
             i--
         }
+    }
+    ; Few walls in hand (a low account in Climb: 4), not enough to close the base: a wall only where
+    ; another path really comes in, the arrows read again after each (CloseSecondWays). The others
+    ; stay in hand for the ones that fall (user 27/12/2026: "an account that doesn't have many walls
+    ; places them where they are not much use"; 11:17: 1 path, 4 walls placed, 2 paths after)
+    if (!StadiumPlaysSurvival() && ways.Length && (hand := WallsRead()) > 0 && hand < 10 && hand < (need := sides.Length + wallLater.Length)) {
+        WallLog("ring: " hand " wall(s) in hand, " need " needed to close the base: only where another path comes in (" ways.Length " path(s) now)")
+        st.few := hand
+        global wallOpenSides := sides.Clone()                ; walled if a wall of the map falls (CloseOpenSides)
+        wallOpenSides.Push(weakS*), wallOpenSides.Push(wallLater*), wallLater.Length := 0
+        for e in wallOpenSides
+            e.rank := NewWayRank(e, paths, openAt)
+        return openAt
     }
     for e in weakS                             ; last: never the opening, the sure sides get their wall first
         if !SideOfAny(sides, e.key)
@@ -3245,6 +3386,34 @@ WallRing(g, st, shot := true, place := true) {
         CheckRingWalls(g, st, again, true)
     BuyRingLeft(missing)
     return openAt
+}
+
+; The side the only path comes in by, when no side is seen crossed (the top, or a side under a
+; panel): the most arrow points on it, or in its square when it can't be seen, on the side the path
+; comes from (angle: CorePaths). 0 = not sure
+global ALONE_PATH_POINTS := 5
+global ALONE_PATH_ANGLE  := 60           ; degrees
+AlonePathSide(g, angle, sides, uiS, paths) {
+    list := sides.Clone(), best := 0
+    for s in uiS {
+        e := GridSide(g, s*), e.key := SideKey(s), e.side := s, e.cross := 0
+        inner := (Abs(s[1] + 0.5) < Abs(s[3] + 0.5) || Abs(s[2] + 0.5) < Abs(s[4] + 0.5)) ? [s[1], s[2]] : [s[3], s[4]]
+        e.arrows := ArrowsInSquare(g, paths, inner), list.Push(e)
+    }
+    for e in list {
+        d := Abs(AngleAt(e.x - g.cx, e.y - g.cy) - angle), d := Min(d, 360 - d)
+        if (d <= ALONE_PATH_ANGLE && e.arrows >= ALONE_PATH_POINTS && (!best || e.cross * 100 + e.arrows > best.cross * 100 + best.arrows))
+            best := e
+    }
+    return best
+}
+
+ArrayWithout(list, item) {
+    kept := []
+    for v in list
+        if !(v == item)
+            kept.Push(v)
+    return kept
 }
 
 ; The sides under the UI are not a way in (no arrow seen behind them): walled
@@ -3325,8 +3494,9 @@ WallUiSidesLater(g, uiS, sides := 0, st := 0, paths := 0) {
 ; An arrow crosses side e (comes in by it): for one arrow path, the fewest of
 ; its points 14-40 px outside and 14-40 px inside the side, along the side's
 ; length (an arrow along the side, not across it, has none of them)
-ArrowCrossing(g, e, paths) {
-    half := (e.vertical ? g.ch : g.cw) / 2 - 2
+; more: px looked at past each end of the side (an arrow that goes through it slantwise)
+ArrowCrossing(g, e, paths, more := 0) {
+    half := (e.vertical ? g.ch : g.cw) / 2 - 2 + more
     out := e.vertical ? (e.x < g.cx ? -1 : 1) : (e.y < g.cy ? -1 : 1)
     best := 0
     for way in paths {
@@ -3390,6 +3560,33 @@ QuickWall(e, st) {
         WallIsCover(e)
     PictureWait(WALL_COUNT_WAIT)
     e.counted := WallCountChange(count)
+}
+
+; Walls in hand, read on their card: 1 to 9, 10 = ten or more, -1 = not sure
+WallsRead() {
+    s := WallCountMask(), wide := R_WALL_COUNT[3] - R_WALL_COUNT[1] + 1, left := 0
+    Lit(col, row) => col >= 0 && col < wide && SubStr(s, row * wide + col + 1, 1) = "1"
+    if (StrLen(StrReplace(s, "0")) < WALL_COUNT_MIN)
+        return -1
+    loop StrLen(s) // wide {
+        row := A_Index - 1
+        loop 16
+            left += Lit(A_Index - 1, row)
+    }
+    if (left >= 10)                                  ; the "x" is farther left: two figures
+        return left <= 25 ? 10 : -1
+    best := -1, least := WALL_COUNT_CHANGED + 1
+    for n, sign in WALL_COUNT_SIGNS
+        for dx in [0, 1, -1]
+            for dy in [0, 1, -1] {
+                apart := 0
+                for row, line in StrSplit(sign, " ")
+                    loop parse line
+                        apart += Lit(17 + dx + A_Index - 1, 14 + dy + row - 1) != (A_LoopField = "1")
+                if (apart < least)
+                    least := apart, best := n
+            }
+    return best
 }
 
 ; Orange digits of the wall counter, as a string of 0 / 1 (fresh capture)
@@ -3595,7 +3792,7 @@ EntryL(g, st, &openAt) {
         for s in list
             if (e := GridSide(g, s*), Abs(e.x - openAt[1]) < 5 && Abs(e.y - openAt[2]) < 5)
                 from := SideKey(s)
-    if (from = "" || (hand := WallsInHand(st)) <= WALLS_SPARE)
+    if (from = "" || StrSplit(from, ",")[2] = -3 || (hand := WallsInHand(st)) <= WALLS_SPARE)      ; -3: a way in at the top, under the vote box
         return false
     if ((n := CorePaths(g).Length) != 1) {
         WallLog("L at the way in: " n " path(s) read, not made")
@@ -4208,6 +4405,173 @@ FollowSeenWalls(g, st) {
 }
 
 ; ==============================================================================
+; Few walls in hand: the walls of the map, away from the base
+; ==============================================================================
+; User 27/12/2026: "as it places few walls, when one falls there is a new path and the macro does
+; not fill it". The map has walls of its own (green life line); the paths go around them. One falls:
+; the enemies come by a side that no arrow crossed at the start, so left open. 14:07, 14:10, 14:16:
+; "the fallen wall was not found", 4 or 5 walls still in hand. They are kept in a list, looked at only when the
+; game says "A wall has fallen!": the one gone is placed again. Not found, or refused: the open sides of the
+; base are walled, never the way in.
+global stadiumFarWalls := []
+global wallOpenSides   := []         ; sides of the base left open at the start (few walls in hand)
+global wallNewWay      := 0          ; tick: a wall fell and was not found yet
+global FAR_WALL_FROM   := 0.8        ; part of the side with a life line at the start: a wall of the map
+global FAR_WALL_SIDES  := 2          ; base sides walled when that wall can't be placed again (the closest ones)
+global NEW_WAY_TIME    := 30000      ; ms at most to deal with it
+
+WallsWatched() => stadiumWalls.Length || stadiumFarWalls.Length || wallOpenSides.Length
+
+FindFarWalls(g, shot := true) {
+    global stadiumFarWalls := []
+    if shot
+        FindText().ScreenShot(SCREEN_TO_CLIENT_X, SCREEN_TO_CLIENT_Y, 799 + SCREEN_TO_CLIENT_X, 599 + SCREEN_TO_CLIENT_Y)
+    ring := Map(), names := ""
+    for s in stadiumRing                           ; (closed or open, these are known already)
+        ring[SideKey(s)] := true
+    loop 11 {
+        i := A_Index - 7
+        loop 9 {
+            j := A_Index - 6
+            for s in [[i, j, i + 1, j], [i, j, i, j + 1]] {
+                if (Min(s*) >= -1 && Max(s*) <= 0)          ; between the 4 middle squares
+                    continue
+                if (ring.Has(SideKey(s)) || SideOfAny(stadiumWalls, SideKey(s)) || !(e := WallEdge(g, s*)) || e.hidden)
+                    continue
+                if (WallThere(g, e, false) != 1 || e.green < FAR_WALL_FROM)
+                    continue
+                e.why := "far", e.placed := false, stadiumFarWalls.Push(e), names .= " " e.x "," e.y
+            }
+        }
+    }
+    WallLog(stadiumFarWalls.Length " wall(s) of the map away from the base" (names != "" ? ":" names : "") ", " wallOpenSides.Length " side(s) of the base left open: used if one falls")
+}
+
+; A wall has fallen, none of the base's: the map's one that is gone is placed again. Returns 1 = done,
+; 0 = none seen gone, else the wall of the map that can't be placed again
+FixFarWalls() {
+    global stadiumFarWalls
+    gone := []
+    loop 2 {                                       ; seen gone twice
+        if (A_Index = 2 && !gone.Length)
+            break
+        if (A_Index = 2)
+            Sleep(250)
+        FindText().ScreenShot(SCREEN_TO_CLIENT_X, SCREEN_TO_CLIENT_Y, 799 + SCREEN_TO_CLIENT_X, 599 + SCREEN_TO_CLIENT_Y)
+        now := []
+        for w in (A_Index = 1 ? stadiumFarWalls : gone)
+            if (WallThere(stadiumWallGrid, w, false) = 0)
+                now.Push(w)
+        gone := now
+    }
+    done := false, lost := 0
+    for w in gone {
+        if (UnitClickDueWithin(WALL_FIX_MARGIN) || StadiumEndScreen() || WallCardBuy() = "dim")
+            break
+        WallLog("wall of the map at " w.x "," w.y " gone (life line " w.line "): a wall there")
+        ok := TryStadiumWall(stadiumWallGrid, w, WALL_REPAIR_SETTLE)
+        if (ok && w.stood) {
+            WallLog("   it was standing")
+            continue
+        }
+        if ok {
+            done := w.placed := true
+            WallLog("   placed")
+            continue
+        }
+        WallLog("   not placed there")
+        lost := w, at := ArrayIndexOf(stadiumFarWalls, w)
+        if at
+            stadiumFarWalls.RemoveAt(at)
+    }
+    return lost ? lost : done
+}
+
+; Which open side first when the fallen wall is not seen: the closest to a path that did not come by the
+; way in (the enemies are there), then the farthest from the way in (no unit there). The smallest first
+NewWayRank(e, paths, openAt) {
+    near := 200
+    for way in paths {
+        d := 200, byOpening := false
+        for pt in way.pts {
+            byOpening := byOpening || (pt[1] - openAt[1]) ** 2 + (pt[2] - openAt[2]) ** 2 < 70 ** 2
+            d := Min(d, Sqrt((pt[1] - e.x) ** 2 + (pt[2] - e.y) ** 2))
+        }
+        if !byOpening
+            near := Min(near, d)
+    }
+    return Round(near * 10 - Sqrt((e.x - openAt[1]) ** 2 + (e.y - openAt[2]) ** 2))
+}
+
+; The sides of the base left open at the start: walled now. from: the fallen wall, only the closest
+; ones; 0 = not known, as many as the walls in hand but one. True: over (else called again)
+CloseOpenSides(from := 0) {
+    global wallOpenSides
+    hand := WallsRead(), most := from ? FAR_WALL_SIDES : hand > 1 ? hand - 1 : hand = -1 && WallCardBuy() = "" ? FAR_WALL_SIDES : 1
+    list := []
+    for o in wallOpenSides {
+        if (SideOfAny(stadiumWalls, o.key) || wallCover.Has(o.key) || !(e := WallEdge(stadiumWallGrid, StrSplit(o.key, ",")*)))
+            continue
+        e.arrows := 0, e.far := from ? (e.x - from.x) ** 2 + (e.y - from.y) ** 2 : o.rank
+        at := 1
+        while (at <= list.Length && list[at].far <= e.far)
+            at++
+        list.InsertAt(at, e)
+    }
+    if !list.Length {
+        WallLog("   every side of the base is closed already")
+        return true
+    }
+    n := 0
+    for e in list {
+        if (n >= most)
+            break
+        if (UnitClickDueWithin(WALL_FIX_MARGIN))
+            return false
+        if StadiumEndScreen()
+            return true
+        if (WallCardBuy() != "") {                 ; none left in hand: bought when the yen are there (BuyMissingWalls)
+            if (WALL_BUY_ON && !SideOfAny(wallToBuy, e.key))
+                e.why := "buy", e.buyTries := 0, wallToBuy.Push(e), n++, WallLog("side " e.key " at " e.x "," e.y " open, no wall left in hand: bought during the match")
+            continue
+        }
+        WallLog("new way in: side " e.key " at " e.x "," e.y " of the base walled")
+        if TryStadiumWall(stadiumWallGrid, e, WALL_REPAIR_SETTLE) {
+            e.why := "new way", e.broken := 0, e.fails := 0, e.nextTry := 0, stadiumWalls.Push(e), n++
+            WallLog(e.stood ? "   a wall was there" : "   placed")
+        } else
+            WallLog("   not placed")
+        for o in wallOpenSides
+            if (o.key = e.key) {
+                o.newTries := (o.HasOwnProp("newTries") ? o.newTries : 0) + 1
+                if (SideOfAny(stadiumWalls, e.key) || o.newTries >= 2)       ; refused: once more at the next fall
+                    wallOpenSides.RemoveAt(A_Index)
+                break
+            }
+    }
+    return true
+}
+
+; A wall fell (few walls in hand) and it is none of the base's
+FillNewWay() {
+    global wallNewWay, wallVoteGone := true        ; the enemies are here: the vote is over
+    if (A_TickCount - wallNewWay > NEW_WAY_TIME) {
+        wallNewWay := 0
+        return
+    }
+    from := FixFarWalls()
+    if UnitClickDueWithin(WALL_FIX_MARGIN)         ; a Buffer / Rukia click first: the rest at the next look
+        return
+    if (IsObject(from) || !from) {
+        if !IsObject(from)
+            WallLog("   the fallen wall is not seen: the open sides of the base are walled")
+        if !CloseOpenSides(from)
+            return
+    }
+    wallNewWay := 0
+}
+
+; ==============================================================================
 ; During the match: broken walls placed again
 ; ==============================================================================
 ; Every WALL_CHECK_EVERY: the life line of each wall placed is looked at
@@ -4227,8 +4591,8 @@ FollowSeenWalls(g, st) {
 ; "A wall has fallen!" and the walls not behind the panel are looked at; it is
 ; closed only to place a wall. Returns true when it closed the panel.
 StadiumWallTick(inPanel := false) {
-    global wallNextCheck, wallBusy, wallNoticeNext, wallNoticeShots, wallFixShots, wallLastLook, wallFixedAt, wallAlertAt, wallPanelNext
-    if ((!stadiumWalls.Length && !wallLater.Length && !wallToBuy.Length) || wallBusy)
+    global wallNextCheck, wallBusy, wallNoticeNext, wallNoticeShots, wallFixShots, wallLastLook, wallFixedAt, wallAlertAt, wallPanelNext, wallNewWay
+    if ((!WallsWatched() && !wallLater.Length && !wallToBuy.Length) || wallBusy)
         return false
     if (bufferBusy || bufferPaused || rukiaBusy) {
         WallIdleLog(bufferBusy ? "a Buffer click" : bufferPaused ? "card picker on screen" : "a Rukia click")
@@ -4245,7 +4609,7 @@ StadiumWallTick(inPanel := false) {
         }
     }
     alert := wallAlertAt && A_TickCount - wallAlertAt < WALL_ALERT_TIME
-    if (!notice && A_TickCount < (inPanel ? wallPanelNext : wallNextCheck))
+    if (!notice && !wallNewWay && A_TickCount < (inPanel ? wallPanelNext : wallNextCheck))
         return false
     ; the next look is set only once this one is done (a look put off by a
     ; unit panel is made at the next call, once the panel is closed)
@@ -4260,12 +4624,12 @@ StadiumWallTick(inPanel := false) {
     if !inPanel
         CloseDefensePanel()                      ; a decoy's or a wall's, left open: the walls behind it read as broken
     closed := false, panel := inPanel || UpgradeTabOpened()
-    if (panel && !notice && A_TickCount < wallPanelNext)
+    if (panel && !notice && !wallNewWay && A_TickCount < wallPanelNext)
         return false
     ; a wall has fallen: the panel is closed (it covers the left walls;
     ; the upgrade loop closes and opens it again each cycle anyway). 17/12
     ; 09:59 and 17:09: the text came with Misty's panel open, no look.
-    if (panel && notice) {
+    if (panel && (notice || wallNewWay)) {
         ClickPoint(PT_CLOSE_UPGRADE)
         WallLog("   unit panel closed to look at the walls")
         closed := true, panel := false
@@ -4448,8 +4812,17 @@ StadiumWallTick(inPanel := false) {
         ; a wall has fallen and none of the followed ones reads broken: it is
         ; one whose life line is never seen (another wall skin)
         ; (several can fall at once: also after one was placed again)
+        found := fixedNow
         if (notice && stadiumWalls.Length)
-            touched := true, FixUnseenWalls(fixedNow)
+            touched := true, found := FixUnseenWalls(fixedNow)
+        if (stadiumFarWalls.Length || wallOpenSides.Length) {      ; few walls in hand: a wall of the map?
+            if (notice && !found)
+                wallNewWay := A_TickCount
+            else if fixedNow
+                wallNewWay := 0
+            if (wallNewWay && !panel)
+                touched := true, FillNewWay()
+        }
         ; the walls are all looked at: a mine behind the one that needs it the most
         if (!panel && MineWeakWalls())
             touched := true

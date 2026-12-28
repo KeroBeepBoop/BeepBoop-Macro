@@ -51,8 +51,9 @@ global stadiumJoins := false     ; no Host Key left: other players' Survival is 
 StadiumWantsJoin() => SurvivalJoinOnly() || AppConfig.SurvivalNoKeys != "Stadium Fight"
 ; "Own Host Keys: Never" (Activity tab, user 21/12/2026): other players' Survival only, keys kept
 SurvivalJoinOnly() => AppConfig.HasOwnProp("SurvivalHostKeys") && AppConfig.SurvivalHostKeys = "Never"
-; Other players' Survival should be joined now
-StadiumShouldJoin() => SurvivalJoinOnly() || (StadiumNoKeys() && StadiumWantsJoin())
+; Other players' Survival should be joined now (never in Climb or Fight: 27/12/2026, a Climb with
+; "Own Host Keys: Never" was taken for another player's match)
+StadiumShouldJoin() => CurrentMode() = STADIUM_SURVIVAL && (SurvivalJoinOnly() || (StadiumNoKeys() && StadiumWantsJoin()))
 
 ; Before going to the Stadium: own Survival, a player's Survival, or the Fight
 StadiumSurvivalPlan() {
@@ -486,6 +487,7 @@ GoToStadiumFight(fight := false, survival := false) {
             return
         AddToLog("Heaven's Stadium lobby")
         Sleep(1000)                          ; welcome popup / UI drawn
+        PartyInStadium()                     ; host of a party: did it come along? (Party.ahk)
     }
     if survival {
         if (!stadiumJoins && !StadiumNoKeys() && (StadiumStartSurvival() || !StadiumNoKeys()))
@@ -1038,11 +1040,13 @@ global STADIUM_LEAVE_TRIES      := 2
 ; The main lobby is needed: other activity chosen, a task waiting (challenge,
 ; keys...) or quests to check (same rule as PlayAgainChoice)
 StadiumNeedsMainLobby() {
-    return !IsStadiumMode(CurrentMode()) || toDoList.Length > 0
+    return !IsStadiumMode(CurrentMode()) || toDoList.Length > 0 || PartyNeedsLobby()
         || (AppConfig.DoQuests && A_TickCount - lastLobbyTick > QUESTS_LOBBY_EVERY)
 }
 
 LeaveStadium() {
+    static away := 0                    ; since the first time it was not left (RelaunchStuck, Match.ahk)
+    away := away && A_TickCount - away.last < 300000 ? away : AwayFromLobby()       ; an old one: from the start
     AddToLog("Leaving Heaven's Stadium (Elevator > Leave Stadium)")
     loop STADIUM_LEAVE_TRIES {
         StadiumResetMenus()
@@ -1053,13 +1057,16 @@ LeaveStadium() {
         ClickPoint(PT_STADIUM_LEAVE)
         WaitUntil(() => Seen(StadiumLeaveConfirm, R_STADIUM_LEAVE_CONFIRM), STADIUM_STEP_WAIT, 200)
         ClickPoint(PT_STADIUM_LEAVE_OK)
-        if WaitUntil(IsInMainLobby, STADIUM_TELEPORT_WAIT, 500) {
+        if WaitUntil(() => (PickPublicServer(), IsInMainLobby()), STADIUM_TELEPORT_WAIT, 500) {     ; "Back to Lobby?" can be asked
             AddToLog("Back in the main lobby")
+            away := 0
             Sleep(1000)
             return true
         }
         path := SaveDebugCapture("StadiumLeave")
         AddToLog("Heaven's Stadium: not left" (path != "" ? " (capture: " path ")" : ""))
+        if away.TooLong()
+            RelaunchStuck(away)
         if !IsInMainLobby() && Seen(StadiumLeaveButton, R_STADIUM_LEAVE)
             ClickWait(PT_STADIUM_ELEVATOR_X[1], PT_STADIUM_ELEVATOR_X[2], 500)
     }
