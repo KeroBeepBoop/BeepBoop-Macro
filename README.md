@@ -93,7 +93,7 @@ The Party tab lets several players run the macro in the same matches.
 
 ## Presets
 
-A preset keeps your activity, units and options. The list is at the top right, and the `•••` button next to it lets you create, rename, export or import one. "Copy code" gives a short code to send to a friend. Your webhook is never in it.
+A preset keeps your activity, units, options and party role. The list is at the top right, and the `•••` button next to it lets you create, rename, export or import one. "Copy code" gives a short code to send to a friend. Your webhook is never in it.
 
 "Playlist" in the Main tab plays several presets in a row.
 

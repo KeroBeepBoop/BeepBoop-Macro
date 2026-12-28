@@ -30,6 +30,13 @@ global R_ENTER_DUNGEON := [330, 400, 530, 450]
 global R_DIED_TEXT     := [285, 245, 585, 315]   ; "You Died!", title of the window
 global R_NO_KEY       := [290, 480, 430, 530]
 global R_NO_KEY_TEXT  := [135, 485, 735, 540]   ; red "Need a [Dungeon Run Key]..." (client 100-700, 439-494)
+; ... and by its colour (28/12/2026: the picture was never found on the real screen, the letters are
+; drawn a bit narrower or wider): about 1220 points, one row out of 2, on the user's capture, from 197 to 603
+global COLOR_NO_KEY   := 0xFF494C
+global NO_KEY_ZONE    := [100, 440, 700, 492]    ; client: from the bottom of the window to the gems
+global NO_KEY_POINTS  := 600
+global NO_KEY_WIDTH   := 250
+global DUNGEON_ENTER_WAIT := 4000                ; ms: after a click on "Enter Dungeon" (a real entry: under 2 s)
 global R_NO_MORE_CHESTS      := [390, 280, 440, 330]
 global R_NO_MORE_RARE_CHESTS := [390, 340, 440, 390]
 
@@ -229,11 +236,16 @@ DungeonMenu(replaying := false) {
         global BossRoomEntered := false
         if replaying
             LeaveDungeonToLobby()
-        ClickWait(PT_DUNGEON_ENTER[1], PT_DUNGEON_ENTER[2], 500)
-        if NoDungeonKeySeen() {
-            SendAlert("No dungeon key: playing " AppConfig.NoKeysMap " instead.")
+        if (answer := PressEnterDungeon()) != "entered" {
+            if (answer = "nokey")
+                SendAlert("No dungeon key: playing " AppConfig.NoKeysMap " instead.")
+            else {
+                SaveDebugCapture("DungeonNotEntered", , true)
+                SendAlert("The dungeon does not open: playing " AppConfig.NoKeysMap " instead.", true)
+            }
+            CloseLobbyPopups()                                         ; "Don't Miss Out!" over the cross (14/12)
             ClickWait(PT_DUNGEON_CLOSE[1], PT_DUNGEON_CLOSE[2], 500)   ; close the Dungeon Run window
-            if !AlreadyInArray(toDoList, "buykeys")
+            if (AppConfig.BuyKeys && !AlreadyInArray(toDoList, "buykeys"))   ; only with "Auto-Buy Keys"
                 toDoList.Push("buykeys")
             return ChooseNoKeysMap()
         }
@@ -309,10 +321,58 @@ LivesLeft() {
     return 0
 }
 
+; Clicks "Enter Dungeon" and looks at what happens: "entered" (the window is gone), "nokey" (the red
+; text), or "stuck": still there after 2 clicks. Before, one look 500 ms after the click, then
+; "Entered Dungeons" whatever was on screen: 190 tries in a row without a key (28/12/2026).
+PressEnterDungeon() {
+    loop 2 {
+        ClickPoint(PT_DUNGEON_ENTER)
+        end := A_TickCount + DUNGEON_ENTER_WAIT
+        loop {
+            Sleep(250)
+            if NoDungeonKeySeen()
+                return "nokey"
+            if IsLoadingScreen()
+                return "entered"
+            if !Seen(EnterDungeonText, R_ENTER_DUNGEON) {
+                Sleep(250)                       ; twice in a row: not a blink
+                if NoDungeonKeySeen()
+                    return "nokey"
+                if !Seen(EnterDungeonText, R_ENTER_DUNGEON)
+                    return "entered"
+            }
+        } until (A_TickCount >= end)
+    }
+    return "stuck"
+}
+
+; The red text by its colour, on one picture: enough points of it, on a wide line, under the
+; "Enter Dungeon" button ("Cannot place unit here!" has the same red, in a match)
+NoKeyTextOnPicture() {
+    if !Seen(EnterDungeonText, R_ENTER_DUNGEON)
+        return false
+    bits := FindText().GetBitsFromScreen(, , , , 0, &zx, &zy, &zw, &zh)
+    x1 := NO_KEY_ZONE[1] + SCREEN_TO_CLIENT_X - zx, y1 := NO_KEY_ZONE[2] + SCREEN_TO_CLIENT_Y - zy
+    wide := NO_KEY_ZONE[3] - NO_KEY_ZONE[1], high := NO_KEY_ZONE[4] - NO_KEY_ZONE[2]
+    if (!bits.Scan0 || x1 < 0 || y1 < 0 || x1 + wide >= zw || y1 + high >= zh)
+        return false
+    count := 0, left := wide, right := 0
+    r := COLOR_NO_KEY >> 16, v := COLOR_NO_KEY >> 8 & 0xFF, b := COLOR_NO_KEY & 0xFF
+    loop high // 2 {                                ; one row out of 2
+        at := bits.Scan0 + (y1 + A_Index * 2 - 2) * bits.Stride + (x1 - 1) * 4
+        loop wide {
+            c := NumGet(at + A_Index * 4, "UInt")
+            if (Abs((c >> 16 & 0xFF) - r) <= 12 && Abs((c >> 8 & 0xFF) - v) <= 12 && Abs((c & 0xFF) - b) <= 12)
+                count++, left := Min(left, A_Index), right := Max(right, A_Index)
+        }
+    }
+    return count >= NO_KEY_POINTS && right - left >= NO_KEY_WIDTH
+}
+
 ; "Need a [Dungeon Run Key] to enter!" (red, searched across the whole width:
 ; the text is centred, it moves if the key is renamed), or the older message
 NoDungeonKeySeen() {
-    return SeenExact(NoDungeonKey2, R_NO_KEY_TEXT) || Seen(NoDungeonKey, R_NO_KEY)
+    return OnePicture(NoKeyTextOnPicture) || SeenExact(NoDungeonKey2, R_NO_KEY_TEXT) || Seen(NoDungeonKey, R_NO_KEY)
 }
 
 ; No dungeon key: play the "No keys" activity chosen in the Activity tab

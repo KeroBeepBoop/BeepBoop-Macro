@@ -14,7 +14,8 @@
 ;        with who is there, looked at again every PARTY_AGAIN_EVERY.
 ; Guest: Servers > Join with the host's Server ID, waits, plays what the host starts. Never
 ;        starts, chooses or leaves anything by itself, except when the host is gone.
-; The options are those of this Windows account (active.ini), not of a preset.
+; The options belong to the preset ([Party], user 28/12/2026: a Dungeon preset was still
+; "Guest"); before: one party for every preset (MovePartyIntoPresets, Settings.ahk).
 ;
 ; Seen (captures 27/12/2026 12:08 to 12:18): the Servers window from the Stadium lobby, the
 ; Party Invite window with one member; the invite on the guest's screen (14:24, "Party Invite" on
@@ -27,7 +28,6 @@ global PARTY_ROLES := ["Off", "Host", "Guest"]
 global PARTY_SIZES := ["2", "3", "4", "5", "6"]
 global PARTY_GUEST := "Party Guest"                  ; what CurrentMode() says for a guest
 global PARTY_ID    := "^[A-Z0-9]{4}-[A-Z0-9]{4}$"    ; Server ID: K7Q2-PX9M
-global partySet    := { role: "Off", players: 2, waitMin: 10, serverId: "" }
 
 global PARTY_AGAIN_EVERY := 1800000   ; ms: playing with somebody missing: looked at again...
 global PARTY_AGAIN_WAIT  := 60000     ; ms: ...and waited for that long only
@@ -55,19 +55,15 @@ global guestJoined  := false    ; guest: the host's server was joined with its I
 global guestInviteAt := 0       ; guest: since when
 global guestTries   := 0        ; guest: tries to join it that failed, in a row
 
-PartyHost()  => partySet.role = "Host"
-PartyGuest() => partySet.role = "Guest"
+PartyHost()  => AppConfig.PartyRole = "Host"
+PartyGuest() => AppConfig.PartyRole = "Guest"
 
-LoadParty() {
-    role := IniRead(ACTIVE_INI, "Party", "Role", "Off"), players := IniRead(ACTIVE_INI, "Party", "Players", 2), wait := IniRead(ACTIVE_INI, "Party", "WaitMin", 10)
-    partySet.role := (role = "Host" || role = "Guest") ? role : "Off"
-    partySet.players := IsInteger(players) ? Min(Max(Integer(players), 2), 6) : 2
-    partySet.waitMin := IsInteger(wait) ? Min(Max(Integer(wait), 1), 240) : 10
-    partySet.serverId := IniRead(ACTIVE_INI, "Party", "ServerID", "")
-}
+; What the party depends on: another preset with the same goes on with it
+PartyOptions() => AppConfig.PartyRole "|" AppConfig.PartyPlayers "|" AppConfig.PartyServerId
 
-SaveParty(key, value) {
-    try IniWrite(value, ACTIVE_INI, "Party", key)
+; Another role or party: gathered / joined again
+PartyForget() {
+    global partyNow := 0, partyShort := false, partySkipped := false, partyMiss := 0, partyOffUntil := 0, guestJoined := false
 }
 
 ; "k7q2 px9m", "K7Q2PX9M" -> K7Q2-PX9M ("" = not an ID)
@@ -80,18 +76,17 @@ BuildPartyTab(g) {
     SectionTitle(g, "x832 y108 w410 h20", "Party (play the same matches together)")
     g.Add("Text", "x832 y138 w110 h20", "This account is:")
     role := g.Add("DropDownList", "x946 y134 w90", PARTY_ROLES)
-    ChooseText(role, PARTY_ROLES, partySet.role)
+    AddSync(() => ChooseText(role, PARTY_ROLES, AppConfig.PartyRole))
     role.OnEvent("Change", (c, *) => PartyRoleChosen(c.Text))
-    g.Add("Text", "x832 y166 w410 h20 c9AA5CE", "For every preset. Off: the macro plays as usual.")
+    g.Add("Text", "x832 y166 w410 h20 c9AA5CE", "Saved in this preset. Off: the macro plays as usual.")
 
     SectionTitle(g, "x832 y200 w410 h20", "Host")
     g.Add("Text", "x832 y230 w200 h20", "Players in the party (you too):")
-    players := g.Add("DropDownList", "x1040 y226 w50", PARTY_SIZES)
-    ChooseText(players, PARTY_SIZES, partySet.players)
-    players.OnEvent("Change", (c, *) => SaveParty("Players", partySet.players := Integer(c.Text)))
+    BindList(g, "x1040 y226 w50", PARTY_SIZES, "PartyPlayers", true)
     g.Add("Text", "x832 y262 w200 h20", "Wait for them at most (min):")
-    wait := g.Add("Edit", "x1040 y259 w50 h22 Number Limit3 Center Background" COLOR_INPUT, partySet.waitMin)
-    wait.OnEvent("Change", (c, *) => IsInteger(c.Value) && c.Value > 0 ? SaveParty("WaitMin", partySet.waitMin := Min(Integer(c.Value), 240)) : 0)
+    wait := g.Add("Edit", "x1040 y259 w50 h22 Number Limit3 Center Background" COLOR_INPUT)
+    AddSync(() => wait.Value := AppConfig.PartyWaitMin)
+    wait.OnEvent("Change", (c, *) => IsInteger(c.Value) && c.Value > 0 ? (AppConfig.PartyWaitMin := Min(Integer(c.Value), 240), QueueSave()) : 0)
     g.Add("Text", "x832 y290 w410 h112 c9AA5CE",
         "Goes to your own server in the game (made if you have none), invites everybody in it, and starts the "
         . "activity of the Main tab once the party is full. Your Server ID is sent to Discord: give it to the guests.`n"
@@ -100,8 +95,9 @@ BuildPartyTab(g) {
 
     SectionTitle(g, "x832 y414 w410 h20", "Guest")
     g.Add("Text", "x832 y444 w200 h20", "Host's Server ID:")
-    id := g.Add("Edit", "x1040 y441 w110 h22 Uppercase Limit11 Center Background" COLOR_INPUT, partySet.serverId)
-    id.OnEvent("Change", (c, *) => SaveParty("ServerID", partySet.serverId := PartyIdOf(c.Value)))
+    id := g.Add("Edit", "x1040 y441 w110 h22 Uppercase Limit11 Center Background" COLOR_INPUT)
+    AddSync(() => id.Value := AppConfig.PartyServerId)
+    id.OnEvent("Change", (c, *) => (AppConfig.PartyServerId := PartyIdOf(c.Value), QueueSave()))
     g.Add("Text", "x832 y472 w410 h112 c9AA5CE",
         "Joins the host's server, waits for the invite, then plays what the host starts. The activity of the Main tab "
         . "is not used; your units, team and options are.`n"
@@ -110,9 +106,9 @@ BuildPartyTab(g) {
 }
 
 PartyRoleChosen(role) {
-    global partyNow := 0, partyShort := false, partySkipped := false, partyMiss := 0, partyOffUntil := 0, guestJoined := false
-    partySet.role := role
-    SaveParty("Role", role)
+    AppConfig.PartyRole := role
+    PartyForget()
+    QueueSave()
     AddToLog("Party: " (role = "Off" ? "off" : role) (isRunning ? " (from the next lobby)" : ""))
 }
 
@@ -526,7 +522,7 @@ PartyGather() {
     if (!PartyHost() || PartyOff())
         return
     first := !partySkipped || partyShort, due := PartyDue()       ; not the first wait: a short one when it is time, else one look
-    want := partySet.players, start := A_TickCount, limit := first ? partySet.waitMin * 60000 : due ? PARTY_AGAIN_WAIT : 0
+    want := AppConfig.PartyPlayers, start := A_TickCount, limit := first ? AppConfig.PartyWaitMin * 60000 : due ? PARTY_AGAIN_WAIT : 0
     own := false, nextServer := 0, sent := { next: 0, times: 0, listed: 0 }, nextLog := start + 60000, n := 0, before := -1
     if limit
         AddToLog("Party: waiting for " want " players (" Round(limit / 60000) " min at most)")
@@ -663,7 +659,7 @@ GuestWait() {
         } else if IsInStadiumLobby() {
             stadiumAt := stadiumAt || A_TickCount
             ; Start pressed here (27/12/2026 21:03): the guest only waited, the host was in its own server
-            fresh := !guestJoined && partySet.serverId ~= PARTY_ID
+            fresh := !guestJoined && AppConfig.PartyServerId ~= PARTY_ID
             if (A_TickCount - stadiumAt >= (fresh ? GUEST_STADIUM_FRESH : GUEST_STADIUM_MAX)) {
                 AddToLog(fresh ? "Party: in the Stadium lobby, not in the host's server: going there" : "Party: nothing started from the Stadium lobby, back to the host's server")
                 LeaveStadium(), stadiumAt := 0, nextServer := 0, there := false, guestJoined := false
@@ -692,7 +688,7 @@ GuestServer(known := false) {
         CloseServers()
         return true
     }
-    if !(partySet.serverId ~= PARTY_ID) {
+    if !(AppConfig.PartyServerId ~= PARTY_ID) {
         if !toldId
             toldId := true, SendAlert("Party: no Server ID of the host in the Party tab. Type it there, or join the host's server yourself.")
         CloseServers()
@@ -704,7 +700,7 @@ GuestServer(known := false) {
         ClickWait(PT_SERVER_FIELD[1], PT_SERVER_FIELD[2], 300)
         SendInput("{End}{Backspace 14}")
         Sleep(150)
-        for char in StrSplit(partySet.serverId) {
+        for char in StrSplit(AppConfig.PartyServerId) {
             Send(char)
             Sleep(Random(60, 120))
         }

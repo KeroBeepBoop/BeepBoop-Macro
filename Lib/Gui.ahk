@@ -291,7 +291,7 @@ BuildUnitsTab(g) {
         x := 832 + Mod(A_Index - 1, 3) * 138
         y := 404 + Floor((A_Index - 1) / 3) * 30
         g.Add("Text", "x" x " y" (y + 3) " w42 h20", A_Index ". Slot:")
-        BindList(g, "x" (x + 44) " y" y " w75", ["1", "2", "3", "4", "5", "6"], ["UpgradeOrder", A_Index], true)
+        BindOrder(g, "x" (x + 44) " y" y " w75", A_Index)
     }
 
     ui.chrolloBox := [g.Add("Text", "x1048 y352 w118 h18", "Chrollo steals slot:"),
@@ -939,6 +939,37 @@ BindList(g, options, items, path, asInteger := false) {
     return ctrl
 }
 
+; One place of the Upgrade Priority Order. A slot chosen twice left another one out: never upgraded (28/12/2026)
+BindOrder(g, options, at) {
+    static lists := Map()
+    lists[at] := BindList(g, options, ["1", "2", "3", "4", "5", "6"], ["UpgradeOrder", at], true)
+    lists[at].OnEvent("Change", (c, *) => (AppConfig.UpgradeOrder := OrderWith(AppConfig.UpgradeOrder, at, Integer(c.Text), c.before), ShowOrder(lists)))
+    AddSync(() => ShowOrder(lists))
+}
+
+ShowOrder(lists) {
+    for at, ctrl in lists
+        ctrl.before := AppConfig.UpgradeOrder[at], ctrl.Choose(ctrl.before)
+}
+
+; slot is now at that place: the place that had it takes the one that was here (before),
+; then a slot still there twice (older presets) leaves its second place to a missing one
+OrderWith(order, at, slot, before) {
+    order := order.Clone(), order[at] := slot, there := Map(slot, at), again := []
+    for i, s in order
+        if (i != at && s = slot) {
+            order[i] := before
+            break
+        }
+    for i, s in order
+        if (i != at)
+            there.Has(s) ? again.Push(i) : there[s] := i
+    loop 6
+        if (!there.Has(A_Index) && again.Length)
+            order[again.RemoveAt(1)] := A_Index
+    return order
+}
+
 ; empty: value of an empty box ("" = the last number is kept)
 BindNumber(g, options, path, isFloat := false, empty := "") {
     ctrl := g.Add("Edit", options " Background" COLOR_INPUT)
@@ -1295,12 +1326,15 @@ ResetCards() {
 SwitchPreset(presetNum, flush := true) {
     if flush
         FlushPresetSaves()
+    party := PartyOptions()
     LoadPreset(presetNum)
+    if (PartyOptions() != party)
+        PartyForget()                   ; Party.ahk
     playlist.discord := 0               ; DiscordPrefs (Webhook.ahk)
     RefreshPresetList()
     SyncGui()
     BindAllHotkeys()
-    AddToLog("Loaded " PresetLabel() (PresetTeam() ? " (" AppConfig.InGameTeam ")" : "") ".")
+    AddToLog("Loaded " PresetLabel() (PresetTeam() ? " (" AppConfig.InGameTeam ")" : "") (AppConfig.PartyRole = "Off" ? "" : ", party " StrLower(AppConfig.PartyRole)) ".")
 }
 
 ; Preset dropdown <- the preset files (PresetNumbers) by name, the current one chosen
@@ -1446,7 +1480,7 @@ ExportPresetFromGui(*) {
     }
     AddToLog(name " exported to " file ".")
     Popup(name " is saved in:`n" file "`n`nSend this file (Discord...). Inside: the settings of every tab "
-        . "and the map setups of the Maps tab. Not inside: the Discord webhook URL and the in-game team.", "BeepBoop Macro - Export", 0x40)
+        . "and the map setups of the Maps tab. Not inside: the Discord webhook URL, the in-game team and the party.", "BeepBoop Macro - Export", 0x40)
 }
 
 ; Import: a preset file replaces the current preset. The webhook URL of this
@@ -1463,7 +1497,7 @@ ImportPresetFromGui(*) {
         return
     }
     if (Popup("Replace " Chr(34) name Chr(34) " with this file?`n`n" file "`n`nEvery setting and map setup of " name
-            . " is replaced (and its name, if the file has one). Its Discord webhook URL and in-game team are kept.", "BeepBoop Macro - Import", 0x21) != "OK")
+            . " is replaced (and its name, if the file has one). Its Discord webhook URL, in-game team and party are kept.", "BeepBoop Macro - Import", 0x21) != "OK")
         return
     FlushPresetSaves()
     try {

@@ -82,6 +82,11 @@ ReadAccounts() {
             }
         }
     }
+    ; made by this window, it had its own copy: that one is gone, made again (RepairFolder). With the
+    ; folder of this macro, two macros would share the same orders and settings
+    for a in list
+        if (a.folder = MACRO_DIR && a.rdp = "" && a.set && !(a.profile != "" && InStr(MACRO_DIR "\", a.profile "\") = 1) && IsMade(a.user))
+            a.folder := COPIES_DIR "\" a.user
     for made in MadeAccounts() {
         if !known.Has(made.user)
             list.Push(NewAccount(made.user, made.name))
@@ -440,6 +445,24 @@ AdminJob(what) {
         try FileDelete(job)
 }
 
+; Can that Windows account write and delete in this folder: named in its rights (MakeAccountFolder)
+RightsMissing(path, sid) {
+    rights := 0, text := 0
+    if (sid = "" || DllCall("advapi32\GetNamedSecurityInfoW", "Str", path, "Int", 1, "UInt", 4, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr*", &rights, "UInt"))
+        return false                              ; not known
+    if DllCall("advapi32\ConvertSecurityDescriptorToStringSecurityDescriptorW", "Ptr", rights, "UInt", 1, "UInt", 4, "Ptr*", &text, "Ptr", 0)
+        said := StrGet(text, "UTF-16"), DllCall("LocalFree", "Ptr", text)
+    DllCall("LocalFree", "Ptr", rights)
+    return IsSet(said) && !InStr(said, ";" sid ")")
+}
+
+; Windows' own tool. What is in the folder gets them too
+GiveRights(path, sid) {
+    RunWait(A_WinDir '\System32\icacls.exe "' path '" /grant "*' sid ':(OI)(CI)M" /C /Q', , "Hide")
+    if RightsMissing(path, sid)
+        throw Error("Windows did not give its account the right to write in " path)
+}
+
 ; The files of this macro that changed since the last copy (copied.txt: size and
 ; date of each one then). A picture captured again in the account stays as long
 ; as its file does not change here. Returns how many were copied.
@@ -480,7 +503,7 @@ MacroFiles() {
 
 ; Once: the settings of this macro to begin with, then each account has its own.
 ; Not copied: what the macro learnt or writes while it plays, the in-game team
-; (a row of the other account's own list), the place of the windows
+; (a row of the other account's own list), the role in the party, the place of the windows
 CopySettings(folder) {
     from := MACRO_DIR "\Lib\Settings\", to := folder "\Lib\Settings\"
     if FileExist(to "active.ini")
@@ -489,8 +512,11 @@ CopySettings(folder) {
     for mask in ["preset*.ini", "maps*.ini", "playlist.ini", "discord.ini", "robust_finds.txt", "active.ini"]      ; active.ini last
         loop files from mask
             FileCopy(A_LoopFilePath, to A_LoopFileName, 1)
-    loop files to "preset*.ini"
+    loop files to "preset*.ini" {
         try IniDelete(A_LoopFilePath, "Team", "InGame")
+        try IniDelete(A_LoopFilePath, "Party", "Role")     ; two hosts (Party.ahk)
+    }
+    try IniDelete(to "active.ini", "Party")                ; before 28/12/2026
     for key in ["RobloxX", "RobloxY", "Screen"]
         try IniDelete(to "active.ini", "Meta", key)
     for key in ["FpsBefore", "FpsWritten"]                 ; of the other account's Roblox (FpsLimit.ahk)

@@ -951,7 +951,7 @@ SaveDebugCapture(label, subDir := "", force := false, under := "") {
 ; Snapshots and the other pictures are never touched.
 global STADIUM_CAPTURES_KEPT := 300
 global CAPTURES_TRIM_MAX     := 15
-global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey|Portal(?:NotOpened|End))_(\d{8}_\d{6}_\d{3})\.png$"
+global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey|DungeonNotEntered|Portal(?:NotOpened|End))_(\d{8}_\d{6}_\d{3})\.png$"
 
 OldStadiumCaptures(dir, kept, most) {
     list := "", count := 0, old := []

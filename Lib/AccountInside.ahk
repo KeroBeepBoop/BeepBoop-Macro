@@ -96,8 +96,12 @@ AccountPoll() {
     }
     rest := IniRead(COMMAND_INI, "Command", "Rest", 0) = 1
     try FileDelete(COMMAND_INI)
-    catch
-        return                        ; still there: later, never done twice
+    catch as e {                      ; still there: later, never done twice
+        static said := ""
+        if (said != at && age >= 5)
+            said := at, AddToLog("The Accounts window asked: " order ", but this Windows account can't write in the folder of its macro (" e.Message "). Close and open the Accounts window: it repairs it.")
+        return
+    }
     if (age > COMMAND_OLD_S)
         return
     LoadAccount()

@@ -42,6 +42,13 @@ global STATUE_DIST        := 119       ; px from the circle's center: the first 
 global STATUE_STEPS       := [88, 93, 98, 104, 111, 119, 132]     ; px from the circle's center
 global STATUE_STEPS_DEEP  := [200, 180, 160, 140]                ; the one on the path first there (user 26/12/2026: "put the dummy that is on the path deeper")
 global STATUE_STEPS_PATH  := [155, 185]                          ; the one on the path only, when all of these are refused
+; The one on the path stands in the middle of the way in's square: its zone (110 px wide) then covers
+; all of the way in, 90 px wide (user 28/12/2026: "sometimes they pass beside it, there is a small
+; hole"). The game puts it on a grid of a quarter of a square, not where it is clicked: 149 decoys
+; measured (45 px, the middle of a square, is between 2 places of that grid)
+global DECOY_GRID         := 22.5
+global DECOY_GATE_OUT     := 45        ; px at most from the way in's line
+global DECOY_GATE_TRIES   := 4         ; clicks at most there, then on the arrow as before
 global STATUE_NO_MAX      := 2         ; refused that many times, never accepted: that distance is not tried again
 global statueNo           := Map()     ; distance -> times refused, -1 = accepted once
 global statueNear         := 0         ; px accepted in this match: the next ones start there
@@ -136,6 +143,9 @@ global CANNON_ZONE_MIN    := 60        ; points of the zone seen at least
 global CANNON_ZONE_WAIT   := 400       ; ms at most for the zone to show
 global CANNON_R_MAX       := 8         ; R pressed at most for one cannon
 global CANNON_TRIES       := 8
+global CANNON_ON_PATH     := 12        ; px from the arrows at most: in the path (user 28/12/2026: "les 2 canons dans le path"), one behind the other, so that the way in stays open
+global CANNON_ON_CLOSE    := 100       ; px from the circle's center, when 2 don't fit in the path farther than STATUE_DIST (decoys are accepted from 88)
+global CANNON_ON_TRIES    := 3         ; spots in the path tried at most, then beside it
 global CANNON_PATH_MIN    := 28        ; px from the path: beside it, not on it
 global CANNON_PATH_MAX    := 110       ; and not farther: on the path's side of the circle
 global CANNON_RANGE       := 220       ; px in front of it where the path is looked for
@@ -153,12 +163,10 @@ global CANNON_HELD_WAIT   := 600       ; ms at most for the cannon to show at th
 global CANNON_MOVED       := 0.05      ; part of the pixels around the mouse that change: it showed up / it turned
 global CANNON_R_TRIES     := 2         ; R pressed at most for one turn
 global CANNON_LOOK        := 20        ; px around the mouse looked at
-; One cannon toward the way in, the others against the bottom walls, shooting
-; along them (user 19/12/2026): its zone covers both sides of the wall, the
-; bombers that come to it are hit (no mine can be placed in front of these).
-; In a Survival too since 25/12/2026 (user: "un sur le path et un sur le wall").
+; All the cannons go in the path since 28/12/2026 (user). Against a bottom wall,
+; shooting along it (19 to 28/12), only when no place is left by the path.
 global WALL_CANNON_ON     := true
-global cannonKept         := 0         ; the best spot beside the path, kept free by the towers: 0 = none
+global cannonKept         := []        ; the 2 best spots for them, kept free by the towers
 global WALL_CANNON_GAPS   := [0, 8, 18, 28]        ; px from the wall's line, the closest first: the game's squares are 22 px, 0 = the one against the wall (19/12: 10 left one empty)
 global WALL_CANNON_LONG   := 205       ; px its zone reaches
 global WALL_CANNON_MIN    := 60        ; px of wall in front of it at least
@@ -213,7 +221,7 @@ global R_WALL_COUNT       := [26, 338, 70, 368]   ; client
 global WALL_COUNT_CHANGED := 12        ; mask pixels apart = the number changed
 global WALL_COUNT_MIN     := 10        ; orange pixels at least (else the panel is covered: unknown)
 global WALL_COUNT_WAIT    := 100       ; ms after the Q before the counter is read (the card no longer selected)
-; The number itself (columns 17-32, rows 14-24 of that mask; pictures of 14 to 27/12/2026, no 8 seen yet)
+; The number itself (columns 17-32, rows 14-24 of that mask; pictures of 14 to 28/12/2026)
 global WALL_COUNT_SIGNS := Map(1, "0000000000000110 0000000000001110 0000000000001110 0000000000011110 0000000010000110 0001000110000011 0001111100000011 0000111100000011 0000011100000010 0000011110000000 0000000000000000"
     , 2, "0000000000110000 0000000001111100 0000000011100110 0000000011000110 0000000011000010 0000010000000110 1100110000000100 1111100000011000 0111100000011000 0011110000000000 0010000000000000"
     , 3, "0000000000111000 0000000001111110 0000000011100110 0000000001000110 0000000000001110 0000010000001110 1100110000000011 1111100000000001 0111100000000000 0011110000000000 0010000000000000"
@@ -221,6 +229,7 @@ global WALL_COUNT_SIGNS := Map(1, "0000000000000110 0000000000001110 00000000000
     , 5, "0000000000111100 0000000001111100 0000000001110000 0000000001100000 0000000000111100 0000011000111110 0110011000110011 0011110000000011 0001110000000000 0001111000000000 0001000000000000"
     , 6, "0000000000001100 0000000000111100 0000000001110000 0000000001100000 0000000001100000 0000010001111100 1100110001110110 1111100001100010 0111100001100010 0011110000000000 0010000000000000"
     , 7, "0000000000111100 0000000011111110 0000000011101110 0000000000001100 0000000000001100 0000010000001000 1100110000011000 1111100000011000 0111100000010000 0011110000000000 0010000000000000"
+    , 8, "0000000000110000 0000000001111100 0000000011100110 0000000011000110 0000000001111110 0000010001111110 1100110001100010 1111100001000011 0111100001100010 0011110000000000 0010000000000000"
     , 9, "0000000000110000 0000000001111100 0000000011100110 0000000011000110 0000000011001110 0000010001111110 1100110000000110 1111100000000110 0111100000000100 0011110000000000 0010000000000000")
 global WALL_FIX_SHOTS     := 2         ; pictures of failed repairs per match
 global WALL_IDLE_LOG      := 3000      ; ms: walls not looked at for longer than this = a line in the log (why)
@@ -491,6 +500,8 @@ PlaceStadiumWalls() {
     guest := stadiumJoins && GuestWaitOnePath(g)       ; (false too when everybody left: our walls, at once)
     st := { placed: 0, tries: 0, tried: Map(), edges: Map(), start: A_TickCount }
     openAt := guest ? GuestRing(g, st) : WallRing(g, st)
+    if st.HasOwnProp("elbow")
+        openAt := ElbowCheck(g, st, openAt)
     ownRow := guest ? GuestRow(g, st, &openAt) : []
     if (WALL_ARROW_LOOP && !guest) {
         WallArrowLoop(g, st, openAt)
@@ -499,8 +510,6 @@ PlaceStadiumWalls() {
     paths := 0
     stadiumWayIn := FindWayIn(g, openAt, &paths)
     if (!guest && CloseSecondWays(g, st, openAt, paths))
-        stadiumWayIn := FindWayIn(g, openAt, &paths)
-    if (!guest && EntryL(g, st, &openAt))
         stadiumWayIn := FindWayIn(g, openAt, &paths)
     if !guest
         FillCross(g, st, openAt, paths)
@@ -511,7 +520,7 @@ PlaceStadiumWalls() {
     if STADIUM_TOWER_ON
         PlaceStadiumTowers(g, stadiumWayIn, paths)
     if STADIUM_STATUE_ON
-        PlaceStadiumStatue(g, stadiumWayIn, paths)
+        PlaceStadiumStatue(g, stadiumWayIn, paths, openAt)
     if (STADIUM_CANNON_ON && A_TickCount - st.start < WALL_TIME_MAX)
         PlaceStadiumCannons(g, stadiumWayIn, openAt, paths)
     if (STADIUM_GUMMY_ON && A_TickCount - st.start < WALL_TIME_MAX)
@@ -610,7 +619,7 @@ StadiumDefensesAtStart() {
             PlaceOpenSides(open)
         if left {
             WallLog("start of the match: decoys on their card, placed before the units")
-            decoysDone := false, PlaceStadiumStatue(stadiumWallGrid, stadiumWayIn, stadiumPathsKept)
+            decoysDone := false, PlaceStadiumStatue(stadiumWallGrid, stadiumWayIn, stadiumPathsKept, stadiumOpenAt)
             SendGameKey("q")
             Sleep(WALL_QUICK_CLICK_WAIT)
             w.left := DefenseWanted(["statues", R_STATUE_COUNT]), w.lastTry := A_TickCount
@@ -719,7 +728,7 @@ StadiumDefenseTick() {
                 . ", placed again (" w.tries "/" DEFENSE_RETRIES ")")
         w.back := false
         switch name {
-            case "statues":     decoysDone := false, PlaceStadiumStatue(g, way, paths)
+            case "statues":     decoysDone := false, PlaceStadiumStatue(g, way, paths, open)
             case "mines":       PlaceStadiumMines(g, open, paths, A_TickCount - MINE_TIME_MAX + DEFENSE_MINE_TIME)
             case "cannon":      PlaceStadiumCannons(g, way, open, paths)
             case "gummy balls": PlaceStadiumGummies(g, way, open, paths)
@@ -1819,17 +1828,23 @@ DefenseLeft(r) {
     return n >= TOWER_COUNT_MIN
 }
 
-; Points of the enemies' path: the arrow that comes in by the way in (inside
-; the walls and 80 px around), then the line from the way in to the circle
-; (the whole path if no arrow is seen)
-WayInPath(g, paths, wayIn) {
-    ox := g.cx, oy := g.cy - WALL_DISK_DY, path := []
+; The arrows seen of the way that comes in there, without the straight lines WayInPath adds
+WayArrows(g, paths, wayIn) {
+    list := []
     if IsObject(paths)
         for way in paths
             if ((way.ex - wayIn[1]) ** 2 + (way.ey - wayIn[2]) ** 2 <= STATUE_WAY_NEAR ** 2)
                 for pt in way.pts
                     if (Mod(A_Index, 4) = 1 && Abs(pt[1] - g.cx) <= 2 * g.cw + 40 && Abs(pt[2] - g.cy) <= 2 * g.ch + 40)
-                        path.Push(pt)
+                        list.Push(pt)
+    return list
+}
+
+; Points of the enemies' path: the arrow that comes in by the way in (inside
+; the walls and 80 px around), then the line from the way in to the circle
+; (the whole path if no arrow is seen)
+WayInPath(g, paths, wayIn) {
+    ox := g.cx, oy := g.cy - WALL_DISK_DY, path := WayArrows(g, paths, wayIn)
     loop 11
         path.Push([wayIn[1] + (ox - wayIn[1]) * (A_Index - 1) / 10, wayIn[2] + (oy - wayIn[2]) * (A_Index - 1) / 10])
     return path
@@ -1842,9 +1857,8 @@ WallEdgeName(g, x, y) {
 }
 
 ; The cannons (4th Defense, key 0): key, R until it looks the right way,
-; click, Q. One toward the way in, then along the bottom walls; no bottom wall
-; (or refused there): toward the way in too. Until the card is at 0,
-; CANNON_TRIES clicks at most.
+; click, Q. In the path, else beside it; no place there: along a bottom wall.
+; Until the card is at 0, CANNON_TRIES clicks at most.
 PlaceStadiumCannons(g, wayIn, openAt, paths := 0) {
     if !DefenseLeft(R_CANNON_COUNT) {
         WallLog("cannon: none on the 4th Defense card")
@@ -1852,23 +1866,19 @@ PlaceStadiumCannons(g, wayIn, openAt, paths := 0) {
     }
     spots := PathCannonSpots(g, wayIn, openAt, paths)
     WallLog("cannon (key " STADIUM_CANNON_KEY "): " spots.Length " spot(s), opening on the " WallEdgeName(g, openAt[1], openAt[2]) " side")
-    n := 0, placed := 0, next := 1, wallDone := !WALL_CANNON_ON
-    loop {
-        while (next <= spots.Length && n < CANNON_TRIES && CannonsLeft()) {
-            s := spots[next++]
-            if !CannonFree(s[1], s[2], CANNON_GAP_TIGHT)      ; a wall cannon stands there since
-                continue
-            n++, ok := PlaceCannon(s[1], s[2], s[3], 0, &how)
-            WallLog("   cannon at " s[1] "," s[2] " to the " s[3] " (" how ", " s[4] " path points in front)" (ok = 0 ? ": refused" : ""))
-            if (ok = 0)
-                continue
-            placed++, defenseSpots.Push(s)
-            if !wallDone
-                break
-        }
-        if (wallDone || !CannonsLeft())
+    n := 0, placed := 0
+    for s in spots {
+        if (n >= CANNON_TRIES || !CannonsLeft())
             break
-        wallDone := true, r := PlaceWallCannons(g, wayIn, openAt, paths)
+        if !CannonFree(s[1], s[2], CANNON_GAP_TIGHT)          ; too close to the one just placed
+            continue
+        n++, ok := PlaceCannon(s[1], s[2], s[3], 0, &how)
+        WallLog("   cannon at " s[1] "," s[2] (s[6] ? " in the path" : " beside the path") " to the " s[3] " (" how ", " s[4] " path points in front)" (ok = 0 ? ": refused" : ""))
+        if (ok != 0)
+            placed++, defenseSpots.Push(s)
+    }
+    if (WALL_CANNON_ON && CannonsLeft()) {
+        r := PlaceWallCannons(g, wayIn, openAt, paths)
         placed += r[1], n += r[2]
     }
     path := placed ? SaveDebugCapture("StadiumCannon", , STADIUM_WALL_CAPTURES) : ""
@@ -1882,19 +1892,34 @@ CannonsLeft() => DefenseLeft(R_CANNON_COUNT) && (Sleep(150), DefenseLeft(R_CANNO
 ; Before the towers (25/12/2026: way in on the left between two rocks, they took
 ; the only room beside the path, both cannons went to the bottom walls, 32 times)
 KeepCannonSpot(g, wayIn, openAt, paths) {
-    global cannonKept := 0
-    if (STADIUM_CANNON_ON && DefenseLeft(R_CANNON_COUNT) && (spots := CannonSpots(g, paths, wayIn, openAt, , , 1)).Length)
-        cannonKept := spots[1]
+    global cannonKept := []
+    if (STADIUM_CANNON_ON && DefenseLeft(R_CANNON_COUNT))
+        for s in CannonPlaces(g, paths, wayIn, openAt)
+            if (A_Index <= 2)
+                cannonKept.Push(s)
+}
+
+; Those in the path, then those beside it
+CannonPlaces(g, paths, wayIn, openAt) {
+    list := []
+    on := CannonSpots(g, paths, wayIn, openAt, , , , true)
+    if (on.Length < 2 && (closer := CannonSpots(g, paths, wayIn, openAt, , , , true, CANNON_ON_CLOSE)).Length > on.Length)
+        on := closer
+    for s in on
+        if (A_Index <= CANNON_ON_TRIES)
+            list.Push(s)
+    list.Push(CannonSpots(g, paths, wayIn, openAt)*)
+    return list
 }
 
 ; The spot kept for it first, then the others
 PathCannonSpots(g, wayIn, openAt, paths) {
-    spots := CannonSpots(g, paths, wayIn, openAt)
-    if (!cannonKept || !CannonFree(cannonKept[1], cannonKept[2], CANNON_GAP_TIGHT))
-        return spots
-    list := [cannonKept]
-    for s in spots
-        if ((s[1] - cannonKept[1]) ** 2 + (s[2] - cannonKept[2]) ** 2 >= CANNON_GAP_TIGHT ** 2)
+    list := []
+    for s in cannonKept
+        if CannonFree(s[1], s[2], CANNON_GAP_TIGHT)
+            list.Push(s)
+    for s in CannonPlaces(g, paths, wayIn, openAt)
+        if !NearPoint(cannonKept, s[1], s[2], CANNON_GAP_TIGHT)
             list.Push(s)
     return list
 }
@@ -2375,13 +2400,14 @@ CannonAtBase(x, y, dir, ox, oy) {
 }
 
 
-; Cannon spots [x, y, direction, path points in front], best first: beside the
-; path, out of the circle, inside the walls; the direction with the most of
+; Cannon spots [x, y, direction, path points in front, score, in the path], best
+; first: beside the path (on: in it, on the arrows), out of the circle, inside the walls; the direction with the most of
 ; the path in front of it, turned toward where the enemies come from (user
 ; 18/12/2026: "look where they come from"): the path from the bottom left =
 ; to the left or down, never to the right or up.
-CannonSpots(g, paths, wayIn, openAt, maxDist := CANNON_PATH_MAX, gap := CANNON_GAP, need := 2) {
+CannonSpots(g, paths, wayIn, openAt, maxDist := CANNON_PATH_MAX, gap := CANNON_GAP, need := 2, on := false, fromBase := STATUE_DIST) {
     ox := g.cx, oy := g.cy - WALL_DISK_DY, path := WayInPath(g, paths, wayIn)
+    arrows := on ? WayArrows(g, paths, wayIn) : [], step := on ? 6 : 10
     loop 11                                    ; the opening to the way in
         path.Push([openAt[1] + (wayIn[1] - openAt[1]) * (A_Index - 1) / 10, openAt[2] + (wayIn[2] - openAt[2]) * (A_Index - 1) / 10])
     ; where they come from: the path's points far from the circle, seen from it
@@ -2402,11 +2428,11 @@ CannonSpots(g, paths, wayIn, openAt, maxDist := CANNON_PATH_MAX, gap := CANNON_G
     while (y <= g.cy + 2 * g.ch - 25) {
         x := g.cx - 2 * g.cw + 25
         while (x <= g.cx + 2 * g.cw - 25) {
-            if ((x - ox) ** 2 + (y - oy) ** 2 >= STATUE_DIST ** 2 && !NoDefenseThere(x, y) && !NotInside(g, x, y)) {
+            if ((x - ox) ** 2 + (y - oy) ** 2 >= fromBase ** 2 && !NoDefenseThere(x, y) && !NotInside(g, x, y)) {
                 near := 10 ** 9, hit := Map("left", 0, "down", 0, "right", 0, "up", 0)
-                for pt in path
+                for pt in on ? arrows : path
                     near := Min(near, (pt[1] - x) ** 2 + (pt[2] - y) ** 2)
-                for pt in (near >= CANNON_PATH_MIN ** 2 && near <= maxDist ** 2) ? aim : [] {
+                for pt in (on ? near <= CANNON_ON_PATH ** 2 : near >= CANNON_PATH_MIN ** 2 && near <= maxDist ** 2) ? aim : [] {
                     dx := pt[1] - x, dy := pt[2] - y
                     side := dx < 0 ? "left" : "right"
                     if (Abs(dx) <= CANNON_RANGE && Abs(dy) <= (facing[side] >= 0.85 ? CANNON_BEAM_FACING : CANNON_BEAM))
@@ -2420,11 +2446,11 @@ CannonSpots(g, paths, wayIn, openAt, maxDist := CANNON_PATH_MAX, gap := CANNON_G
                     if (!CannonAtBase(x, y, dir, ox, oy) && facing[dir] >= CANNON_FACING_MIN && k * facing[dir] ** 2 > score)
                         best := dir, score := k * facing[dir] ** 2
                 if (best != "")
-                    cand.Push([Round(x), Round(y), best, hit[best], score - Sqrt(near) / 20])
+                    cand.Push([Round(x), Round(y), best, hit[best], score - Sqrt(near) / (on ? 4 : 20), on])
             }
-            x += 10
+            x += step
         }
-        y += 10
+        y += step
     }
     spots := []
     while (spots.Length < CANNON_TRIES) {
@@ -2444,8 +2470,8 @@ CannonSpots(g, paths, wayIn, openAt, maxDist := CANNON_PATH_MAX, gap := CANNON_G
         spots.Push(best)
     }
     if (spots.Length < need && gap > CANNON_GAP_TIGHT)
-        return CannonSpots(g, paths, wayIn, openAt, maxDist, CANNON_GAP_TIGHT, need)
-    if (spots.Length < need && maxDist < CANNON_RANGE)      ; rocks and defenses everywhere near the path: farther
+        return CannonSpots(g, paths, wayIn, openAt, maxDist, CANNON_GAP_TIGHT, need, on, fromBase)
+    if (!on && spots.Length < need && maxDist < CANNON_RANGE)      ; rocks and defenses everywhere near the path: farther
         return CannonSpots(g, paths, wayIn, openAt, CANNON_RANGE, gap, need)
     return spots
 }
@@ -2855,7 +2881,7 @@ TowerSpots(g, paths, wayIn, gap := CANNON_GAP) {
         x := x1
         while (x <= x2) {
             d := Sqrt((x - ox) ** 2 + (y - oy) ** 2)
-            if (d >= STATUE_DIST && !NoDefenseThere(x, y) && !(cannonKept && (x - cannonKept[1]) ** 2 + (y - cannonKept[2]) ** 2 < gap ** 2)) {
+            if (d >= STATUE_DIST && !NoDefenseThere(x, y) && !NearPoint(cannonKept, x, y, gap)) {
                 near := 10 ** 9
                 for pt in path
                     near := Min(near, (x - pt[1]) ** 2 + (y - pt[2]) ** 2)
@@ -2899,12 +2925,25 @@ TowerSpots(g, paths, wayIn, gap := CANNON_GAP) {
 ; (user 25/12/2026, STATUE_STEPS); the one on the path farther out (STATUE_STEPS_DEEP). Placed until none is left on the card or the game says
 ; "You've placed all 3 Crusader Decoys this match!" (user 14/12). Q after each: nothing
 ; left in hand.
-PlaceStadiumStatue(g, wayIn, paths := 0) {
+PlaceStadiumStatue(g, wayIn, paths := 0, openAt := 0) {
     global statuesFront
     WallLog("statues (key " STADIUM_STATUE_KEY "): way in " wayIn[1] "," wayIn[2])
     n := 0, tried := 0
     ; on the arrow of the way in; none there: beside the way in, not in it (14/12 14:48: the
     ; enemies broke every wall)
+    if (statuesFront < STATUE_FRONT_MAX)
+        for c in StatueGatePoints(g, openAt, wayIn, paths) {
+            if (decoysDone || tried >= DECOY_GATE_TRIES)
+                break
+            if !CannonFree(c[1], c[2], 16)
+                continue
+            tried++, n++
+            if (PlaceOneStatue(c, "in the middle of the way in", STATUE_COUNT_WAIT)) {
+                statuesFront++
+                break
+            }
+        }
+    tried := 0
     if (statuesFront < STATUE_FRONT_MAX) {
         cand := StatuePointsOnPath(g, paths, wayIn), where := "on the path"
         if !cand.Length
@@ -3086,6 +3125,46 @@ StatuePointsOnPath(g, paths, wayIn) {
     return cand
 }
 
+; The places of the decoy from which its zone covers all of the way in (openAt: the middle of its
+; side), the farthest from the base first, then the nearest to the arrow. [] = that side is not known
+StatueGatePoints(g, openAt, wayIn, paths) {
+    if !(IsObject(openAt) && IsObject(e := GateSide(g, openAt)))
+        return []
+    ; along the way in: the 2 places around the middle of its square; across: the ones around its line
+    mid := e.vertical ? e.j + 0.5 : e.i + 0.5, line := e.vertical ? e.i2 : e.j2, out := line > 0 ? 1 : -1, list := []
+    for k in [1.5, 0.5, -0.5, -1.5] {
+        if (k * DECOY_GRID > DECOY_GATE_OUT)
+            continue
+        two := []
+        for side in [-0.5, 0.5] {
+            a := mid * 4 * DECOY_GRID + side * DECOY_GRID, b := line * 4 * DECOY_GRID + out * k * DECOY_GRID
+            y := (e.vertical ? a : b) + 4, x := Round(g.cx + (e.vertical ? b : a) * (1 + 0.0006 * y)), y := Round(g.cy + y)
+            if (NoDefenseThere(x, y) || OnStadiumRock(g, x, y, 0) || MineOnUnit(x, y))
+                continue
+            near := MinePathDist(x, y, wayIn, paths)
+            two.InsertAt(two.Length && near < two[1][3] ? 1 : two.Length + 1, [x, y, near])
+        }
+        list.Push(two*)
+    }
+    return list
+}
+
+; The side of the squares whose middle is there: { i, j, i2, j2, vertical }, 0 = none
+GateSide(g, at) {
+    loop 6 {
+        i := A_Index - 4
+        loop 6 {
+            j := A_Index - 4
+            for s in [[i, j, i + 1, j], [i, j, i, j + 1]] {
+                e := GridSide(g, s*)
+                if (Abs(e.x - at[1]) <= 6 && Abs(e.y - at[2]) <= 6)
+                    return { i: i, j: j, i2: s[3], j2: s[4], vertical: s[3] > i }
+            }
+        }
+    }
+    return 0
+}
+
 ; No arrow by the way in: the 2 lanes beside it (columns or rows of the ring)
 StatuePointsBeside(g, wayIn) {
     ox := g.cx, oy := g.cy - WALL_DISK_DY, dx := wayIn[1] - g.cx, dy := wayIn[2] - g.cy, cand := []
@@ -3195,7 +3274,7 @@ WallRing(g, st, shot := true, place := true) {
     global stadiumRocks := rocks, stadiumOut := Map(), stadiumRing := RingSides()
     if (place && WALL_CROSS_ON)
         stadiumRing := CrossSides(g, rocks, Outlined, outl, stadiumOut)
-    if place {                                         ; EntryL: read now, a wall's life line looks like an outline later
+    if place {                                         ; FillCross: read now, a wall's life line looks like an outline later
         for s in RingSides()
             Outlined(s)
         for s in CornerInnerSides()
@@ -3305,6 +3384,8 @@ WallRing(g, st, shot := true, place := true) {
         WallLog("ring: opening kept on side " wayIn.key " at " openAt[1] "," openAt[2] " (an arrow comes in by it, " wayIn.cross " points each side): no wall there")
         sides.RemoveAt(ArrayIndexOf(sides, wayIn))
         WallUiSidesLater(g, uiS, sides, st, paths)
+        if IsObject(plan := ElbowPlan(g, sides, weakS.Length + wallLater.Length, wayIn, paths, Outlined, outl))
+            openAt := ElbowRing(g, st, plan), sides := plan.sides
     } else if (!uiOk && sides.Length) {
         best := 0
         for e in sides
@@ -3703,57 +3784,186 @@ CornerInnerSides() => [[-2, -2, -1, -2], [-2, -2, -2, -1], [0, -2, 1, -2], [1, -
 ; ==============================================================================
 ; The walls left once the base is closed (Survival, alone: the game gives 12)
 ; ==============================================================================
-; User 26/12/2026: "if you have enough wall after setup you could try making an L at the
-; entrance but if it makes all path to appear again you delete it" / "if all path appear again
-; it means there is no path in" / "you click on a wall and press x or click destroy".
-; His drawing: the way in goes by a corner square of the cross, from the side, between two walls
-; that go on outside (the hall), then turns into the ring. The old straight way in is walled.
-global ENTRY_L_ON     := true
+; User 28/12/2026: "the way the enemies come in must not face the base. There must be a corner that
+; cuts their sight, else they shoot at it". The way in goes through a corner square of the cross,
+; straight on into the square beside the base, and turns there: the wall between the corner and the
+; base hides it. Chosen before the walls (ElbowPlan), looked at once they are placed (ElbowCheck).
+; (The L of 26/12, made after the ring by taking walls away, never worked once: 28 tries, on corners
+; closed by rocks. On 150 real starts a corner is free 115 times, 1 wall more.)
+global ELBOW_ON       := true
+global ELBOW_OPEN     := 0.25      ; rock outline seen on a side at most, for the enemies to go through it
+global ELBOW_ARROWS   := 4         ; arrow points in a square: the enemies walk there
+global ELBOW_NEAR     := 45        ; px from the way in where the arrow is looked for...
+global ELBOW_POINTS   := 5         ; ... this many points of it at least
 global WALLS_ALONE    := 12        ; walls of a player alone in the match
 global WALLS_SPARE    := 2         ; kept in hand to replace the ones that fall
-global ENTRY_L_TIME   := 14000     ; ms after the first wall: too late, the defenses come first (the L: about 10 s)
 global FILL_CROSS_TIME := 20000
-global ENTRY_L_WAIT   := 900       ; ms for the arrows to move
+global ONE_PATH_WAIT  := 900       ; ms for the arrows to move
 
 WallsInHand(st) => VotePlayersSeen() = 1 && WallCardBuy() = "" ? WALLS_ALONE - st.placed : 0
 
-; A side that nothing goes through: a rock, or one of our walls
-SideShut(st, s) => stadiumRocks.Has(s[1] "," s[2]) || stadiumRocks.Has(s[3] "," s[4]) || wallCover.Has(SideKey(s))
-    || st.outl.Get(SideKey(s), 0) >= WALL_OUTLINE_PART || SideOfAny(stadiumWalls, SideKey(s))
-
-; The ways to make it, the best first: { corner, enter, turn, need: walls, hall: walls, door: the old
-; way in to wall, 0 = it is the turn itself }. from: the way in now
-EntryLPlans(g, st, from) {
-    plans := [], openNow := GridSide(g, StrSplit(from, ",")*)
-    ; corner, enter (from outside), turn (into the ring, at a right angle), the 2 sides to close, the 2 sides of the hall
-    for c in [["1,1", [1, 1, 2, 1], [1, 0, 1, 1], [1, 1, 1, 2], [0, 1, 1, 1], [2, 0, 2, 1], [2, 1, 2, 2]],
-              ["1,1", [1, 1, 1, 2], [0, 1, 1, 1], [1, 1, 2, 1], [1, 0, 1, 1], [0, 2, 1, 2], [1, 2, 2, 2]],
-              ["-2,1", [-3, 1, -2, 1], [-2, 0, -2, 1], [-2, 1, -2, 2], [-2, 1, -1, 1], [-3, 0, -3, 1], [-3, 1, -3, 2]],
-              ["-2,1", [-2, 1, -2, 2], [-2, 1, -1, 1], [-3, 1, -2, 1], [-2, 0, -2, 1], [-3, 2, -2, 2], [-2, 2, -1, 2]],
-              ["1,-2", [1, -2, 2, -2], [1, -2, 1, -1], [1, -3, 1, -2], [0, -2, 1, -2], [2, -3, 2, -2], [2, -2, 2, -1]],
-              ["-2,-2", [-3, -2, -2, -2], [-2, -2, -2, -1], [-2, -3, -2, -2], [-2, -2, -1, -2], [-3, -3, -3, -2], [-3, -2, -3, -1]]] {
-        if stadiumRocks.Has(c[1])
+; The best corner for the way in, 0 = none: { corner, enter, open: sides gone through, sides: the walls
+; to place, hall: a wall outside that hides the rest, was, door: the straight way in and its wall }
+; closed(s): a rock's outline on side s, outl: how much of it
+ElbowPlan(g, sides, more, wayIn, paths, closed, outl) {
+    hand := StadiumPlaysSurvival() && VotePlayersSeen() = 1 ? WALLS_ALONE : WallsRead()
+    if (!ELBOW_ON || !WALL_CROSS_ON || hand <= WALLS_SPARE)
+        return 0
+    best := 0, why := ""
+    ; corner, the square before it, enter, open, the wall that hides the base, the outer one, the hall, the square after it, its side to the base
+    for c in [["1,1", "2,1", [1, 1, 2, 1], [0, 1, 1, 1], [1, 0, 1, 1], [1, 1, 1, 2], [2, 1, 2, 2], "0,1", [0, 0, 0, 1]],
+              ["1,1", "1,2", [1, 1, 1, 2], [1, 0, 1, 1], [0, 1, 1, 1], [1, 1, 2, 1], 0, "1,0", [0, 0, 1, 0]],
+              ["-2,1", "-3,1", [-3, 1, -2, 1], [-2, 1, -1, 1], [-2, 0, -2, 1], [-2, 1, -2, 2], [-3, 1, -3, 2], "-1,1", [-1, 0, -1, 1]],
+              ["-2,1", "-2,2", [-2, 1, -2, 2], [-2, 0, -2, 1], [-2, 1, -1, 1], [-3, 1, -2, 1], 0, "-2,0", [-2, 0, -1, 0]]] {
+        why .= ", " SideKey(c[3])
+        if (stadiumRocks.Has(c[1]) || stadiumRocks.Has(c[8]) || closed(c[9])) {
+            why .= " rock"
             continue
-        ok := true, need := [], hall := [], door := 0
-        for s in [c[2], c[3]]                          ; a rock there: no way
-            ok := ok && (SideOfAny(stadiumWalls, SideKey(s)) || !SideShut(st, s))
-        for s in [c[4], c[5]]
-            if (ok && SideKey(s) != from && !SideShut(st, s))      ; the old way in: the last wall (door)
-                IsObject(w := SpareEdge(g, s)) ? need.Push(w) : ok := false
-        if (ok && from != SideKey(c[3]) && from != SideKey(c[2]))
-            ok := IsObject(door := SpareEdge(g, StrSplit(from, ",")))
-        if !ok
+        }
+        free := true
+        for s in [c[3], c[4]]
+            free := free && IsObject(WallEdge(g, s*)) && !closed(s) && outl[SideKey(s)] <= ELBOW_OPEN
+        if (!free || !(sure := ElbowReached(g, c[2], c[1], paths, closed))) {
+            why .= free ? " not reached" : " closed"
             continue
-        for s in [c[6], c[7]]
-            if (!SideOfAny(stadiumWalls, SideKey(s)) && IsObject(w := SpareEdge(g, s)))
-                w.hall := true, hall.Push(w)
-        mid := GridSide(g, c[2]*), far := Sqrt((mid.x - openNow.x) ** 2 + (mid.y - openNow.y) ** 2)      ; close to the way the enemies take now
-        plan := { corner: c[1], enter: c[2], turn: c[3], need: need, hall: hall, door: door, score: far - 40 * hall.Length, x: mid.x, y: mid.y }, at := 1
-        while (at <= plans.Length && plans[at].score <= plan.score)
-            at++
-        plans.InsertAt(at, plan)
+        }
+        list := [], door := 0
+        for e in sides
+            if (e.key != SideKey(c[3]) && e.key != SideKey(c[4]))
+                list.Push(e)
+        if (wayIn.key != SideKey(c[3]) && wayIn.key != SideKey(c[4]))
+            list.Push(door := wayIn)
+        shut := []
+        for s in [c[5], c[6]] {
+            if (closed(s) && outl[SideKey(s)] >= WALL_OUTLINE_SURE)
+                continue
+            if SideOfAny(list, SideKey(s)) {
+                shut.Push(list[SideIndex(list, SideKey(s))])
+                continue
+            }
+            if !IsObject(e := SpareEdge(g, s)) {
+                free := false
+                break
+            }
+            e.arrows := 0, e.cross := 0, list.Push(e), shut.Push(e)
+        }
+        if (!free || (left := hand - WALLS_SPARE - list.Length - more) < 0) {
+            why .= free ? " " list.Length + more " walls" : " under a panel"
+            continue
+        }
+        out := GridSide(g, c[4]*), hall := left && c[7] ? SpareEdge(g, c[7]) : 0
+        score := (sure = 2 ? 0 : 2000) + (IsObject(hall) ? 0 : 1000) + Sqrt((out.x - wayIn.x) ** 2 + (out.y - wayIn.y) ** 2)
+        if (!best || score < best.score)
+            best := { corner: c[1], enter: c[3], open: c[4], inner: c[5], outer: c[6], sides: list, shut: shut, hall: hall, door: door, was: [wayIn.x, wayIn.y], sure: sure = 2, score: score }
     }
-    return plans
+    if !best
+        WallLog("way in by a corner: none (" hand " walls" why ")")
+    return best
+}
+
+SideIndex(list, key) {
+    for e in list
+        if (e.key = key)
+            return A_Index
+    return 0
+}
+
+; Do the enemies get to that square without the inside of the ring: from the squares their arrows are
+; seen in, no rock's outline on the way. 2 = yes, 1 = maybe (a side on the way is under a panel, not read), 0 = no
+ElbowReached(g, square, corner, paths, closed, hidden := false) {
+    arrows := Map(), got := Map(), todo := []
+    Inside(i, j) => i >= -2 && i <= 1 && j >= -2 && j <= 1 && !stadiumOut.Has(i "," j)
+    for way in paths
+        for pt in way.pts {
+            i := Floor((pt[1] - g.cx) / g.cw), j := Floor((pt[2] - g.cy) / g.ch), k := i "," j
+            if (k != corner && !Inside(i, j))
+                arrows[k] := arrows.Get(k, 0) + 1
+        }
+    for k, n in arrows
+        if (n >= ELBOW_ARROWS)
+            got[k] := true, todo.Push(k)
+    while todo.Length {
+        if ((k := todo.Pop()) = square)
+            return hidden ? 1 : 2
+        q := StrSplit(k, ","), x := Integer(q[1]), y := Integer(q[2])
+        for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+            i := x + d[1], j := y + d[2], k := i "," j
+            if (i < -5 || i > 4 || j < -4 || j > 3 || got.Has(k) || k = corner || Inside(i, j) || stadiumRocks.Has(k))
+                continue
+            s := d[1] + d[2] > 0 ? [x, y, i, j] : [i, j, x, y], e := GridSide(g, s*), a := WALL_PLAY_AREA
+            if (e.x < a[1] || e.x > a[3] || e.y < a[2] || e.y > a[4] || InWallUi(e.x, e.y) ? !hidden : closed(s))
+                continue
+            got[k] := true, todo.Push(k)
+        }
+    }
+    return hidden ? 0 : ElbowReached(g, square, corner, paths, closed, true)
+}
+
+; The ring with the way in by that corner (WallRing). Returns openAt
+ElbowRing(g, st, plan) {
+    global stadiumRing
+    drop := Map(), ring := []
+    for s in [plan.enter, plan.open, plan.inner, plan.outer]
+        drop[SideKey(s)] := true
+    for s in stadiumRing
+        if !drop.Has(SideKey(s))
+            ring.Push(s)
+    ring.Push(plan.open, plan.inner, plan.outer), stadiumRing := ring, stadiumOut[plan.corner] := true, st.elbow := plan
+    e := GridSide(g, plan.open*)
+    WallLog("way in by a corner: the enemies go by " SideKey(plan.enter) " then " SideKey(plan.open) ", the base hidden by " SideKey(plan.inner) (plan.door ? ", the straight way in " plan.door.key " walled" : "") (plan.sure ? "" : " (part of their way is under a panel, not read)"))
+    return [e.x, e.y]
+}
+
+; Only one path left, and it comes by the opening? Read again before saying no (the arrows move for a moment)
+ElbowSeen(g, plan, openAt, &n) {
+    loop 3 {
+        Sleep(A_Index = 1 ? ONE_PATH_WAIT : 400)
+        paths := ArrowPaths(g), near := 0
+        if ((n := CorePaths(g).Length) != 1 || (plan.door && ArrowCrossing(g, plan.door, paths) >= WALL_COMES_IN_MIN))
+            continue
+        for way in paths
+            for pt in way.pts
+                near += (pt[1] - openAt[1]) ** 2 + (pt[2] - openAt[2]) ** 2 <= ELBOW_NEAR ** 2
+        if (near >= ELBOW_POINTS)
+            return true
+    }
+    return false
+}
+
+; The walls are placed: do the enemies come by the corner? No (every path back = the base is closed):
+; the straight way in is opened again. Returns openAt
+ElbowCheck(g, st, openAt) {
+    plan := st.elbow
+    if ElbowSeen(g, plan, openAt, &n) {
+        WallLog("way in by a corner: made, one path left")
+        if (IsObject(plan.hall) && WallCardBuy() = "" && !SideOfAny(stadiumWalls, plan.hall.key)) {
+            if (PlaceSpare(g, st, [plan.hall]) && !ElbowSeen(g, plan, openAt, &n)) {
+                WallLog("way in by a corner: " n " path(s) with the wall outside " plan.hall.key ": taken away")
+                DestroyWall(g, plan.hall, st)
+            } else if (i := SideIndex(stadiumWalls, plan.hall.key))
+                stadiumWalls.RemoveAt(i)               ; not followed: no yen spent on it, no mine beside it
+        }
+        SaveDebugCapture("StadiumEntryL", , STADIUM_WALL_CAPTURES)
+        return openAt
+    }
+    SaveDebugCapture("StadiumEntryLBack", , STADIUM_WALL_CAPTURES)
+    WallLog("way in by a corner: " n " path(s), not by the corner: the straight way in again")
+    if (!plan.door || !SideOfAny(stadiumWalls, plan.door.key) || DestroyWall(g, plan.door, st)) {
+        if !plan.door
+            for w in plan.shut
+                if (SideOfAny(stadiumWalls, w.key) && DestroyWall(g, w, st))
+                    break
+        if (plan.door && IsObject(e := SpareEdge(g, plan.open)))
+            PlaceSpare(g, st, [e])
+        return plan.was
+    }
+    for w in plan.shut                                 ; the base must never stay closed: any of them is enough
+        if (SideOfAny(stadiumWalls, w.key) && DestroyWall(g, w, st)) {
+            WallLog("way in by a corner: the straight one could not be opened, wall " w.key " taken away")
+            return openAt
+        }
+    WallLog("way in by a corner: no wall could be taken away: THE BASE MAY BE CLOSED")
+    return openAt
 }
 
 ; A side as WallEdge, also when its middle is under a panel of the game: clicked farther along. 0 = can't be
@@ -3770,117 +3980,6 @@ SpareEdge(g, s) {
                    , dist: Round(Sqrt((e.x - g.cx) ** 2 + (e.y - g.cy) ** 2)) }
     }
     return 0
-}
-
-; One path left? Read again before saying no (the arrows move for a moment)
-OnePathLeft(g, &n) {
-    loop 3 {
-        Sleep(A_Index = 1 ? ENTRY_L_WAIT : 400)
-        if ((n := CorePaths(g).Length) = 1)
-            return true
-    }
-    return false
-}
-
-; Makes the L. True: the way in is openAt now
-EntryL(g, st, &openAt) {
-    global stadiumRing
-    if (!ENTRY_L_ON || !StadiumPlaysSurvival() || A_TickCount - st.start > ENTRY_L_TIME)
-        return false
-    from := ""
-    for list in [RingSides(), CornerInnerSides()]
-        for s in list
-            if (e := GridSide(g, s*), Abs(e.x - openAt[1]) < 5 && Abs(e.y - openAt[2]) < 5)
-                from := SideKey(s)
-    if (from = "" || StrSplit(from, ",")[2] = -3 || (hand := WallsInHand(st)) <= WALLS_SPARE)      ; -3: a way in at the top, under the vote box
-        return false
-    if ((n := CorePaths(g).Length) != 1) {
-        WallLog("L at the way in: " n " path(s) read, not made")
-        return false
-    }
-    short := false
-    for plan in EntryLPlans(g, st, from) {
-        back := 0                                      ; the walls taken away come back in hand
-        for s in [plan.turn, plan.enter]
-            back += SideOfAny(stadiumWalls, SideKey(s))
-        if (hand < plan.need.Length || hand + back < plan.need.Length + (plan.door ? 1 : 0) + WALLS_SPARE) {
-            short := true
-            continue
-        }
-        WallLog("L at the way in: " hand " wall(s) in hand, the enemies go by " SideKey(plan.enter) " then " SideKey(plan.turn) (plan.door ? ", " from " walled" : ""))
-        ; first the walls that change nothing, then the new way opened, the old one shut last
-        if !PlaceSpare(g, st, plan.need)
-            return false
-        gone := []
-        for s in [plan.turn, plan.enter]
-            for w in stadiumWalls.Clone()
-                if (w.key = SideKey(s)) {
-                    if !DestroyWall(g, w, st) {
-                        WallLog("L at the way in: the wall " w.key " can't be destroyed, not made")
-                        PlaceSpare(g, st, gone)
-                        return false
-                    }
-                    gone.Push(w)
-                }
-        made := !plan.door || PlaceSpare(g, st, [plan.door])
-        if (made && OnePathLeft(g, &n)) {
-            openAt := [plan.x, plan.y], ring := [], keep := SideKey(plan.turn)
-            if stadiumOut.Has(plan.corner)
-                stadiumOut.Delete(plan.corner)
-            for s in stadiumRing
-                if (SideKey(s) != keep)
-                    ring.Push(s)
-            stadiumRing := ring
-            WallLog("L at the way in: made, one path left, way in now " SideKey(plan.enter))
-            EntryHall(g, st, plan)
-            SaveDebugCapture("StadiumEntryL", , STADIUM_WALL_CAPTURES)
-            return true
-        }
-        SaveDebugCapture("StadiumEntryLBack", , STADIUM_WALL_CAPTURES)
-        WallLog("L at the way in: " (made ? n " path(s) again, there is no way in any more" : "the old way in could not be walled") ": taken back")
-        back := plan.door ? [plan.door] : []
-        for w in plan.need                             ; the turn was the way in already: one of the walls just placed shut it
-            if !plan.door
-                back.Push(w)
-        opened := !back.Length
-        for w in back
-            opened := (SideOfAny(stadiumWalls, w.key) ? DestroyWall(g, w, st) : true) || opened
-        if !opened {                                   ; the base must never stay closed: any wall of the L that goes is enough
-            for w in plan.need
-                opened := opened || DestroyWall(g, w, st)
-            WallLog("L at the way in: the old way in could not be opened again" (opened ? ", another wall was taken away" : ": THE BASE MAY BE CLOSED"))
-            return false
-        }
-        PlaceSpare(g, st, gone)
-        return false
-    }
-    WallLog("L at the way in: " (short ? "not enough walls, " hand " in hand" : "no corner free for it (rocks, panels of the game)"))
-    return false
-}
-
-; The two walls outside, on each side of the way in: taken away when they shut it
-EntryHall(g, st, plan) {
-    list := [], hand := WallsInHand(st) - WALLS_SPARE, keys := ""
-    for w in plan.hall
-        if (list.Length < hand)
-            list.Push(w), keys .= " " w.key
-    if !list.Length
-        return
-    PlaceSpare(g, st, list)
-    if OnePathLeft(g, &n) {
-        WallLog("L at the way in: hall outside:" keys)
-        i := stadiumWalls.Length                       ; not followed: no yen spent on it, no mine beside it
-        while (i >= 1) {
-            if SideOfAny(list, stadiumWalls[i].key)
-                stadiumWalls.RemoveAt(i)
-            i--
-        }
-        return
-    }
-    WallLog("L at the way in: " n " path(s) with the hall outside: taken away")
-    for w in list
-        if SideOfAny(stadiumWalls, w.key)
-            DestroyWall(g, w, st)
 }
 
 ; Walls of the hand on these sides. True: all there

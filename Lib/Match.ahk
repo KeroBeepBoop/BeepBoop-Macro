@@ -34,6 +34,11 @@ global LOBBY_CONFIRM_MS := 1000
 ; The map name shows at the same time as the loading screen text: a few passes
 ; are enough (was 10 until 11/12/2026, then 3)
 global MAP_FIND_TRIES   := 2    ; passes over MAP_INTROS before "Normal"
+global MAP_FIND_LONGER  := 3000 ; ms: more passes while the loading screen shows and no name is read
+global MAGIC_NAME_TOLS  := [0.1, 0.2]
+global MAGIC_NAMES      := Map(  ; blue letters: the word "Hills", the whole "Magic Town" (MagicMapName)
+    "MagicHills", "|<HillsBlue>4EBBFD-303028$100.000000T0DU3s00000000003y1z0Tk00003s00DUTwDw3z00000Tk01z1zkzsDy00003zU0Dy7z3zUzs0000Dy00zsTwDy3zU0000zs03zVzUzsDy00003zU0Dy3y3zUzs0000Dy00zs3UDy3zU0000zs03zU00zsDy00003zU0Dy003zUzs0000Dy00zs00Dy3zU0000zs03zU00zsDy00003zU0Dy1w3zUzs01zsDy00zsDsDy3zU0Tzwzs03zVzkzsDy03zzvzU0Dy7z3zUzs0TzzzzzzzsTwDy3zU1zzyzzzzzVzkzsDy0Dzzvzzzzy7z3zUzs0zsTDzzzzsTwDy3zU3z08zzzzzVzkzsDy0Dw03zzzzy7z3zUzs0Tw0DzzzzsTwDw3zU1zzUzs03zVzkzkDy07zzXzU0Dy7z3z0zs0Dzzjy00zsTwDw3zU0Tzyzs03zVzkzkDy00zzzzU0Dy7z3z0zs00zzzy00zsTwDy1zU00Tzzs03zVzkzw7zk007zzU0Dy7z1zwTzkT0Tzy00zsTw7zlzzXz3zzs03zVzkTz7zyDzzzzU0Dy7z1zwDztzzzzw00TsTw3zkTzXzzyTk01z0zU7z0zyDzztz007w3y0Dw0zkDzy1k00703U0000007zUU",
+    "MagicTown", "|<MagicTownBlue>4EBBFD-303028$285.000000000000000003y00000000000000000000000000000C0000700000000000zk0000001zzzzz00000000000000007w0003y00000000007z0000000zzzzzw0000000000000001zk000zk0000000000zs0000007zzzzzk000000000000000Dz000Dy00000000007z0000000zzzzzy0000000000000001zs003zs0000000000Tk0000007zzzzzk000000000000000DzU00zz00000000003y0000000zzzzzy0000000000000001zy007zs0000000000000000003zzzzzU000000000000000Dzs01zz000000000000000000000Tw000000000000000001zzU0Tzs000000000000000000003z000000000000000000Dzw07zz000000000000000000000Ts000000000000000001zzk0zzs000000000000000000003z000000000000000000Dzz0Dzz00C0w00S1s1s00Ts00000Ts001zU07U0k0S0S0w01zzw3zzs0DwTk0TwTkTk0Tzs00003z000zzU3y0TU7w7wTw0DzzUzzz07zvz07zry7y07zzU0000Ts00Tzy0zk7y0zlzbzk1zzy7zzs1zzzs1zzzkzs1zzy00003z007zzw7z0zkDyDzzz0Dzztzzz0Tzzz0Tzzy7z0Tzzk0000Ts01zzzkzs7y1zlzzzw1zrzzyzs7zzzs7zzzkzs7zzy00003z00Tzzy3z1zsDwDzzzkDyTzzbz1zzzz1zzzy7z1zzzk0000Ts07zzzsTwDz3zVzzzz1znzzszsDzzzsDzzzkzsDzzw00003z00zzzzVzXzwTwDzzzsDyDzz7z3zxzz3zszy7z3zsTU0000Ts0DzVzwDwTzXz1zzzzVzkzzkzsTy3zsTw3zkzsTy1s00003z01zk3zVznzwzsDz0zwDy3zw7z3zUDz3z0Dy7z3zU000000Ts0Dy0Dw7yzzry1zk3zVzkTz0zsTs0zsTs0zkzsTs0000003z01zU1zkzzzzzkDy0DwDy1zs7z3z07z3z07y7z3z0000000Ts0Dw0Dy3zzzzw1zk1zVzk7y0zsTs0zsTs0zkzsTs0000003z01zU1zkTzzzzUDy0DwDy0TU7z3z07z3z0Dy7z3z0000000Ts0Dw0Dy3zzzzw1zk1zVzk1s0zsTw1zsTw3zkzsTw0000003z01zk1zUDztzz0Dy0DwDy0007z3zkTz3zszy7z3zkD00000Ts0Dy0Tw1zzDzs1zk1zVzk000zsTzjzsDzzzkzsTzzw00003z01zwDzU7ztzy0Dy0DwDy0007z1zzzz1zzzy7z1zzzk0000Ts07zzzw0zy7zk1zk1zVzk000zsDzzzs7zzzkzsDzzy00003z00zzzz03zkzy0Dy0DwDy0007z0zzzz0Tzzy7z0zzzk0000Ts03zzzk0Ty7zU1zk1zVzk000zs3zzzs1zzzkzs3zzy00003z00Dzzy03zUTw0Dy0DwDy0007y0Dzzz07zzy7z0Dzzk0000Ts00zzzU0Dw3z01zk1zVzU000zk0zzTs0Twzkzk0Tzs00003z003zzk01z0Ds0Dw0Dw7w0003y01zny00S7y3y00zy00000Ds007zw007s0y00zU1zUC00007001k7U000zkD000w000000w000Dy000A03003k03k0000000000000007y0000000000000000000000000000004")
 global MAP_ROBUST_EVERY := 2    ; pass 2 uses Robust detection (when ON), pass 1 is exact
 
 ; Map intro text -> spawn setup key. Order matters (same order as v1.7).
@@ -660,9 +665,23 @@ RelaunchStuck(away) {
 ; 14 maps x 15 tries: Robust detection on every try was very slow, never using
 ; it missed maps whose picture changed a bit (Ant Kingdom). So: exact search
 ; on every try, Robust detection (when ON) on 1 try out of MAP_ROBUST_EVERY.
+; Name not read while the loading screen is up (still coming up, slow PC): looked
+; for again during MAP_FIND_LONGER ms (28/12/2026)
 MapFinder() {
-    loop MAP_FIND_TRIES {
+    global mapSure := false
+    start := A_TickCount
+    while (A_Index <= MAP_FIND_TRIES || (A_TickCount - start < MAP_FIND_LONGER && IsLoadingScreen())) {
         exact := Mod(A_Index, MAP_ROBUST_EVERY) != 0
+        if (!exact && (key := ReadMapIntro()) != "" && (key != "HeavensStadium" || StadiumMapAllowed())) {
+            AddToLog(key " found! (name read)")
+            GuestMapFound(key)
+            return key
+        }
+        if (!exact && (key := MagicMapName()) != "") {
+            AddToLog(key " found! (by the colour of its name)")
+            GuestMapFound(key)
+            return key
+        }
         for intro in exact ? MAP_INTROS : WidestIntros() {
             ; Heaven's Stadium only when the Stadium was started (InStadiumMatch):
             ; read on another map's loading screen, it put the Stadium setup there
@@ -671,14 +690,38 @@ MapFinder() {
             if (intro.key = "HeavensStadium" && (!StadiumMapAllowed() || (!exact && currentActivity != "StadiumFight")))
                 continue
             if Seen(intro.pattern, intro.region, , , exact) {
-                AddToLog(intro.key " found!")
-                GuestMapFound(intro.key)
-                return intro.key
+                key := intro.key = "MagicTown" ? WhichMagicMap() : intro.key
+                mapSure := exact && !(key ~= "^Magic")          ; else looked at again in the match (MapName.ahk)
+                AddToLog(key " found!")
+                GuestMapFound(key)
+                return key
             }
         }
         Sleep(100)
     }
     return "Normal"
+}
+
+; "Magic" was read: which of the two? The blue letters first, then the gray "Hills", moved a bit
+WhichMagicMap() {
+    if ((key := ReadMapIntro()) ~= "^Magic")
+        return key
+    if ((key := MagicMapName()) != "")
+        return key
+    return Seen(MagicHills, R_MAP_INTRO) ? "MagicHills" : "MagicTown"
+}
+
+; "Magic Hills" or "Magic Town" by the blue of the letters ("" = neither). Their gray
+; pictures are only "Hills" and "Magic": on some PCs the picture of the map is light
+; behind "Hills", the word was lost and Magic Hills was taken for Magic Town (28/12/2026)
+MagicMapName() {
+    for tol in MAGIC_NAME_TOLS {
+        for key, pattern in MAGIC_NAMES {
+            if FindText(, , R_MAP_INTRO[1], R_MAP_INTRO[2], R_MAP_INTRO[3], R_MAP_INTRO[4], tol, tol, pattern, A_Index = 1 && tol = MAGIC_NAME_TOLS[1] && !lookOnPicture, 0)
+                return key
+        }
+    }
+    return ""
 }
 
 ; Robust detection: the longest pictures first. The short ones are only a part of
@@ -796,6 +839,7 @@ StartedLoop(mapKey := "Normal") {
     InDungeon := false
     global guestInGame := PartyGuest()       ; a vote box from now on = another match (GuestNewMatch, Party.ahk)
     AddToLog("Game started")
+    MapSecondLook(mapKey)                    ; map not found or not sure: its name is at the top now (MapName.ahk)
 }
 
 ; Setup of the Maps tab if changed there (maps.ini), else SPAWN_SETUPS
@@ -813,9 +857,12 @@ RunSpawnSetup(mapKey) {
 
 NormalSpawnSetup() {
     AddToLog("Normal Spawn Setup.")
-    if (CurrentMode() = "Summer Event")
+    if PlaysSummerEvent()
         searchForPath()
 }
+
+; The activity chosen, or the one played instead of a dungeon without a key (28/12/2026)
+PlaysSummerEvent() => CurrentMode() = "Summer Event" || (playingMain && CurrentMode() = "Dungeon" && playItem = "Summer Event")
 
 ; Turns the camera left until a reference color is visible (8 tries), or until
 ; the minimap arrow points to the top (arrow setups, Maps tab, see
@@ -1400,7 +1447,7 @@ LeaveWave() {
     static last := "", since := 0
     if PartyGuest()
         return GuestLeaveWave()
-    if (playingMain && (CurrentMode() = "Summer Event" || StadiumPlaysSurvival()))
+    if (playingMain && (PlaysSummerEvent() || StadiumPlaysSurvival()))
         return 0
     if !PlaysChosenInfinite()
         return WAVE_LEAVE_USUAL

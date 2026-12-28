@@ -10,7 +10,7 @@
 ; this activity uses (Stadium, Survival, Dungeon, Play options, wave to leave an
 ; infinite at, card order of the Summer Event). Not in it: Discord, keybinds, chat, detection, map setups
 ; (Maps tab) and in-game team: pasting makes a new preset that takes them from
-; the preset shown (in-game team: none).
+; the preset shown (in-game team: none, party: Off).
 ;
 ; Why it is short: every value takes the room of its number of choices, not a
 ; whole character, and the usual choice takes less room than the others (the
@@ -524,7 +524,7 @@ AddPresetFromCode(cfg, name) {
     SwitchPreset(AddPreset(true), false)
     for key, value in cfg.OwnProps()
         AppConfig.%key% := value
-    AppConfig.PresetName := name, AppConfig.InGameTeam := TEAM_CHOICES[1]
+    AppConfig.PresetName := name, AppConfig.InGameTeam := TEAM_CHOICES[1], AppConfig.PartyRole := "Off"
     SavePreset()
     RefreshPresetList()
     SyncGui()

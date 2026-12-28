@@ -16,7 +16,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Off        ; only one all the same: OnlyThisMacro(), below
 
-global MACRO_VERSION := "v2.8"  ; shown in the title bar of the macro
+global MACRO_VERSION := "v2.8a" ; shown in the title bar of the macro
 
 SendMode("Event")
 SetWorkingDir(A_ScriptDir)
@@ -53,6 +53,7 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\Tasks.ahk
 #Include %A_ScriptDir%\Lib\Navigation.ahk
 #Include %A_ScriptDir%\Lib\Match.ahk
+#Include %A_ScriptDir%\Lib\MapName.ahk       ; the name of the map read as text, and looked at again in the match
 #Include %A_ScriptDir%\Lib\VoteCount.ahk     ; players in the match, read in the Vote start box
 #Include %A_ScriptDir%\Lib\Party.ahk         ; several players in the same matches: host, guest
 #Include %A_ScriptDir%\Lib\Stadium.ahk
@@ -90,7 +91,6 @@ InitSettings()
 LoadRemoteSettings()             ; Discord "Send with" (Lib/Remote.ahk), shown by the System tab
 LoadPlaylist()                   ; shown by the Main tab
 LoadAccount()                    ; its name, in the title bar
-LoadParty()                      ; host / guest, shown by the Party tab (Lib/Party.ahk)
 LoadFpsLimit()                   ; option "30 FPS", shown by the System tab (Lib/FpsLimit.ahk)
 LogFileHeader()
 CheckScreenScale()               ; not 100 %: only an error message, the macro does not open (Lib/Core.ahk)

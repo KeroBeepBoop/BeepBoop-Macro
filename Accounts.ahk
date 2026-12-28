@@ -343,8 +343,10 @@ AccountState(a, sessions) {
     }
     if !m.orders
         return S("Close its macro and open it again there, once: it was open before this update.", STATE_ORANGE, , "Show")
-    if (m.text = "")                                      ; written a moment after the rest
+    if (m.text = "" && !m.running && !m.paused)            ; written a moment after the rest
         return S("Opening its macro...", STATE_BLUE, , "Show")
+    if (m.text = "")                                      ; it plays, but does not know its name (RepairFolder)
+        m.text := "its preset is not known"
     if m.paused
         return S("Paused in its desktop - " m.text, STATE_ORANGE, , "Show")
     if (waiting && !slow && waiting.what != "name")
@@ -404,7 +406,9 @@ SetUpAccount(a) {
         MakeAccountFolder(a.folder, a.sid)
         AddToLog(a.name ": " CopyMacro(a.folder) " files copied" (CopySettings(a.folder) ? ", with the settings" : ""))
     }
-    if !FileExist(a.folder "\Lib\Settings\account.ini")
+    if (a.folder != MACRO_DIR && RightsMissing(a.folder, a.sid))                ; the folder was there already
+        GiveRights(a.folder, a.sid)
+    if (IniRead(a.folder "\Lib\Settings\account.ini", "Account", "Name", "") = "")
         WriteAccountFile(a.folder, a.name, a.user, a.folder = MACRO_DIR, a.fresh)   ; this macro is known already: no first steps
     if (!a.linked && !(a.profile != "" && MakeShortcuts(a.profile, a.folder)) && !SetUpAsAdmin(a))
         return
@@ -418,10 +422,39 @@ SetUpAccount(a) {
 ; Set before 25/12/2026: their macro does not know whose it is
 KnowTheirMacros() {
     for a in accounts
-        if (a.set && !a.elsewhere && a.sid != "" && FileExist(a.folder "\Lib\Settings\account.ini")) {
-            try WriteAccountUser(a.folder, a.user)
+        if (a.set && !a.elsewhere && a.sid != "") {
+            RepairFolder(a)
             CloseStrayAgent(a.folder, a.user)
         }
+}
+
+; What the folder of an account needs, given back if it is gone (28/12/2026, a user: "Opening its
+; macro..." for ever, Start All did nothing, no log). Its folder deleted, then made again by a plain
+; copy: without its name the macro does not say what it does; without the right to delete a file
+; there it can't take the order "start", and it stays Ready.
+RepairFolder(a) {
+    if (a.folder != MACRO_DIR && (!DirExist(a.folder) || RightsMissing(a.folder, a.sid))) {
+        try {
+            if DirExist(a.folder)
+                GiveRights(a.folder, a.sid)
+            else {
+                MakeAccountFolder(a.folder, a.sid)
+                CopyMacro(a.folder), CopySettings(a.folder)
+            }
+            AddToLog(a.name ": its folder repaired: " a.folder)
+        } catch as e
+            AddToLog(a.name ": its folder could not be repaired: " e.Message)
+    }
+    path := a.folder "\Lib\Settings\account.ini"
+    try {
+        if (IniRead(path, "Account", "Name", "") = "") {
+            DirCreate(a.folder "\Lib\Settings")
+            WriteAccountFile(a.folder, a.name, a.user, IniRead(path, "Account", "Ready", 1) != 0)
+            AddToLog(a.name ": its macro did not know its name, written again")
+        } else
+            WriteAccountUser(a.folder, a.user)
+    } catch as e
+        AddToLog(a.name ": its name could not be written: " e.Message)
 }
 
 ; Number of its Windows session, "" = none
@@ -474,6 +507,7 @@ StartAccount(a, ask := true) {
         TellWindow(a, false)
     a.closeAt := a.restAt := 0
     Forget(startQueue, a)
+    RepairFolder(a)
     if !DesktopActive(a) {
         SendOrder(a.folder, "start", a.user)                                       ; read by its macro, which opens with the desktop
         if !OpenDesktop(a, ask)
@@ -915,6 +949,8 @@ OpenDesktop(a, ask := true) {
         a.closeAt := 0
         try FileDelete(a.folder "\Lib\Settings\command.ini")
     }
+    if a.set
+        RepairFolder(a)
     AddToLog(a.name ": opening its desktop")
     if !OwnWindow(a) {
         if !FileExist(a.rdp)

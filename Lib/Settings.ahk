@@ -179,6 +179,10 @@ global SETTINGS_SCHEMA := [
     ["Stadium", "UnitsAt",           "StadiumUnitsAt",    "str"],    ; STADIUM_UNITS_AT (user 21/12/2026)
     ["Stadium", "TimeStop",          "StadiumTimeStop",   "bool"],   ; time stop charm (TimeStop.ahk)
     ["Stadium", "BuyUpgrades",       "StadiumBuyUpgrades", "bool"],  ; Climb: the shop's upgrades (StadiumUpgrades.ahk)
+    ["Party",   "Role",              "PartyRole",         "str"],    ; PARTY_ROLES (Party.ahk); of each preset since 28/12/2026 (user), before: of the account
+    ["Party",   "Players",           "PartyPlayers",      "int"],
+    ["Party",   "WaitMin",           "PartyWaitMin",      "int"],
+    ["Party",   "ServerID",          "PartyServerId",     "str"],
     ["Cards",   "Priority",          "CardPriority",      "list"],
     ["System",  "WebhookURL",        "WebhookURL",        "str"],
     ["System",  "WebhookEnabled",    "WebhookEnabled",    "bool"],
@@ -222,6 +226,7 @@ DefaultConfig() {
         SurvivalHostKeys: "Use first", SurvivalNoKeys: "Join Players", SurvivalSearchSec: 60, SurvivalWaitFull: true, SurvivalBoosts: "Best wave", SurvivalBuyCandy: true,     ; Stadium Survival with no Host Key left (SURVIVAL_NO_KEYS)
         StadiumUnitsAt: "Path entry",                              ; Heaven's Stadium units: octagon point by the way in, or the way in (STADIUM_UNITS_AT)
         StadiumTimeStop: true, StadiumBuyUpgrades: true,
+        PartyRole: "Off", PartyPlayers: 2, PartyWaitMin: 10, PartyServerId: "",
         DungeonScores: Map(
             "Shop", 50, "Shrine", 80, "Hoard", 30, "Chest", 20, "RareChest", 100,
             "Explosive", -10, "Flying", -15, "Health", -200, "HoardDrop", -30, "Shield", -22,
@@ -487,6 +492,7 @@ InitSettings() {
     for n in numbers
         known := known || (IsInteger(preset) && n = Integer(preset))
     preset := known ? Integer(preset) : numbers[1]
+    MovePartyIntoPresets(numbers, preset)
 
     if FileExist(PresetPath(preset)) {
         LoadPreset(preset)
@@ -495,6 +501,27 @@ InitSettings() {
         if FileExist(LEGACY_CONFIG)
             ImportLegacyConfig(LEGACY_CONFIG)   ; first launch: migrate the v1.7 config.txt
         SavePreset()
+    }
+}
+
+; Before 28/12/2026 one party for every preset (active.ini [Party]): its role goes to the
+; preset shown, the others are Off; the players, the wait and the Server ID to all of them
+MovePartyIntoPresets(numbers, shown) {
+    if ((old := IniRead(ACTIVE_INI, "Party", , "")) = "")
+        return
+    try {
+        for n in numbers {
+            path := PresetPath(n)
+            if (!FileExist(path) || IniRead(path, "Party", "Role", "") != "")
+                continue
+            for key in ["Players", "WaitMin", "ServerID"]
+                if ((value := IniRead(ACTIVE_INI, "Party", key, "")) != "")
+                    IniWrite(value, path, "Party", key)
+            IniWrite(n = shown ? IniRead(ACTIVE_INI, "Party", "Role", "Off") : "Off", path, "Party", "Role")
+        }
+        IniDelete(ACTIVE_INI, "Party")
+    } catch as e {
+        try AddToLog("Party not moved into the presets: " e.Message)
     }
 }
 
@@ -569,6 +596,9 @@ LoadPreset(presetNum) {
     }
     if (AppConfig.SurvivalBoosts = "Near best wave")    ; its name before 25/12/2026
         AppConfig.SurvivalBoosts := "Best wave"
+    if (AppConfig.PartyRole != "Host" && AppConfig.PartyRole != "Guest")
+        AppConfig.PartyRole := "Off"
+    AppConfig.PartyPlayers := Min(Max(AppConfig.PartyPlayers, 2), 6), AppConfig.PartyWaitMin := Min(Max(AppConfig.PartyWaitMin, 1), 240)
     for entry in MAP_SETTINGS {
         name := entry[1]
         values := AppConfig.%name%
@@ -651,10 +681,10 @@ FromIni(raw, kind, defValue) {
 ; file, the same .ini as presetN.ini (settings + [Map.*] setups), UTF-16.
 ; The Discord webhook URL is never written in an exported file (anyone with it
 ; can post in the channel), nor the in-game team (a row of this account's own
-; list); an import ignores those of the file and keeps the ones of the preset
+; list), nor the party (the ID of somebody's own server); an import ignores those of the file and keeps the ones of the preset
 ; it replaces.
 ; ==============================================================================
-global PRESET_SECRETS := Map("System", ["WebhookURL"], "Team", ["InGame"])
+global PRESET_SECRETS := Map("System", ["WebhookURL"], "Team", ["InGame"], "Party", ["Role", "Players", "WaitMin", "ServerID"])
 
 ; .ini file -> Map(section -> "key=value`n...") (empty map: no file / no section)
 ReadIniSections(path) {
