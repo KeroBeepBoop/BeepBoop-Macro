@@ -707,6 +707,9 @@ LaunchRoblox() {
             AddToLog("Roblox was set to full screen: back in a window, lowest graphics (" changed " settings).")
     } catch as err
         AddToLog("Roblox settings not checked: " err.Message)
+    try FinishRobloxUpdate()             ; an update that got stuck (RobloxSetup.ahk): else the old version opens and updates again
+    catch as err
+        AddToLog("Roblox's update not checked: " err.Message)
     Run("roblox://placeID=" ROBLOX_PLACE_ID)
 }
 
@@ -951,7 +954,7 @@ SaveDebugCapture(label, subDir := "", force := false, under := "") {
 ; Snapshots and the other pictures are never touched.
 global STADIUM_CAPTURES_KEPT := 300
 global CAPTURES_TRIM_MAX     := 15
-global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey|DungeonNotEntered|Portal(?:NotOpened|End))_(\d{8}_\d{6}_\d{3})\.png$"
+global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey|DungeonNotEntered|Portal(?:NotOpened|End|Pick)|SkyPaths)_(\d{8}_\d{6}_\d{3})\.png$"
 
 OldStadiumCaptures(dir, kept, most) {
     list := "", count := 0, old := []
@@ -974,12 +977,14 @@ TrimStadiumCaptures() {
         try FileRecycle(path)
 }
 
-CaptureRectPng(x, y, w, h, path, under := "") {
+CaptureRectPng(x, y, w, h, path, under := "", win := 0) {
     if !(pToken := Gdip_Startup())
         return false
     ok := false
     try {
         pBitmap := Gdip_BitmapFromScreen(x "|" y "|" w "|" h)
+        if win
+            try WindowOver(pBitmap, win, w, h)
         if (under != "")
             pBitmap := TextUnder(pBitmap, w, h, under)
         ok := (Gdip_SaveBitmapToFile(pBitmap, path) = 0)
@@ -987,6 +992,29 @@ CaptureRectPng(x, y, w, h, path, under := "") {
     }
     Gdip_Shutdown(pToken)
     return ok
+}
+
+; Our window drawn on the picture of the screen, only where it has its own surface (its hole stays the
+; game): Roblox can never cover it there, whatever is in front (user 29/12/2026: "Roblox is in front again
+; in the victory pictures"). False: nothing drawn, the picture stays as the screen was
+WindowOver(pBitmap, win, w, h) {
+    rgn := DllCall("CreateRectRgn", "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Ptr"), done := false
+    if (DllCall("GetWindowRgn", "Ptr", win, "Ptr", rgn) >= 2) {                ; no hole known: not drawn over the game
+        mem := CreateCompatibleDC(), dib := CreateDIBSection(w, h), was := SelectObject(mem, dib)
+        if DllCall("PrintWindow", "Ptr", win, "Ptr", mem, "UInt", 2) {         ; PW_RENDERFULLCONTENT
+            gr := Gdip_GraphicsFromImage(pBitmap)
+            if !DllCall("gdiplus\GdipGetDC", "Ptr", gr, "Ptr*", &to := 0) {
+                DllCall("SelectClipRgn", "Ptr", to, "Ptr", rgn)
+                done := DllCall("BitBlt", "Ptr", to, "Int", 0, "Int", 0, "Int", w, "Int", h, "Ptr", mem, "Int", 0, "Int", 0, "UInt", 0xCC0020)
+                DllCall("SelectClipRgn", "Ptr", to, "Ptr", 0)
+                DllCall("gdiplus\GdipReleaseDC", "Ptr", gr, "Ptr", to)
+            }
+            Gdip_DeleteGraphics(gr)
+        }
+        SelectObject(mem, was), DeleteObject(dib), DeleteDC(mem)
+    }
+    DllCall("DeleteObject", "Ptr", rgn)
+    return done
 }
 
 ; The picture with a dark strip under it where text is written (user 26/12/2026: what was

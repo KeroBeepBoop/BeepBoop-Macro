@@ -64,7 +64,7 @@ SpotMapKey() {
     }
     if (lastMapKey = "" || lastMapKey = "HeavensStadium")
         return ""
-    return lastMapKey = "Normal" ? "Normal run " spotRun : "Map2 " SetupKeyFor(lastMapKey)   ; "Map " before 22/12/2026 12:15: units spread around a Fat, not used any more
+    return lastMapKey = "Normal" ? "Normal run " spotRun : "Map2 " MapSortKey(SetupKeyFor(lastMapKey))   ; "Map " before 22/12/2026 12:15: units spread around a Fat, not used any more
 }
 
 SpotKeyOnDisk(key) => SubStr(key, 1, 7) != "Normal "
@@ -203,6 +203,8 @@ KnownSpotFree(spot, option, group) {
     x := spot.x, y := spot.y
     if (option = "Griffin")                     ; far from the others (Griffin.ahk)
         return !spot.source.off && GriffinSpotOk(x, y)
+    if (option = "Magician" && InStadiumMatch() && !MagicianNear(x, y))      ; too far from his gums (Gums.ahk)
+        return false
     if (spot.source.off || !UnitSpotOk(x, y, IsHillOption(option) ? HILL_BOUNDS : option = "Farm" ? FarmBounds() : LOTUS_BOUNDS) || CoordAlreadyTested(x, y)
         || TooCloseToBigUnit(x, y) || NearOtherUnit(x, y, Floor(SPOT_ROOM * UnitGap())))
         return false

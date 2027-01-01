@@ -111,6 +111,8 @@ SetupKeyFor(mapKey) {
 global MISTY_SPAWN_KEYS := ["shift up", "d up", "w up", "shift down", 100, "d down", 1200,
                             "w down", 1800, "d up", "w up", "shift up"]
 
+global SKY_WALK_SIDE := ["s down", 36, "lshift down", 2306, "d down", 40, "s up", 3607, "w down", 21, "d up", 354, "w up", 32, "lshift up"]
+
 ; Default spawn setups, changed per map in the Maps tab (Lib/MapSetups.ahk).
 ; Since 08/12/2026: the setups of the author's maps.ini (camera turned with the
 ; minimap arrow, then the keys), instead of the v1.7 color setups. Updated
@@ -175,6 +177,14 @@ global SPAWN_SETUPS := Map(
         camera: { arrow: "top" },
         keys: ["w up", 50, "a up", 100, "w down", 7500, "w up", 100, "a down", 6500, "a up", 50]
     },
+    ; its 1 and 2 path sorts (MapPaths.ahk): recorded by the user, 29/12/2026
+    "SkyIslandGreen",     { camera: { arrow: "top" }, keys: SKY_WALK_SIDE },
+    "SkyIslandBlue",      { camera: { arrow: "top" }, keys: SKY_WALK_SIDE },
+    "SkyIslandGreenBlue", { camera: { arrow: "top" }, keys: SKY_WALK_SIDE },
+    "SkyIslandRed",       { camera: { arrow: "top" }, keys: ["s down", 26, "lshift down", 2314, "lshift up", 14, "s up"] },
+    "SkyIslandBlueRed",   { camera: { arrow: "top" }, keys: ["w down", 50, "lshift down", 2658, "lshift up", 8, "w up"] },
+    "SkyIslandGreenRed",  { camera: { arrow: "top" },
+        keys: ["lshift down", 50, "w down", 94, "w up", 27, "a down", 253, "a up", 50, "lshift up"] },
     "SkyAircraft", {
         camera: { arrow: "top" },
         keys: ["lshift down", "s down", 93, "d down", 766, "d up", 14, "s up", 13, "lshift up"]
@@ -308,7 +318,7 @@ global SPAWN_SETUPS := Map(
     ; Roblox (keyboard layout, see GameKey in Core.ahk; the user's own A moves
     ; him). 14/12 16:30: the user's own setup (recorded in the Maps tab of his
     ; preset 5, it works) is now the default: Shift held, A and S together.
-    "HeavensStadium", {
+    "HeavensStadium", {                    ; always this one: not in the Maps tab (LOCKED_SETUPS)
         camera: "",
         keys: ["lshift down", 63, "a down", "s down", 150, "a up", 37, "s up", 50, "lshift up"]
     }
@@ -542,7 +552,7 @@ CloseHolidayCalendar() {
 ; replayMap: map of the last match (after Replay: same map), used when no
 ; loading screen was seen (loadingSeen) or its map name was not found.
 PlayMatch(waitMs := 100000, replayMap := "", loadingSeen := false) {
-    global lastMapKey, spotRun, guestInGame := false
+    global lastMapKey, skySort, spotRun, guestInGame := false
     if (replayMap = "")
         spotRun++                           ; maybe another map (SpotMemory.ahk)
     SurvivalWaveReset(), MatchWaveReset()
@@ -560,7 +570,7 @@ PlayMatch(waitMs := 100000, replayMap := "", loadingSeen := false) {
             mapKey := replayMap
         }
     }
-    lastMapKey := mapKey
+    lastMapKey := mapKey, skySort := ""
     BackInLobbyCheck("before loading in")
     LoadedLoop()
     StartedLoop(mapKey)
@@ -699,6 +709,10 @@ MapFinder() {
         }
         Sleep(100)
     }
+    if ((key := PortalMap()) != "") {                 ; a portal always opens the same map
+        AddToLog(key ": the map of this portal (name not read)")
+        return key
+    }
     return "Normal"
 }
 
@@ -804,7 +818,8 @@ StartedLoop(mapKey := "Normal") {
         Sleep(200)
         CloseLeaveParty()
         mapKey := GuestStadiumLook(mapKey)
-        RunSpawnSetup(SetupKeyFor(mapKey))
+        MapPathsLook(mapKey)            ; Sky Island: 1, 2 or 3 paths (MapPaths.ahk)
+        RunSpawnSetup(MapSortKey(SetupKeyFor(mapKey)))
         if InStadiumMatch() {           ; walls before the vote (Lib/StadiumWalls.ahk)
             WallLog("Stadium match (" StadiumMatchReason() ")")
             StadiumFloorCheck()         ; floor number of the panel: a lost Fight not seen? (Lib/Stadium.ahk)
@@ -861,8 +876,8 @@ NormalSpawnSetup() {
         searchForPath()
 }
 
-; The activity chosen, or the one played instead of a dungeon without a key (28/12/2026)
-PlaysSummerEvent() => CurrentMode() = "Summer Event" || (playingMain && CurrentMode() = "Dungeon" && playItem = "Summer Event")
+; The activity chosen, or the one played instead of a dungeon without a key (28/12/2026) or of a portal
+PlaysSummerEvent() => CurrentMode() = "Summer Event" || (playingMain && (CurrentMode() = "Dungeon" || PORTALS.Has(CurrentMode())) && playItem = "Summer Event")
 
 ; Turns the camera left until a reference color is visible (8 tries), or until
 ; the minimap arrow points to the top (arrow setups, Maps tab, see
@@ -1000,15 +1015,81 @@ LookDown() {
 }
 
 ; Opens the in-game settings and teleports to the spawn. "Upgrade UI on Left"
-; and "Auto open upgrade UI" are checked too, until both were seen right once
-; since the macro started: the game keeps them from one match to the next
+; is checked too, until seen right once since the macro started: the game keeps
+; it from one match to the next
 ; (user 19/12/2026: "faster in the settings menu").
 global settingsOk      := false
 global SETTINGS_OPEN_WAIT := 250       ; ms after the click on the settings button (+ 100 of the click)
 global SETTINGS_ROW_WAIT  := 700       ; ms at most for a row to show and stop moving
 
+; The two switches that must be OFF, looked at in each match (user 29/12/2026: on roblox2 the click for
+; "Teleport back to Spawn" fell on the row above it, the window still opening: no unit panel after a
+; placement any more, 39 "Infinite Placement" in 7 matches. The old check looked where the row no longer
+; is, and only once since the start of the macro). Their titles (photo of 29/12 12:59).
+global SETTINGS_OFF := [["Disable Auto-Open Upgrade UI", "|<SettingNoPanel>*130$115.zzDzztz7zzzzzzzzzzzkDbzzwzXzzyTzyTzzz1s1nzzyTlzzz7zz7zzz0Q0TzzzDszzz3zzXzzz06QAsS9UQS7zUwtUQDz3VD6M60k6C1zUQQEA3zXsblAr0M360Tl6C840zlwHsa76AMX6DkX76CATsy9sn0XaQFU7s0XX7CAAT4wNsFX68lzs0NlXX42720QmA1UA83wT40kk21U30CM60k761yTW0MA3zs3UTC7WN7nUzDvmSD3zz3k"],
+                        ["Auto-Skip Card Votes", "|<SettingSkipCards>*130$109.zDzzzzzzz1tz7zzz1zz3zzszzzz0MTXzzy0DzVzzwTzzz04Dtzzy07zUTzyDzzzXa7zzzz1XzkD7a0wDzlz3CM3z3zlk3XV0M3zsDl6A0zXzks1lkU80zy0s360TlzkMMssMwATzUA3X27szsQ0AQQSC43y63lXXwTwS06CCD720rX0slly7yC01377VX0llUAMEzVl37sk3Us1zs0l2A0zk0U3wM1sA1zy0sl60Ty0MHzDAyDVzzVwxn4zzUz8"]]
+global SETTING_TITLE_ERR := 0.15
+global settingsLooked := false        ; this match: opened again because the placements are not seen
+
+; Client y of the switch on the row with this title, 0 = not shown
+SettingSwitchY(title) {
+    return FindText(&x, &y, 271, 224, 500, 474, SETTING_TITLE_ERR, SETTING_TITLE_ERR, title, lookOnPicture ? 0 : 1) ? y - SCREEN_TO_CLIENT_Y + 7 : 0
+}
+
+; The switch there: 1 on (green, white knob on the right), 0 off (grey knob, dark red), -1 no switch
+SettingSwitch(y) {
+    if !y
+        return -1
+    on := 0, off := 0
+    for i, c in GridColors(500, y, 12, 1, 4) {
+        r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
+        on += i <= 6 ? g >= 200 && r <= 60 && b <= 130 : Min(r, g, b) >= 230
+        off += i <= 4 ? Min(r, g, b) >= 110 && Max(r, g, b) <= 160 : r >= 70 && r <= 140 && g <= 30 && b <= 30
+    }
+    return on >= 9 ? 1 : off >= 9 ? 0 : -1
+}
+
+; The window open: turns them off again. Returns how many were on
+FixSettings() {
+    fixed := 0
+    for row in SETTINGS_OFF {
+        title := row[2]                       ; (the fat arrow below can't use the loop's own variable)
+        if (SettingSwitch(SettingSwitchY(title)) != 1)
+            continue
+        fixed++, off := 0
+        loop 3 {
+            if !(y := SettingSwitchY(title))
+                break
+            if (SettingSwitch(y) = 1)
+                BetterClick(SETTINGS_BUTTON_X, y)
+            if (off := WaitUntil(() => SettingSwitch(SettingSwitchY(title)) = 0, 1200, 100))
+                break
+        }
+        AddToLog("Settings: '" row[1] "' was ON, " (off ? "turned OFF" : "still ON after 3 clicks"))
+    }
+    return fixed
+}
+
+; The placements are not seen: maybe that switch. Once per match
+CheckSettingsNow() {
+    global settingsLooked
+    if settingsLooked
+        return
+    settingsLooked := true
+    ClickWait(PT_SETTINGS[1], PT_SETTINGS[2], SETTINGS_OPEN_WAIT)
+    if WaitUntil(SettingsWindowSeen, 1500, 100) {
+        Sleep(300)
+        if !SettingSwitchY(SETTINGS_OFF[1][2])
+            SettingsWheel("Up", SETTINGS_TOP_STEPS), Sleep(500)
+        if !FixSettings()
+            AddToLog("Settings: looked at, nothing to change")
+        ClickPoint(PT_EXIT_SETTINGS)
+        Sleep(300)
+    }
+}
+
 TPtoSpawn() {
-    global settingsOk
+    global settingsOk, settingsLooked := false
     CheckScheduledTasks()
     AddToLog(settingsOk ? "Teleporting to the spawn (settings)..." : "Checking settings...")
     ClickWait(PT_SETTINGS[1], PT_SETTINGS[2], SETTINGS_OPEN_WAIT)
@@ -1023,21 +1104,26 @@ TPtoSpawn() {
             Sleep(300)
         }
     }
-    if (found := FindSpawnRow(&y)) {
+    WaitUntil(SettingsWindowSeen, SETTINGS_ROW_WAIT, 50)          ; at its place: it grows while it opens
+    loop 3 {
+        if !(found := FindSpawnRow(&y)) {
+            AddToLog("Settings: 'Teleport back to Spawn' row not found")
+            FixSettings()
+            break
+        }
+        if (SettingSwitch(y - SCREEN_TO_CLIENT_Y + 1) >= 0) {     ; a switch there, not its button: the list moved
+            Sleep(250)
+            continue
+        }
         ClickSettingsRow(y)
         Sleep(100)
-    } else
-        AddToLog("Settings: 'Teleport back to Spawn' row not found")
+        if !FixSettings()                                         ; one was on: maybe our click, so not teleported
+            break
+    }
     if !settingsOk {
         ; (no click at 720, 125 any more: it fell on the party's box and opened "Leave party?", 27/12/2026)
         ClosePlayerProfile()
         CloseProfileIfOpen(R_CLOSE_PROFILE)
-        if Seen(DisableAutoOpenUpgradeUICheck, R_AUTO_OPEN_UPGRADE, &x, &y) {
-            AddToLog("Wrong setting detected. Turning Auto Open Upgrade OFF")
-            ClickFound(x, y)
-            wrong := true
-            Sleep(200)
-        }
         settingsOk := found && !wrong      ; menu really open, nothing to change
     }
     ClickPoint(PT_EXIT_SETTINGS)
@@ -1258,7 +1344,7 @@ ShouldReplayDungeon() {
 }
 
 ; End of a match of the main activity: "Replay" (started solo) or "FindMatch"
-; (started with matchmaking), "" = back to the lobby: the match was a task
+; (started with matchmaking), "NextPortal" (a portal), "" = back to the lobby: the match was a task
 ; (challenge / quest / keys), a task is waiting, Dungeon (Replay Dungeon /
 ; Open Dungeon already), Misty Village after the start of a new hour, or quests
 ; ON and no lobby visit for QUESTS_LOBBY_EVERY (quests are checked there).
@@ -1278,6 +1364,14 @@ PlayAgainChoice() {
     }
     if (AppConfig.DoQuests && A_TickCount - lastLobbyTick > QUESTS_LOBBY_EVERY) {
         AddToLog("Quests: back to the lobby to check them")
+        return ""
+    }
+    ; A portal: the next one from the end screen. The Infinite played to get some: the lobby, to
+    ; look for one
+    if PORTALS.Has(mode) {
+        if (currentActivity = PortalActivity(mode))
+            return "NextPortal"
+        AddToLog("Back to the lobby to look for " mode)
         return ""
     }
     ; Heaven's Stadium: the mode changes (floor 200 reached, Fight lost, floor
@@ -1320,8 +1414,10 @@ ClickPlayAgain(choice) {
     ; Stadium, "Retry" at the same place after a lost floor (floor and HP kept).
     pattern := (choice = "FindMatch") ? (FindMatchText FindMatchText2)
         : (choice = "NextFloor") ? (NextFloorText RetryText) : (ReplayText ReplayText2 ReplayKeysText)   ; ...KeysText: "Replay (N/56 Keys)" of the Survival
-    name := (choice = "FindMatch") ? "Find Match" : (choice = "NextFloor") ? "Next Floor / Retry" : "Replay"
-    loop 3 {
+    name := (choice = "FindMatch") ? "Find Match" : (choice = "NextFloor") ? "Next Floor / Retry" : (choice = "NextPortal") ? "Next portal" : "Replay"
+    if (choice = "NextPortal" && PickNextPortal(CurrentMode()))
+        return true
+    loop choice = "NextPortal" ? 0 : 3 {
         ; Survival: its yellow "Replay (N/56 keys)" button, fixed click (the
         ; text pictures miss it: it moves with the key count)
         if (choice = "Replay" && StadiumPlaysSurvival() && SurvivalReplaySeen()) {
@@ -1342,7 +1438,7 @@ ClickPlayAgain(choice) {
     static portalEnd := false                       ; portals: their end screen was never seen, one picture is enough
     portal := !portalEnd && PORTALS.Has(CurrentMode()), portalEnd := portalEnd || portal
     path := SaveDebugCapture(portal ? "PortalEnd" : "No" choice, , portal || IsStadiumMode(CurrentMode()))   ; Stadium: always kept (Survival's end screen: no capture of it yet)
-    AddToLog(name " button not seen, back to the lobby" (path != "" ? " (capture: " path ")" : ""))
+    AddToLog(name (choice = "NextPortal" ? " not picked" : " button not seen") ", back to the lobby" (path != "" ? " (capture: " path ")" : ""))
     return false
 }
 
@@ -1666,7 +1762,7 @@ Reconnect() {
         }
         Sleep(2000)
         LaunchRoblox()
-        if WaitUntil(RobloxHwnd, 45000, 1000)
+        if RobloxComes()
             AlignRoblox()
 
         CheckScheduledTasks()

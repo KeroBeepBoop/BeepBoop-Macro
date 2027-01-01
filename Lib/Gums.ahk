@@ -10,14 +10,15 @@
 ; - the path is read on the minimap before any unit covers it (Heaven's Stadium: the
 ;   arrows of the vote), from the entrance (its round icon) on;
 ; - 1st gum at the entrance, or as close to it as can be clicked; the next ones come back
-;   toward the base, one circle after the other, a path without a gum first;
+;   toward the base, one circle after the other, a path without a gum first. Heaven's Stadium:
+;   never in the circle the enemies shoot the base from (user 29/12/2026: useless there);
 ; - never on a unit: a gum takes the clicks, the unit under it can't be opened any more.
 ;   The units placed later avoid the gums too;
 ; - in the Stadium, all the units want the same end of the path: the spots of the 3 gums,
 ;   one after the other along it, are kept free before the first unit (user 25/12/2026: only
 ;   2 of 3 placed, one on the base; "follow the path"): PlanStadiumGums;
 ; - the game tells the rest: "Gum placed!" (green) = done; "Gum limit reached" (red) or
-;   his button gray after a gum = finished for the whole match, for all of them; none of
+;   the button of all of them gray for a while after a gum = finished for the whole match; none of
 ;   these after a click = refused there, the next spot along the path.
 ; ==============================================================================
 
@@ -32,10 +33,22 @@ global GUM_STEP           := 0.5      ; radiuses from a refused spot to the next
 global GUM_UNIT_GAP       := 45       ; px between a unit and a gum (a Vego 12 px from its center could not be opened any more, another 20 px away could)...
 global GUM_UNIT_GAP_MIN   := 32       ; ...when there is no other spot...
 global GUM_GAP_UNIT       := 30       ; ...and between a gum and a unit placed later
-global GUM_OUTSIDE        := 115      ; Stadium: px outside the way in at most (his range at the way in: about 135)...
-global GUM_BASE           := 64       ; ...and px from the core at least
-global GUM_PLAN_FAR       := 1.9      ; radiuses between two of the spots kept for them at most...
-global GUM_PLAN_NEAR      := 0.9      ; ...and at least: a shorter path has fewer
+global GUM_REACH          := 300      ; Stadium: px from the way in at most. No range seen: 121 gums of 26-29/12/2026, up to 186 px from him; refused = "It has to go on the ground!"
+global GUM_ARROW_FAR      := 330      ; px from the core, x and y: the arrow is followed that far, to the edge of the screen that can be clicked...
+global GUM_BASE           := 140      ; ...and px from the core at least: the enemies shoot the base from there, a gum closer is no use (user 29/12/2026)...
+global GUM_BASE_FULL      := 185      ; ...better: its whole circle is out of it
+global GUM_SURE           := 180      ; Stadium: he is placed this close (px) to all the spots of his gums, farther in the path if needed (user 29/12/2026: "avance Hisoka"). Accepted for sure up to 186
+global GUM_MAGE_STEP      := 14       ; px between two of the spots looked at for him...
+global GUM_MAGE_FAR       := 190      ; ...px from the way in at most...
+global GUM_MAGE_REFUSED   := 10       ; ...that many refused: placed as the other units
+global GUM_WALL_GAP       := 14       ; px between a gum and one of our walls
+global GUM_SPREAD         := 150      ; Stadium: px between two gums, as much as the path allows: circles that touch are 116 px apart (user 29/12/2026: "spread them even more")...
+global GUM_SPREAD_LOW     := 95       ; ...under that: spots GUM_SPREAD_BESIDE px beside the path are looked at too (still well in their circle)
+global GUM_SPREAD_BESIDE  := 30
+global GUM_SPREAD_STEP    := 9        ; px between two spots looked at
+global GUM_PLAN_NEAR      := 0.6      ; radiuses between two of them at least: the path is short out there, their circles overlap
+global GUM_BASE_LAST      := 105      ; ...no other spot left: its circle still comes out of it
+global GUM_BESIDE         := [35, 50, 70]        ; Stadium: px beside the path when it has no spot left
 global GUM_TRIES          := 8        ; spots tried at most each time...
 global GUM_TIME_MAX       := 15000    ; ...and ms
 global GUM_REFUSED_MAX    := 12       ; spots refused in a match: no more tries
@@ -44,6 +57,9 @@ global GUM_LIMIT_WAIT     := 900      ; ms: "Gum limit reached" after the click 
 global GUM_PLACED_WAIT    := 1200     ; ..."Gum placed!" after the click on the path
 global GUM_ROUND_WAITS    := [20000, 60000, 120000]     ; ms before the next tries when his button can't be used yet...
 global GUM_ROUNDS_MAX     := 12       ; ...that many times
+global GUM_RECHARGE_WAIT  := 6000     ; ms before another look when his button recharges...
+global GUM_RECHARGE_MAX   := 30       ; ...that many times in a match
+global GUM_GRAY_MAX       := 3        ; his button gray that many times in a row, on all of them: no gum left (it may only recharge)
 global GUM_CLICK_ROOM     := 10000    ; ms: not with a Buffer / Rukia click due this soon
 
 ; What the game writes, where "Not enough money" is; the lines before move up
@@ -69,10 +85,11 @@ global MINIMAP_FIT_MIN    := 0.3      ; part of the dots that must fall where th
 ; entrance) }], measured: the units told the scale, guess: the scale supposed (0 = none is),
 ; empty: supposed ones without a spot left, at / refused: gums placed / spots refused
 ; [[x, y]], rounds, next: tries made and time of the next one, done: nothing left to do,
-; shots: pictures taken
+; shots: pictures taken, by: the Magician of the last gum, waits: looks while they recharge,
+; grays: looks in a row with a gray button on all of them, why: what the last ones showed
 global gums := NoGums()
 
-NoGums() => { mini: 0, heading: 0, path: [], measured: false, guess: 0, empty: Map(), at: [], plan: [], refused: [], rounds: 0, next: 0, done: false, shots: 0 }
+NoGums() => { mini: 0, heading: 0, path: [], measured: false, guess: 0, empty: Map(), at: [], plan: [], refused: [], rounds: 0, next: 0, done: false, shots: 0, by: 0, waits: 0, grays: 0, why: "" }
 
 ; Start of the placements: the minimap is read now, the units will be over its path
 ResetGums() {
@@ -141,9 +158,11 @@ PlaceGums() {
                 GuessScale()
             continue
         }
+        if (result = "notready")                 ; another Magician may be ready
+            continue
         if (result != "placed")
             break
-        gums.at.Push(spot)
+        gums.at.Push(spot), gums.grays := 0
         AddToLog("Magician: gum " gums.at.Length " placed at X" spot[1] " Y" spot[2] (spot.Length > 2 ? ", " Round(spot[3]) " px from the entrance of the path" : ""))
         if (gums.at.Length >= GUM_MAX) {
             gums.done := true
@@ -161,6 +180,10 @@ PlaceGums() {
     ParkMouse()
     if gums.done
         return
+    if ((result = "recharge" || result = "notready") && ++gums.waits <= GUM_RECHARGE_MAX) {
+        gums.next := A_TickCount + GUM_RECHARGE_WAIT
+        return
+    }
     if (++gums.rounds >= GUM_ROUNDS_MAX) {
         gums.done := true
         AddToLog("Magician: no gum could be placed in this match")
@@ -168,18 +191,24 @@ PlaceGums() {
     gums.next := A_TickCount + GUM_ROUND_WAITS[Min(gums.rounds, GUM_ROUND_WAITS.Length)]
 }
 
-; One gum on the spot: "placed", "refused", "limit" (none left, for any of them), "later"
-; (he can't be opened, or his button can't be used yet)
+; One gum on the spot: "placed", "refused", "limit" (none left, for any of them), "recharge"
+; (none is ready yet), "notready" (this one is not), "later" (he can't be opened, or has no button)
 ThrowGum(x, y) {
     if gums.at.Length
         WaitUntil(() => !Seen(GumPlaced, R_GUM_TEXT, , , true), 4000, 100)       ; the text of the one before
     SendGameKey("q")
-    if !OpenMagician(x, y)
-        return "later"
-    if !WaitUntil(GumButtonLit, 400, 50) {
-        GumShot("Gray")
-        return gums.at.Length ? "limit" : "later"
+    if !IsObject(who := OpenMagician(x, y, &why)) {
+        if (why != gums.why) {                   ; 28/12/2026: 1 gum of 3, and nothing told why
+            gums.why := why
+            AddToLog("Magician: no gum for now: " why)
+            GumShot("NoButton")
+        }
+        if InStr(why, "gray")
+            return gums.at.Length && ++gums.grays >= GUM_GRAY_MAX ? "limit" : gums.at.Length ? "recharge" : "later"
+        gums.grays := 0
+        return InStr(why, "recharges") ? "recharge" : "later"
     }
+    small := !AbilityKeySeen()
     ClickPoint(SkyArkPt())
     limit := () => Seen(GumLimit, R_GUM_TEXT, , , true)
     if WaitUntil(() => limit() || !UpgradeTabOpened(), GUM_LIMIT_WAIT, 50) && limit()
@@ -195,27 +224,47 @@ ThrowGum(x, y) {
     BetterClick(x, y)
     if WaitUntil(() => Seen(GumPlaced, R_GUM_TEXT, , , true), GUM_PLACED_WAIT, 50) {
         GumShot("Placed")
+        gums.by := who
         return "placed"
+    }
+    if small {                                   ; the click on the small button did nothing: it recharged, the spot is not refused
+        who.gumWait := A_TickCount + 3 * GUM_RECHARGE_WAIT
+        return "notready"
     }
     GumShot("Refused")
     return "refused"
 }
 
-; Opens the Magician closest to the spot, or the next one when he can't be. His gum button is there
-OpenMagician(x, y) {
-    list := []
+; Opens a Magician whose gum button can be used: the closest to the spot first, the one of the
+; last gum at the end (he recharges). 0 = none, why: what they showed
+OpenMagician(x, y, &why := "") {
+    list := [], n := 0, gray := 0, wait := 0, shut := 0, why := ""
     for unit in successfulCoordinates {
         if (UnitOption(unit) != "Magician")
             continue
-        d := (unit.x - x) ** 2 + (unit.y - y) ** 2, at := 1
+        d := (unit.x - x) ** 2 + (unit.y - y) ** 2 + (unit = gums.by ? 10 ** 7 : 0), at := 1
         while (at <= list.Length && list[at].d <= d)
             at++
         list.InsertAt(at, { unit: unit, d: d })
     }
-    for m in list
-        if (A_Index <= 3 && OpenUnitPanel(m.unit) && WaitUntil(AbilityKeySeen, FUSION_PANEL_WAIT, 50))
-            return true
-    return false
+    for m in list {
+        if (A_Index > 4)
+            break
+        n++
+        if (m.unit.HasOwnProp("gumWait") && A_TickCount < m.unit.gumWait)
+            wait++
+        else if !OpenUnitPanel(m.unit)
+            shut++
+        else if WaitUntil(() => AbilityKeySeen() || AbilityKeySmall(), FUSION_PANEL_WAIT, 50) {
+            ; drawn smaller: it recharges, or is ready all the same (Griffin, Chrollo): pressed as it is
+            if (!AbilityKeySeen() || WaitUntil(GumButtonLit, 400, 50))
+                return m.unit
+            gray++
+        }
+    }
+    why := n && gray = n ? "the button of the " n " is gray" : wait || gray ? "the button recharges"
+        : shut = n ? "not opened" : "no button in his panel"
+    return 0
 }
 
 ; "Gum" in white on his button: it can be used. Gray = no gum left. dx, dy, shot: tests only
@@ -257,9 +306,14 @@ NextGumSpot() {
         for c in there
             onPath[c] := (onPath.Has(c) ? onPath[c] : 0) + 1
     }
-    for pass in [[GUM_APART, GUM_UNIT_GAP], [GUM_APART, GUM_UNIT_GAP_MIN], [1, GUM_UNIT_GAP_MIN]] {
+    stadium := InStadiumMatch() && IsObject(stadiumWallGrid)
+    if (stadium && IsObject(best := FarGumSpot(r)))
+        return best
+    for pass in [[GUM_APART, GUM_UNIT_GAP], [GUM_APART, GUM_UNIT_GAP_MIN], [1, GUM_UNIT_GAP_MIN], [stadium ? 0.8 * GUM_PLAN_NEAR : 1, GUM_UNIT_GAP_MIN]] {
         best := 0, bestD := 0
         for pt in gums.path {
+            if (stadium && !GumGroundOk(pt.x, pt.y))
+                continue
             d := Abs(pt.from - GUM_INSIDE * r) + (onPath.Has(pt.c) ? onPath[pt.c] * 100000 : 0)
             if ((!best || d < bestD) && GumSpotFree(pt.x, pt.y, r, pass[1], pass[2]))
                 best := pt, bestD := d
@@ -267,23 +321,93 @@ NextGumSpot() {
         if best
             return [best.x, best.y, best.from]
     }
-    return 0
+    return stadium ? GumBesidePath(r) : 0
+}
+
+; Stadium, a spot kept for a gum was refused: another one, the farthest from the gums already there
+FarGumSpot(r) {
+    best := 0, top := 0
+    for s in GumChoices(GUM_SPREAD_BESIDE) {
+        d := GUM_SPREAD
+        for at in gums.at
+            d := Min(d, Sqrt((at[1] - s[1]) ** 2 + (at[2] - s[2]) ** 2))
+        score := d + Min(GumFar(s[1], s[2]), GUM_BASE_FULL) / 30
+        if (score > top && GumSpotFree(s[1], s[2], r, 0.8 * GUM_PLAN_NEAR, GUM_UNIT_GAP_MIN))
+            best := s, top := score
+    }
+    return best
 }
 
 GumSpotFree(x, y, r, apart, unitGap) => UnitSpotOk(x, y, HILL_BOUNDS) && !NearPoint(gums.at, x, y, apart * r)
     && !NearPoint(gums.refused, x, y, GUM_STEP * r) && !NearOtherUnit(x, y, unitGap)
 
 ; No path known: around the first Magician
+; (Stadium: the farthest from the core)
 SpotNearMagician(r) {
+    stadium := InStadiumMatch(), core := StadiumCenter(), best := 0, bestD := 0
     for unit in successfulCoordinates
         if (UnitOption(unit) = "Magician")
-            for k in [0.6, 1]
+            for k in stadium ? [0.6, 1, 1.6] : [0.6, 1]
                 loop 8 {
                     a := 6.283185 * (A_Index - 1) / 8, x := Round(unit.x + k * r * Cos(a)), y := Round(unit.y + k * r * Sin(a))
-                    if GumSpotFree(x, y, r, 1, GUM_UNIT_GAP_MIN)
+                    if !GumSpotFree(x, y, r, 1, GUM_UNIT_GAP_MIN)
+                        continue
+                    if !stadium
                         return [x, y]
+                    if ((d := (x - core[1]) ** 2 + (y - core[2]) ** 2) > bestD)
+                        best := [x, y], bestD := d
                 }
-    return 0
+    return best
+}
+
+; ==============================================================================
+; Where he goes (Heaven's Stadium)
+; ==============================================================================
+
+; His slot: by the way in, moved along the path only as far as needed to be GUM_SURE px from
+; all the spots kept for the gums. The units of the slots before take the way in: he ended up
+; on the other side of the base (29/12/2026 12:59). No spot kept, or refused too often: with
+; the other units
+PlaceMagicians(slot, s, lotus) {
+    global CoordToTest
+    placed := 0
+    if (InStadiumMatch() && gums.plan.Length && IsObject(stadiumWayIn)) {
+        refused := [], mainList := CoordToTest, CoordToTest := []
+        try placed := PlaceOnSpots(slot, s, 0, () => refused.Length < GUM_MAGE_REFUSED ? NextMagicianSpot() : 0, (x, y, ok) => ok ? 0 : refused.Push([x, y]), &none)
+        finally CoordToTest := mainList
+        for unit in SlotUnits(slot)
+            AddToLog("Magician: at X" unit.x " Y" unit.y ", " Round(Sqrt(WayInDist([unit.x, unit.y]))) " px from the way in, his farthest gum " Round(FarthestGum(unit.x, unit.y)) " px away")
+        if !none
+            return placed
+        AddToLog("Magician: no other spot by the path, placed with the other units")
+    }
+    StartLotusSlot(lotus)
+    return PlaceLotusUnits(slot, s, lotus, placed, s.count)
+}
+
+; The free spot the closest to the way in, 0 = none left
+NextMagicianSpot() {
+    best := 0, bestD := 0, n := GUM_MAGE_FAR // GUM_MAGE_STEP, room := Floor(SPOT_ROOM * UnitGap())
+    loop 2 * n + 1 {
+        x := stadiumWayIn[1] + (A_Index - n - 1) * GUM_MAGE_STEP
+        loop 2 * n + 1 {
+            y := stadiumWayIn[2] + (A_Index - n - 1) * GUM_MAGE_STEP, d := Sqrt(WayInDist([x, y])) + SPOT_DOUBT_PX * SpotDoubt(x, y)
+            if (d > GUM_MAGE_FAR || (best && d >= bestD) || !MagicianNear(x, y) || !UnitSpotOk(x, y) || OnKnownRock(x, y)
+                || CoordAlreadyTested(x, y) || NearOwnWall(x, y, GUM_WALL_GAP) || TooCloseToBigUnit(x, y) || NearOtherUnit(x, y, room))
+                continue
+            best := [x, y], bestD := d
+        }
+    }
+    return best
+}
+
+MagicianNear(x, y) => FarthestGum(x, y) <= GUM_SURE
+
+FarthestGum(x, y) {
+    far := 0
+    for s in gums.plan
+        far := Max(far, Sqrt((s[1] - x) ** 2 + (s[2] - y) ** 2))
+    return far
 }
 
 ; A unit placed there would be under a gum
@@ -351,43 +475,154 @@ OffPath(path, at) {
     return Sqrt(best)
 }
 
-; Heaven's Stadium: the arrow of the vote that comes in by the way left by the walls, then
-; the line to the circle (Lib/StadiumWalls.ahk): all the paths are one there. The enemies'
-; side of the way in comes first
+; Heaven's Stadium: the arrow of the vote that comes in by the way left by the walls, outside
+; the circle the enemies shoot the base from (GUM_BASE). from: px along the path from its end
+; the farthest from the base
 StadiumGumPath() {
     if (!IsObject(stadiumWallGrid) || !IsObject(stadiumWayIn))
         return []
-    pts := [], g := stadiumWallGrid, far := (x, y) => Sqrt((x - g.cx) ** 2 + (y - g.cy) ** 2), out := far(stadiumWayIn[1], stadiumWayIn[2]) + GUM_OUTSIDE
-    for pt in WayInPath(g, stadiumPathsKept, stadiumWayIn)
-        if (far(pt[1], pt[2]) <= out && far(pt[1], pt[2]) >= GUM_BASE)
-            pts.Push([Round(pt[1]), Round(pt[2]), 1])
-    line := MiddleOfPath(pts, 20, 10)
+    g := stadiumWallGrid, line := MiddleOfPath(GumArrow(g), 20, 10), way := [], long := 0, cut := false
+    if !line.Length
+        return []
+    near := line[1]
     for pt in line
-        pt.x := Round(pt.x), pt.y := Round(pt.y), pt.from := out - far(pt.x, pt.y)
-    return line
+        if (GumFar(pt.x, pt.y) < GumFar(near.x, near.y))
+            near := pt
+    FromEntrance(line, [near.x, near.y])         ; px from the core's end, along the arrow
+    loop 2 {
+        for pt in line {
+            pt.x := Round(pt.x), pt.y := Round(pt.y), d := GumFar(pt.x, pt.y)
+            if cut
+                pt.from := d
+            if (pt.from < 9999 && d >= GUM_BASE)
+                long := Max(long, pt.from), way.Push(pt)
+        }
+        if way.Length
+            break
+        cut := true                              ; the arrow seen does not touch the way in: measured from the core
+    }
+    for pt in way
+        pt.from := long - pt.from
+    return way
 }
 
-; The spots of the gums [x, y, px from the entrance]: from the end of the path the farthest
-; from the base that can be clicked, one circle after the other toward the base
+GumArrow(g) {
+    pts := []
+    for pt in WayInPath(g, stadiumPathsKept, stadiumWayIn, GUM_ARROW_FAR)
+        if ((pt[1] - stadiumWayIn[1]) ** 2 + (pt[2] - stadiumWayIn[2]) ** 2 <= GUM_REACH ** 2)
+            pts.Push([Round(pt[1]), Round(pt[2]), 1])
+    ; the arrow stops too early: straight on, away from the core
+    far := 0, d := GumFar(stadiumWayIn[1], stadiumWayIn[2])
+    for pt in pts
+        far := Max(far, GumFar(pt[1], pt[2]))
+    if (far < Max(GUM_BASE_FULL, d + 30) && d > 20 && (far := d))
+        while ((far += 10) <= Max(GUM_BASE_FULL, d) + GUM_RADIUS_STADIUM && far - d <= GUM_REACH)
+            pts.Push([Round(g.cx + (stadiumWayIn[1] - g.cx) * far / d), Round(g.cy - WALL_DISK_DY + (stadiumWayIn[2] - g.cy + WALL_DISK_DY) * far / d), 1])
+    return pts
+}
+
+; px from the core
+GumFar(x, y) => Sqrt((x - stadiumWallGrid.cx) ** 2 + (y - stadiumWallGrid.cy + WALL_DISK_DY) ** 2)
+
+; The spots of the gums [x, y, px from the end of the path]: the three the farthest from each other
+; (user 29/12/2026: "much too close still, spread them even more"), GUM_SPREAD px at most, then the
+; farthest from the base. A short path: beside it too, one side then the other
 PlanStadiumGums() {
-    r := GUM_RADIUS_STADIUM, pts := [], first := 9999, last := 0, plan := []
-    for pt in gums.path
-        if UnitSpotOk(pt.x, pt.y, HILL_BOUNDS)
-            pts.Push(pt), first := Min(first, pt.from), last := Max(last, pt.from)
-    if !pts.Length
-        return plan
-    step := Max(GUM_PLAN_NEAR * r, Min(GUM_PLAN_FAR * r, (last - first) / (GUM_MAX - 1)))
-    loop GUM_MAX {
-        want := first + (A_Index - 1) * step, best := 0
-        if (want > last + 0.3 * r)
-            break
-        for pt in pts
-            if ((!best || Abs(pt.from - want) < Abs(best.from - want)) && !NearPoint(plan, pt.x, pt.y, 0.8 * GUM_PLAN_NEAR * r))
-                best := pt
-        if best
-            plan.Push([best.x, best.y, best.from])
+    best := SpreadGums(GumChoices(0))
+    if (best.gap < GUM_SPREAD_LOW && (wide := SpreadGums(GumChoices(GUM_SPREAD_BESIDE))).gap >= best.gap + 10)
+        best := wide
+    return best.plan
+}
+
+; The spots looked at, one every GUM_SPREAD_STEP px of the path. beside: px beside it, 0 = on it only
+GumChoices(beside) {
+    list := []
+    for pt in gums.path {
+        if !NearPoint(list, pt.x, pt.y, GUM_SPREAD_STEP) && GumGroundOk(pt.x, pt.y)
+            list.Push([pt.x, pt.y, pt.from])
     }
-    return plan
+    if beside
+        for pt in list.Clone()
+            loop 8 {
+                a := 0.785398 * (A_Index - 1), x := Round(pt[1] + beside * Cos(a)), y := Round(pt[2] + beside * Sin(a)), off := 9999
+                for on in gums.path
+                    off := Min(off, (on.x - x) ** 2 + (on.y - y) ** 2)
+                if (off >= (beside - 8) ** 2 && !NearPoint(list, x, y, GUM_SPREAD_STEP) && GumGroundOk(x, y))
+                    list.Push([x, y, pt[3]])
+            }
+    return list
+}
+
+; GUM_MAX spots of the list: { plan, gap: px between the two closest }. No room for all of them
+; GUM_PLAN_NEAR apart: two, or one
+SpreadGums(list) {
+    n := list.Length, far := [], best := { plan: [], gap: 0 }, top := 0
+    for s in list
+        far.Push(Min(GumFar(s[1], s[2]), GUM_BASE_FULL))
+    Gap(a, b) => Sqrt((list[a][1] - list[b][1]) ** 2 + (list[a][2] - list[b][2]) ** 2)
+    loop n {
+        i := A_Index
+        loop n - i {
+            j := i + A_Index, ij := Gap(i, j)
+            if (Min(ij, GUM_SPREAD) + 40 < top)              ; can't be better any more
+                continue
+            loop n - j {
+                k := j + A_Index, d := Min(ij, Gap(i, k), Gap(j, k), GUM_SPREAD)
+                if (d >= GUM_PLAN_NEAR * GUM_RADIUS_STADIUM && (score := d + (far[i] + far[j] + far[k]) / 30) > top)
+                    top := score, best := { plan: [list[i], list[j], list[k]], gap: d }
+            }
+        }
+    }
+    if (!best.plan.Length && n) {
+        one := two := 1
+        for s in list {
+            if (s[3] < list[one][3])
+                one := A_Index
+        }
+        for s in list
+            if (Gap(one, A_Index) > Gap(one, two))
+                two := A_Index
+        best.plan := Gap(one, two) >= GUM_PLAN_NEAR * GUM_RADIUS_STADIUM ? [list[one], list[two]] : [list[one]]
+    }
+    plan := []                                               ; the farthest along the path first
+    for s in best.plan {
+        at := 1
+        while (at <= plan.Length && plan[at][3] <= s[3])
+            at++
+        plan.InsertAt(at, s)
+    }
+    best.plan := plan
+    return best
+}
+
+; Stadium: nothing of the map or of our walls there, and not in the circle the enemies shoot from
+GumGroundOk(x, y, base := GUM_BASE) => UnitSpotOk(x, y, HILL_BOUNDS) && GumFar(x, y) >= base
+    && Abs(x - stadiumWallGrid.cx) <= GUM_ARROW_FAR && Abs(y - stadiumWallGrid.cy) <= GUM_ARROW_FAR
+    && !NearOwnWall(x, y, GUM_WALL_GAP) && !OnStadiumRock(stadiumWallGrid, x, y, 0)
+
+; Stadium, no spot left on the path itself: beside it, the closest to its far end
+GumBesidePath(r) {
+    for base in [GUM_BASE, GUM_BASE_LAST]
+        for off in GUM_BESIDE {
+            best := 0
+            for pt in gums.path
+                loop 8 {
+                    a := 0.785398 * (A_Index - 1), x := Round(pt.x + off * Cos(a)), y := Round(pt.y + off * Sin(a))
+                    if ((!best || pt.from < best[3]) && GumGroundOk(x, y, base) && GumSpotFree(x, y, r, 0.8 * GUM_PLAN_NEAR, GUM_UNIT_GAP_MIN))
+                        best := [x, y, pt.from]
+                }
+            if best
+                return best
+        }
+    return 0
+}
+
+NearOwnWall(x, y, gap) {
+    g := stadiumWallGrid
+    for w in stadiumWalls
+        if (w.vertical ? Abs(x - w.x) < gap && Abs(y - w.y) < g.ch / 2 + gap : Abs(y - w.y) < gap && Abs(x - w.x) < g.cw / 2 + gap)
+            return true
+    return false
 }
 
 GumPlanText() {

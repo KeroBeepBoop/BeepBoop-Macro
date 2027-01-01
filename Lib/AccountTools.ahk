@@ -296,7 +296,7 @@ MacroState(folder, session := "") {
     fresh := beat ~= "^\d{14}$" && Abs(DateDiff(A_NowUTC, beat, "Seconds")) <= BEAT_MAX_S
     return { pid: pid, alive: alive, open: alive && (paused || fresh), running: Key("Running", 0) = 1, paused: paused,
              text: Key("Text"), note: Key("Note"), place: Key("Place", "old"), session: Key("Session"),
-             orders: Key("Orders", 0) = 1, need: Key("Need") }
+             orders: Key("Orders", 0) = 1, need: Key("Need"), theme: Key("Theme") }
 }
 
 ; Free memory in GB: ram, and what Windows can still promise (page file included)

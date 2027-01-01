@@ -57,7 +57,7 @@ global OPENING_MS := 60000              ; a desktop asked for with Show has this
 global FRONT_MS := 1500                 ; ... then this long to be the active window
 global MACRO_WAIT_S := 180              ; Start All: then its macro has this long to open (FIRST_S the first time)
 global STATE_GREEN := "9ECE6A", STATE_BLUE := "7AA2F7", STATE_ORANGE := "E0AF68", STATE_RED := "F7768E", STATE_GRAY := "6B7394"
-global ui := { win: 0, logoColor: LOGO_COLORS[Random(1, LOGO_COLORS.Length)] }      ; Popup.ahk, Look.ahk
+global ui := { win: 0 }      ; Popup.ahk
 global panel := { p: 0, rows: [], memory: 0, link: 0, remote: 0 }
 global remote := { state: { kind: "ok", short: "", why: "" }, key: "ok|", next: "", busy: "" }     ; can several desktops be open here (RemoteDesktop.ahk)
 global covered := { film: 0, hwnd: 0, place: "" }                 ; film over a window of Windows (ShowUnderFilm)
@@ -127,7 +127,7 @@ BuildPanel() {
     panel.memory := g.Add("Text", Format("x{} y{} w120 h20 +0x200 Background{}", POP_PAD + 136, y + 16, POP_FOOT_BG))
     links := []
     for label in ["Remote Desktop", "Desktop shortcut"]
-        links.Push(g.Add("Text", Format("x{} y{} w100 h20 +0x200 Background{} c7AA2F7", POP_PAD + 156 + 106 * A_Index, y + 16, POP_FOOT_BG), label))
+        links.Push(g.Add("Text", Format("x{} y{} w100 h20 +0x200 Background{} c" TINT.accent, POP_PAD + 156 + 106 * A_Index, y + 16, POP_FOOT_BG), label))
     links[1].OnEvent("Click", ShowRemoteMenu)
     links[2].OnEvent("Click", (*) => PutOnDesktop())
     panel.link := links[2], panel.link.Visible := !FileExist(A_Desktop "\" PANEL_TITLE ".lnk")

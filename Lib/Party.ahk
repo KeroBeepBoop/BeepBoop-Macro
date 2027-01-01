@@ -43,6 +43,7 @@ global GUEST_JOIN_SLOW   := 300000    ; ms: ...up to that
 global GUEST_STADIUM_MAX := 120000    ; ms in the Stadium lobby without a match: back to the host's server (10 min before 27/12/2026: the host waited in the main lobby)
 global GUEST_STADIUM_FRESH := 10000   ; ms there when this run has not joined the host yet: the host gathers in the main lobby
 global GUEST_VOTE_AFTER  := 15000     ; ms at the end screen: the host's Replay is waited for, then the guest's own click
+global GUEST_ALONE_WAIT  := 5000      ; ms alone there ("0/1"), then the lobby
 global GUEST_END_MAX     := 120000    ; ms at the end screen, then the lobby
 
 global partyNow     := 0        ; host: players of the party at the last start, 0 = not gathered yet
@@ -73,36 +74,33 @@ PartyIdOf(text) {
 }
 
 BuildPartyTab(g) {
-    SectionTitle(g, "x832 y108 w410 h20", "Party (play the same matches together)")
+    SectionTitle(g, "x832 y108 w410 h20", "Party")
     g.Add("Text", "x832 y138 w110 h20", "This account is:")
-    role := g.Add("DropDownList", "x946 y134 w90", PARTY_ROLES)
+    role := g.Add("DropDownList", THEME_LIST_STYLE "x946 y134 w90", PARTY_ROLES)
     AddSync(() => ChooseText(role, PARTY_ROLES, AppConfig.PartyRole))
     role.OnEvent("Change", (c, *) => PartyRoleChosen(c.Text))
-    g.Add("Text", "x832 y166 w410 h20 c9AA5CE", "Saved in this preset. Off: the macro plays as usual.")
+    g.Add("Text", "x832 y166 w410 h20 c" TINT.help, "Play the same matches together. Saved in this preset.")
 
     SectionTitle(g, "x832 y200 w410 h20", "Host")
-    g.Add("Text", "x832 y230 w200 h20", "Players in the party (you too):")
+    g.Add("Text", "x832 y230 w200 h20", "Players (you too):")
     BindList(g, "x1040 y226 w50", PARTY_SIZES, "PartyPlayers", true)
-    g.Add("Text", "x832 y262 w200 h20", "Wait for them at most (min):")
+    g.Add("Text", "x832 y262 w200 h20", "Wait at most (min):")
     wait := g.Add("Edit", "x1040 y259 w50 h22 Number Limit3 Center Background" COLOR_INPUT)
     AddSync(() => wait.Value := AppConfig.PartyWaitMin)
     wait.OnEvent("Change", (c, *) => IsInteger(c.Value) && c.Value > 0 ? (AppConfig.PartyWaitMin := Min(Integer(c.Value), 240), QueueSave()) : 0)
-    g.Add("Text", "x832 y290 w410 h112 c9AA5CE",
-        "Goes to your own server in the game (made if you have none), invites everybody in it, and starts the "
-        . "activity of the Main tab once the party is full. Your Server ID is sent to Discord: give it to the guests.`n"
-        . "Somebody gone: back to the lobby, and the same wait. Still missing after it: plays on without them, "
-        . "and looks again every 30 min. Always Play Here, never Find Match.")
+    g.Add("Text", "x832 y290 w410 h64 c" TINT.help,
+        "Invites everybody in your own server, starts once all are there. "
+        . "Give the guests your Server ID (sent to Discord).`n"
+        . "Somebody gone: waits again, then plays on without them. Find Match: the box of the Activity tab.")
 
-    SectionTitle(g, "x832 y414 w410 h20", "Guest")
-    g.Add("Text", "x832 y444 w200 h20", "Host's Server ID:")
-    id := g.Add("Edit", "x1040 y441 w110 h22 Uppercase Limit11 Center Background" COLOR_INPUT)
+    SectionTitle(g, "x832 y370 w410 h20", "Guest")
+    g.Add("Text", "x832 y400 w200 h20", "Host's Server ID:")
+    id := g.Add("Edit", "x1040 y397 w110 h22 Uppercase Limit11 Center Background" COLOR_INPUT)
     AddSync(() => id.Value := AppConfig.PartyServerId)
     id.OnEvent("Change", (c, *) => (AppConfig.PartyServerId := PartyIdOf(c.Value), QueueSave()))
-    g.Add("Text", "x832 y472 w410 h112 c9AA5CE",
-        "Joins the host's server, waits for the invite, then plays what the host starts. The activity of the Main tab "
-        . "is not used; your units, team and options are.`n"
-        . "The invite is accepted by the macro, only once it is in the host's server.`n"
-        . "Infinites are left at the wave of your own Infinites option.")
+    g.Add("Text", "x832 y428 w410 h50 c" TINT.help,
+        "Joins the host and plays what they start, with your units and options.`n"
+        . "Infinites: left at your own wave.")
 }
 
 PartyRoleChosen(role) {
@@ -508,8 +506,29 @@ PartyNeedsLobby() => PartyHost() && !PartyOff() && (!partyNow || partyShort || P
 PartyOff() => A_TickCount < partyOffUntil
 PartyDue() => partySkipped && A_TickCount - partyAt >= PARTY_AGAIN_EVERY
 
+; Host, Find Match: that many starts in a row without a match = Play Here once (the game may refuse a
+; party in the queue: not seen yet)
+global PARTY_FIND_TRIES := 3
+global partyFinds := 0
+PartyFindFails() {
+    global partyFinds
+    if (!PartyHost() || partyNow < 2 || ++partyFinds <= PARTY_FIND_TRIES)
+        return false
+    partyFinds := 0
+    AddToLog("Party: Find Match gave no match " PARTY_FIND_TRIES " times, Play Here this time")
+    return true
+}
+
 ; The end of a match (Match.ahk): no Replay then
 PartyBackToLobby() {
+    global partyShort
+    ; started with Find Match: again from the lobby, the whole party together. Its button of the end
+    ; screen could take the host alone
+    if (PartyHost() && !PartyOff() && partyNow >= 2 && lastStartSolo != "" && !lastStartSolo) {
+        partyShort := true
+        AddToLog("Party: Find Match, back to the lobby to start again together")
+        return true
+    }
     if !PartyNeedsLobby()
         return false
     AddToLog("Party: back to the lobby " (partyShort ? "to wait for who is missing" : "to look for the others"))
@@ -593,7 +612,8 @@ PartyMissed(n, want) {
     global partyNow, partyShort, partyMiss, partyOffUntil
     if (++partyMiss < PARTY_MISS_MAX)
         return partyShort := true
-    RemoteNotify("👥 Party", "The party did not follow " partyMiss " times in a row (" n " of " want " players): playing on without the others for " PARTY_AGAIN_EVERY // 60000 " min.", true)
+    RemoteNotify("👥 Party", "The party did not follow " partyMiss " times in a row (" n " of " want " players): playing on without the others for " PARTY_AGAIN_EVERY // 60000 " min."
+        . (lastStartSolo != "" && !lastStartSolo ? " Started with Find Match: untick it in the Activity tab to stay together." : ""), true)
     partyNow := 0, partyShort := false, partyMiss := 0, partyOffUntil := A_TickCount + PARTY_AGAIN_EVERY
     return false
 }
@@ -601,7 +621,7 @@ PartyMissed(n, want) {
 ; At the vote of a match, the box says "1/2": host: somebody is missing, back to the lobby
 ; (a Survival or a dungeon already paid for is played first). Guest: alone, the host is gone.
 PartyAtVote() {
-    global partyMiss
+    global partyMiss, partyFinds := 0
     want := PartyGuest() ? 2 : PartyHost() && !PartyOff() ? Min(partyNow, 4) : 0          ; (the box is read up to 4)
     if (want < 2)
         return
@@ -633,7 +653,7 @@ PartyAtVote() {
 ; ==============================================================================
 ; In a lobby: in the host's server, until a match starts
 GuestWait() {
-    global currentActivity, playingMain, stadiumJoins, guestJoined
+    global currentActivity, playingMain, stadiumJoins, guestJoined, guestQueued := false
     ForgetActivity()
     currentActivity := "Party", playingMain := false, stadiumJoins := false
     start := A_TickCount, nextServer := 0, nextLog := start + 300000, stadiumAt := 0, dead := 0, nextKey := start + GUEST_SERVER_EVERY, there := false
@@ -643,6 +663,8 @@ GuestWait() {
             AddToLog("Party: a match is starting")
             return
         }
+        if (!guestQueued && Seen(MatchmakingQueue))
+            guestQueued := true, AddToLog("Party: in the queue with the host (Find Match)")
         if GuestAccept()                             ; before the windows closed below
             continue
         CheckScheduledTasks(), CloseGameWindows(), CloseHolidayCalendar(), PassClickToContinue(), FindWeeklyPopUp()
@@ -871,6 +893,42 @@ PlayerPictureEdge(x1, y1) {
     return false
 }
 
+; "Waiting for Players: 0/N" of the end screen: 1 = nobody else in this server, 2 = two or more, 0 = not
+; read (damage texts pass over it). Its end only, always at the same place: a digit, "/", then the last
+; digit, a "1" being narrower (19 px with the "/", 25 for the others; 20 pictures with "0/2", "0/1" made up).
+EndPlayers() {
+    cols := 88, rows := 15, colors := GridColors(476, 160, cols, rows), on := [], signs := [], sign := 0
+    loop cols {
+        x := A_Index, n := 0, low := 0
+        loop rows {
+            c := colors[(A_Index - 1) * cols + x], g := (c >> 8) & 0xFF
+            if (((c >> 16) & 0xFF) >= 200 && g >= 130 && g <= 225 && (c & 0xFF) <= 90)
+                n++, low += A_Index >= 9
+        }
+        on.Push([n, low])
+        if !n
+            sign := 0
+        else if !sign
+            signs.Push(sign := [x, x])
+        else
+            sign[2] := x
+    }
+    for i, s in signs {
+        if (i = signs.Length || s[2] - s[1] < 4 || s[2] - s[1] > 13 || s[2] > 45)            ; the digit before "/"
+            continue
+        from := signs[i + 1][1], to := signs[i + 1][2], j := i + 1
+        while (j < signs.Length && signs[j + 1][1] - to <= 3)
+            to := signs[++j][2]
+        ; the "/": its first columns only at the bottom; nothing after the last digit
+        if (from - s[2] > 5 || on[from][1] != on[from][2] || on[from + 1][1] != on[from + 1][2] || (j < signs.Length ? signs[j + 1][1] : cols + 1) - to < 7)
+            continue
+        wide := to - from + 1
+        if (wide >= 15 && wide <= 28)
+            return wide <= 21 ? 1 : 2
+    }
+    return 0
+}
+
 ; End screen of the host (user 27/12/2026: "check at the end of the match if somebody left"): seen before
 ; Next Floor / Replay, not only at the next vote. True: back to the lobby, to wait for them there
 PartyGoneAtEnd() {
@@ -880,7 +938,7 @@ PartyGoneAtEnd() {
     if (shots < 3)                                       ; the number of players on Replay: its look is not known yet
         shots++, SaveDebugCapture("PartyEnd", , true)
     loop 3 {
-        if !PartyAloneSeen()
+        if (EndPlayers() != 1 && !PartyAloneSeen())
             return false
         Sleep(250)
     }
@@ -998,10 +1056,22 @@ GuestLeaveWave() => (InStadiumMatch() || lastMapKey = "HauntedAcademySummer" || 
 ; In a match of the Stadium, whoever started it
 PlaysStadium() => IsStadiumMode(CurrentMode()) || (PartyGuest() && InStadiumMatch())
 
+; Find Match: other players are here too, and the host goes back to its lobby at the end. Replay would
+; start again with them, without the host. Known by the queue seen, else by more players than the
+; party (Players of the Party tab) on a stage whose Find Match box is ticked
+GuestWithStrangers() => guestQueued || (votePlayersMost > AppConfig.PartyPlayers && !InStadiumMatch()
+    && PlayMatchmaking(lastMapKey = "HauntedAcademySummer" ? "Summer Event" : AppConfig.Mode))
+
 ; The end screen of a guest: the host's click restarts the match; else its own one is needed (a
 ; vote). Never the Survival's "Replay (n/56 keys)": it takes a key of the guest.
+global guestQueued := false               ; guest: this match came from the queue of Find Match
 GuestPlayAgain() {
-    start := A_TickCount, nextSlow := 0, gone := 0, voted := false, loading := false
+    if GuestWithStrangers() {
+        AddToLog("Party: match of Find Match, back to the lobby to join the host again")
+        ClickLobbyButton()
+        throw MatchOver("lobby")
+    }
+    start := A_TickCount, nextSlow := 0, gone := 0, alone := 0, voted := false, loading := false
     AddToLog("Party: waiting for the host at the end screen")
     loop {
         if (loading := IsLoadingScreen()) || IsVoteStartVisible()
@@ -1013,7 +1083,15 @@ GuestPlayAgain() {
             gone := (!LobbyButtonVisible() && IsPlayerLoaded()) ? gone + 1 : 0
             if (gone >= 4)
                 break
-            if (!voted && A_TickCount - start >= GUEST_VOTE_AFTER) {
+            ; "0/1": the host has left (user 29/12/2026: its Roblox had closed, 2 min here for nothing)
+            if (players := EndPlayers())
+                alone := players > 1 ? 0 : alone || A_TickCount
+            if (alone && A_TickCount - alone >= GUEST_ALONE_WAIT) {
+                AddToLog("Party: nobody else here any more (0/1 players), back to the lobby to join the host again")
+                ClickLobbyButton()
+                throw MatchOver("lobby")
+            }
+            if (!voted && !alone && A_TickCount - start >= GUEST_VOTE_AFTER) {
                 voted := true
                 if (!SurvivalReplaySeen() && Seen(NextFloorText RetryText ReplayText ReplayText2, R_LOBBY_BUTTON, &x, &y))
                     ClickFound(x, y), AddToLog("Party: Replay / Next Floor")

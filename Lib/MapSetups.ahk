@@ -36,6 +36,10 @@ global CAMERA_MODES       := ["No camera turn", "Color in a zone", "Minimap arro
 global CAMERA_MODE_KEYS   := ["none", "color", "arrow"]
 global customSetupList := 0         ; map key -> setup saved in the preset (loaded on first use, reset by LoadPreset)
 
+; Always their default setup, a changed one in a preset too: not in the Maps tab. Heaven's Stadium:
+; the player hardly moves there, a step onto the star is all (user 29/12/2026: "tu bloques")
+global LOCKED_SETUPS := Map("HeavensStadium", 1)
+
 ; Keys of the maps of the Maps tab, in MAP_INTROS order. Mirrored maps
 ; (MIRRORED_MAPS, e.g. Haunted Academy (Summer)) are not listed: they always use
 ; their base map's setup with the keys swapped, nothing to set for them.
@@ -44,14 +48,48 @@ MapKeys() {
     for intro in MAP_INTROS {
         if (intro.key = "MistyVillage")       ; one setup per Misty stage (SetupKeyFor, Match.ahk)
             keys.Push(MISTY_SETUP_KEYS*)
-        else if !MIRRORED_MAPS.Has(intro.key)
+        else if (!MIRRORED_MAPS.Has(intro.key) && !LOCKED_SETUPS.Has(intro.key))
             keys.Push(intro.key)
+        if (intro.key = "SkyIsland")          ; one setup more for 1 or 2 open paths; 3 = "SkyIsland" itself (MapPaths.ahk)
+            for skyKey in SKY_SORTS
+                if (skyKey != SKY_ALL_PATHS)
+                    keys.Push(skyKey)
     }
     return keys
 }
 
+; Lines of the Maps tab, sorted by name: { key, name, words, sorts }. sorts: the setups of a map that
+; has several ({ key, name }), words: their names, found by the search too
+MapLines() {
+    byName := Map(), lines := []
+    for key in MapKeys() {
+        if SKY_SORTS.Has(key)
+            continue
+        misty := false
+        for one in MISTY_SETUP_KEYS
+            misty := misty || one = key
+        name := misty ? "Misty Village" : MapDisplayName(key)
+        if !byName.Has(name)
+            byName[name] := { key: key, name: name, words: "", sorts: [] }
+        line := byName[name]
+        if misty
+            AddSort(line, key, key = "MistyTower" ? "Misty Tower" : LTrim(StrReplace(MapDisplayName(key), name)))
+        else if (key = "SkyIsland") {
+            AddSort(line, key, SKY_PATHS_TEXT[SKY_ALL_PATHS])
+            for skyKey in ["SkyIslandGreenBlue", "SkyIslandGreenRed", "SkyIslandBlueRed", "SkyIslandGreen", "SkyIslandBlue", "SkyIslandRed"]
+                AddSort(line, skyKey, SKY_PATHS_TEXT[skyKey])
+        }
+    }
+    for , line in byName                 ; a Map gives its keys sorted
+        lines.Push(line)
+    return lines
+    AddSort(line, key, name) => (line.sorts.Push({ key: key, name: name }), line.words .= "|" name)
+}
+
 ; "AntKingdom" -> "Ant Kingdom"
 MapDisplayName(key) {
+    if SKY_SORTS.Has(key)
+        return SKY_SORTS[key]
     return RegExReplace(key, "(?<=[a-z])(?=[A-Z])", " ")
 }
 
@@ -70,6 +108,8 @@ MapSetup(key) {
         setup := (base := MapSetup(MIRRORED_MAPS[key])) ? MirroredSetup(base) : 0
     else if setups.Has(key)
         setup := setups[key]
+    else if (key = SKY_ALL_PATHS)
+        setup := MapSetup("SkyIsland")
     else
         setup := SPAWN_SETUPS.Has(key) ? SPAWN_SETUPS[key] : 0
     if (!setup || (!IsObject(setup.camera) && setup.keys.Length = 0))
@@ -286,8 +326,7 @@ TestSpawnSetup(key) {
         Popup("Roblox window not found.", "BeepBoop Macro", 0x30)
         return
     }
-    if (Popup("Test the spawn setup of " MapDisplayName(key) " now?`n`nBe in the match, at the spawn, "
-             . "before the vote. The macro looks down, then turns the camera and walks.",
+    if (Popup("Test the spawn setup of " MapDisplayName(key) " now?`n`nBe in the match, at the spawn, before the vote.",
              "BeepBoop Macro - Maps", 0x21) != "OK")
         return
     if !SafeWinActivate(hwnd) {     ; closed while the question was open

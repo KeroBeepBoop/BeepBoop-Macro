@@ -52,13 +52,13 @@ RobloxSessions() {
 }
 
 ; Every Roblox of the PC, of all accounts: process number -> session
-RobloxProcesses() {
+RobloxProcesses(program := "RobloxPlayerBeta.exe") {
     found := Map(), list := 0, count := 0
     if !DllCall("Wtsapi32\WTSEnumerateProcessesW", "Ptr", 0, "UInt", 0, "UInt", 1, "Ptr*", &list, "UInt*", &count)
         return found
     loop count {
         at := list + (A_Index - 1) * 24, name := NumGet(at, 8, "Ptr")          ; WTS_PROCESS_INFO: session, process, name, account
-        if (name && StrGet(name, "UTF-16") = "RobloxPlayerBeta.exe")
+        if (name && StrGet(name, "UTF-16") = program)
             found[NumGet(at, 4, "UInt")] := NumGet(at, 0, "UInt")
     }
     DllCall("Wtsapi32\WTSFreeMemory", "Ptr", list)

@@ -88,7 +88,7 @@ InitRemote() {
     LoadRemoteSettings()
     WriteWatchdogState(Map("Pid", ProcessExist(), "Exit", 0, "Running", 0, "Paused", 0, "Session", WindowsSession(),
         "Beat", A_NowUTC, "Script", A_ScriptFullPath, "Ahk", A_AhkPath, "Enabled", remote.watchdog ? 1 : 0,
-        "Orders", 1, "Note", ""))                            ; for the Accounts window (AccountInside.ahk)
+        "Orders", 1, "Note", "", "Theme", TINT_NAME))                            ; for the Accounts window (AccountInside.ahk)
     OnError(OnMacroError)
     ; No "Pause Script" in the tray menu (21/12/2026): a pause stops the timers,
     ; so the heartbeat too, and the watchdog was not told (TogglePause tells it):
@@ -694,7 +694,7 @@ RejoinGame() {
         AddToLog("Roblox not launched: " err.Message)
         return false
     }
-    if !WaitUntil(RobloxHwnd, 45000, 1000)
+    if !RobloxComes()
         return false
     Sleep(2000)
     if RobloxHwnd()
@@ -755,6 +755,8 @@ RemoteHeartbeat() {
     if (accountName != "")                                   ; Accounts window (AccountInside.ahk)
         WriteWatchdogState(Map("Text", AccountText(), "Note", AccountNoteText()))
     try KeepFpsLimit()                                       ; Roblox closed since: its FPS (FpsLimit.ahk)
+    if !RobloxHwnd()
+        try FinishRobloxUpdate()                             ; opened by hand, its update got stuck (RobloxSetup.ahk)
     CheckStuck()
 }
 

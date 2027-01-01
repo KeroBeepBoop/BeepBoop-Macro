@@ -200,10 +200,10 @@ AccountFirstSteps() {
     if shown
         return
     shown := true, ready := RobloxInstalled()
-    steps := ready ? [] : [["Install Roblox", "Button below: it does it all, in a few minutes. Its progress is in the log of the macro."]]
-    steps.Push(["Sign in to Roblox", "With the account that plays here. Open the game and wait for the lobby."],
-               ["Check the settings", "They are a copy of your other macro: preset, units, keys. The in-game team is to choose again."],
-               ["Press Start", "Next time, Start in the Accounts window does it all: Roblox, the lobby, the macro."])
+    steps := ready ? [] : [["Install Roblox", "Button below. A few minutes, see the log."]]
+    steps.Push(["Sign in to Roblox", "With the account that plays here. Then wait for the lobby."],
+               ["Check the settings", "Copied from your other macro. Choose the in-game team again."],
+               ["Press Start", "Next time, Start in the Accounts window does it all."])
     PopupGuide("BeepBoop Macro - New account", "The desktop of " accountName ", with its own copy of the macro. To do once:",
         steps, 0, [ready ? ["Open the Game", (*) => OpenGameHere()] : ["Install Roblox", (*) => SetTimer(InstallFromGuide, -10)]])
     try IniWrite(1, ACCOUNT_INI, "Account", "Ready")

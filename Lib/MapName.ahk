@@ -28,6 +28,8 @@ InkYellow(c) => (Min(c >> 16 & 255, c >> 8 & 255) - (c & 255)) * 1.6       ; por
 ; Text of that colour in that area, times bigger. "" = none, or no text reader in this Windows
 ReadInk(area, ink, times) {
     w := area[3] - area[1] + 1, h := area[4] - area[2] + 1, text := ""
+    if (w < 1 || h < 1)                              ; outside the picture
+        return ""
     colors := GridColors(area[1], area[2], w, h, 1, 0, 0, !lookOnPicture)
     info := Buffer(40, 0)
     NumPut("UInt", 40, "Int", w * times, "Int", -h * times, "UShort", 1, "UShort", 32, info)
@@ -122,7 +124,8 @@ MapSecondLook(mapKey) {
     if (SetupKeyFor(key) != SetupKeyFor(mapKey) && MapSetup(SetupKeyFor(key))) {
         TPtoSpawn()
         Sleep(200)
-        RunSpawnSetup(SetupKeyFor(key))
+        MapPathsLook(key)
+        RunSpawnSetup(MapSortKey(SetupKeyFor(key)))
     }
     return key
 }

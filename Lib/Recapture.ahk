@@ -192,6 +192,7 @@ RecapturePattern(name, mode) {
         NoteZone(name, [x1, y1, x2, y2])
     AddToLog("Picture '" name "' " (adding ? "variant added" : "replaced") ", reloading.")
     Sleep(300)
+    EnvSet("BEEPBOOP_TAB", "System")
     Reload()
 }
 
@@ -470,14 +471,14 @@ ShowRobustFinds() {
     g := p.g, w := 600, x := POP_PAD, fw := w - 2 * POP_PAD
     y := POP_BAR_H + 16
     y := PopupBottom(PopupText(p, x, y, fw,
-        "Pictures found only with Robust detection (moved gray threshold / more tolerance). Check the "
-        . "new picture (taken on screen when it was found), then add it as a variant (safe) or replace the old one.",
+        "Pictures found only with Robust detection. Check the new one, "
+        . "then add it as a variant (safe) or replace the old one.",
         POP_HELP)) + 12
     ; column titles drawn here (21/12/2026, user: the Windows list header stayed
     ; dark text on gray, unreadable); the list itself has no header (-Hdr)
     cols := [["Picture", 115], ["Found with", 130], ["Times", 50], ["Last seen", 90], ["New picture", 0]]
     cx := x
-    SetFont(g, "s9 Bold cA9B1D6")
+    SetFont(g, "s9 Bold c" TINT.help)
     for i, c in cols {
         cw := c[2] ? c[2] : x + fw - cx                  ; the last one: the rest
         g.Add("Text", Format("x{} y{} w{} h24 +0x200 +0x80 Background{}", cx, y, cw - (i < cols.Length ? 1 : 0), POP_BTN_BG), "  " c[1])
@@ -499,12 +500,13 @@ ShowRobustFinds() {
     y += previewH + POP_PAD
 
     values := Map()
-    try {
-        for entry in PatternEntries(FileRead(PATTERN_FILE, "UTF-8"))
-            values[entry.name] := entry.value
-    }
 
     Fill() {
+        values.Clear()                               ; changed by Apply too
+        try {
+            for entry in PatternEntries(FileRead(PATTERN_FILE, "UTF-8"))
+                values[entry.name] := entry.value
+        }
         lv.Delete()
         for name, f in RobustFinds()
             lv.Add(, name, f.info, f.count, f.last, f.text = "" ? "none (Recapture by hand)" : "ready")
@@ -533,8 +535,32 @@ ShowRobustFinds() {
         return names
     }
     Apply(mode, *) {
-        if ApplyRobustFinds(Selected(), mode)
-            PopupClose(p)             ; (the macro reloads)
+        if (ApplyRobustFinds(Selected(), mode) && !p.closed)
+            Fill()
+    }
+    ; New pictures: read when the macro opens. Once, at the end (user 29/12/2026: after each one before)
+    Leave(*) {
+        PopupClose(p)
+        if !robustApplied
+            return
+        if isRunning
+            return AddToLog("New pictures: used after the next Stop.")
+        AddToLog("New pictures: the macro opens again to use them.")
+        if ui.mapsFlush
+            try ui.mapsFlush.Call()
+        Sleep(300)
+        EnvSet("BEEPBOOP_TAB", "System")
+        Reload()
+    }
+    ForgetAll(*) {
+        if !(n := RobustFinds().Count)
+            return
+        if (Popup("Forget all of them (" n ")?`n`nThe pictures already added stay.", "BeepBoop Macro - Robust Finds", 0x24) != "Yes")
+            return
+        RobustFinds().Clear()
+        SaveRobustFinds()
+        if !p.closed
+            Fill()
     }
     Forget(*) {
         names := Selected()
@@ -550,7 +576,8 @@ ShowRobustFinds() {
     PopupTitleBar(p, w)
     PopupFooter(p, y, w)
     PopupFooterButtons(p, y, w, [["Add as Variant", true, Apply.Bind("add")], ["Replace", false, Apply.Bind("replace")],
-                                 ["Forget", false, Forget], ["Close", false, (*) => PopupClose(p)]])
+                                 ["Forget", false, Forget], ["Forget All", false, ForgetAll], ["Close", false, Leave]])
+    p.onEscape := Leave                              ; the X too
     Fill()
     PopupShow(p, w, y + POP_FOOT_H)
 }
@@ -569,10 +596,12 @@ SetBitsPicture(ctrl, value, maxW, maxH) {
 }
 
 ; Writes the new pictures of these Robust Finds into imageForCS.ahk (mode "add":
-; as a variant, "replace": instead of the old picture), then reloads.
+; as a variant, "replace": instead of the old picture). true: the list changed. The macro opens
+; again when the Robust Finds window closes (robustApplied).
+global robustApplied := false
 ApplyRobustFinds(names, mode) {
     if isRunning {
-        Popup("Stop the macro first (the macro reloads after saving).", "BeepBoop Macro", 0x30)
+        Popup("Stop the macro first.", "BeepBoop Macro", 0x30)
         return false
     }
     finds := RobustFinds()
@@ -591,7 +620,7 @@ ApplyRobustFinds(names, mode) {
     question := (mode = "add")
         ? "Add the new picture as a variant (the old one is kept) for:"
         : "REPLACE the old picture (it is removed) by the new one for:"
-    if (Popup(question list "`n`nWrite it into imageForCS.ahk and reload the macro?",
+    if (Popup(question list "`n`nThe macro opens again once, when you close Robust Finds.",
                "BeepBoop Macro - Robust Finds", 0x24) != "Yes")
         return false
 
@@ -622,8 +651,7 @@ ApplyRobustFinds(names, mode) {
     }
     KeepOriginal()
     WriteText(PATTERN_FILE, text)
-    AddToLog(changed " picture(s) " (mode = "add" ? "got a new variant" : "replaced") " from Robust Finds, reloading.")
-    Sleep(300)
-    Reload()
+    AddToLog(changed " picture(s) " (mode = "add" ? "got a new variant" : "replaced") " from Robust Finds.")
+    global robustApplied := true
     return true
 }

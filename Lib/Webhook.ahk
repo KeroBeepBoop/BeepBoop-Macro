@@ -286,8 +286,9 @@ MessagePicture(screenshot) {
 ; Screenshot of the macro window (Roblox is visible through it) as a PNG file.
 ; Without the macro window: Roblox only. Returns "" on failure.
 CaptureScreenshotPng() {
+    macro := 0
     if SafeWinGetPos(&x, &y, &w, &h, ui.win) {
-        ; macro window (Roblox seen through it)
+        macro := ui.win.Hwnd                   ; macro window (Roblox seen through it)
     } else if ((hwnd := RobloxHwnd()) && SafeWinGetClientPos(&x, &y, &w, &h, hwnd)) {
         ; Roblox only
     } else {
@@ -295,7 +296,7 @@ CaptureScreenshotPng() {
         return ""
     }
     raised := RaiseGuiForCapture()
-    path := CaptureRectPng(x, y, w, h, WEBHOOK_SCREENSHOT) ? WEBHOOK_SCREENSHOT : ""
+    path := CaptureRectPng(x, y, w, h, WEBHOOK_SCREENSHOT, , macro) ? WEBHOOK_SCREENSHOT : ""
     if (path = "")
         AddToLog("Webhook screenshot failed (GDI+).")
     if raised
@@ -309,10 +310,16 @@ RaiseGuiForCapture() {
     if !WinThere(ui.win)
         return false
     try {
-        if ((rHwnd := RobloxHwnd()) && (SafeWinGetExStyle(rHwnd) & 0x8))
-            SetZOrder(rHwnd, -2)         ; HWND_NOTOPMOST
-        SetZOrder(ui.win.Hwnd, -1)       ; HWND_TOPMOST
-        Sleep(150)                       ; let the screen redraw
+        rHwnd := RobloxHwnd()
+        loop 3 {
+            if (rHwnd && (SafeWinGetExStyle(rHwnd) & 0x8))
+                SetZOrder(rHwnd, -2)     ; HWND_NOTOPMOST
+            SetZOrder(ui.win.Hwnd, -1)   ; HWND_TOPMOST
+            Sleep(150)                   ; let the screen redraw
+            if (!rHwnd || !RobloxIsAbove(ui.win.Hwnd, rHwnd))
+                break
+            AddToLogQuiet("Picture: Roblox came back over the macro, try " A_Index)
+        }
         return true
     }
     return false

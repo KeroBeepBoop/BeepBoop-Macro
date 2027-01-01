@@ -59,7 +59,10 @@ global CODE_ACTIVITIES := ["Dungeon",
     "Storm Hideout Act1", "Storm Hideout Act2", "Storm Hideout Act3", "Storm Hideout Act4", "Storm Hideout Act5",
     "Future City",
     "Nightmare Train",
-    "Sand Village"]
+    "Sand Village",
+    ; 29/12/2026: more portals
+    "Noble Portal", "Eclipse Portal", "Puppet Portal", "Demon Leader's Portal",
+    "Explosion Mage's Portal", "Restriction Portal", "Divine Treasure Portal", "Sky Portal"]
 global CODE_ROLES      := ["Other", "Farm", "Rukia", "Megumi", "Hill", "Fat", "Auto", "Enel", "Buffer", "Megumin", "Misty", "Vego", "Carrot", "Magician", "Griffin", "Chrollo"]      ; full: 16 at most (c.Pick(…, 16)), one more needs another CODE_SEED
 global CODE_STEAL      := ["None", "1", "2", "3", "4", "5", "6"]
 global CODE_TARGETS    := ["First", "Flying", "Strongest", "Closest", "Last", "Farthest", "Weakest", "Shields", "Spitters", "Bombers", "Wall Breakers"]
@@ -258,6 +261,19 @@ PresetCodeWalk(c, cfg) {
             cfg.StadiumBuyUpgrades := !c.Flag(!cfg.StadiumBuyUpgrades, 7)
             break
         }
+    if PORTALS.Has(cfg.Mode) {                   ; the same: 0 (an older code) = the Infinite that gives it
+        cfg.PortalUsual := !c.Flag(!cfg.PortalUsual, 7)
+        if !cfg.PortalUsual
+            cfg.PortalNoneMap := c.Pick(cfg.PortalNoneMap, CODE_ACTIVITIES, 128)
+    }
+    if (cfg.Mode = "Sky Portal") {               ; the tiers left out, 0 = none
+        out := 0
+        for i, tier in SKY_TIERS
+            out += cfg.SkyTiers["T" tier] ? 0 : 1 << (i - 1)
+        out := c.Num(out, 1024)
+        for i, tier in SKY_TIERS
+            cfg.SkyTiers["T" tier] := !(out >> (i - 1) & 1)
+    }
 }
 
 ; A SPA curse (%), the usual ones shorter
@@ -389,9 +405,10 @@ CodeSettings(from) {
     for name in ["Mode", "AutoAbility", "DoQuests", "DoChallenges", "PriorityUpgrade", "UpgradeEqually", "FarmsApart",
                  "MegumiForm", "MegumiAdapt1", "MegumiAdapt2", "MegumiAdapt3", "ChrolloSlot", "BuffCurse", "BuffCurse2", "ReplayDungeon", "BuyKeys",
                  "StopAt2HP", "StopAt2HPMap", "NoKeysMap", "SurvivalHostKeys", "SurvivalNoKeys", "SurvivalSearchSec",
-                 "SurvivalWaitFull", "SurvivalBoosts", "SurvivalBuyCandy", "StadiumUnitsAt", "StadiumTimeStop", "StadiumBuyUpgrades", "InfiniteLeave", "InfiniteLeaveWave"]
+                 "SurvivalWaitFull", "SurvivalBoosts", "SurvivalBuyCandy", "StadiumUnitsAt", "StadiumTimeStop", "StadiumBuyUpgrades", "InfiniteLeave", "InfiniteLeaveWave",
+                 "PortalUsual", "PortalNoneMap"]
         cfg.%name% := from.%name%
-    for name in ["UpgradeOrder", "CardPriority", "DungeonScores", "ShopBuy", "ShrineScores", "Matchmaking", "Replay"]
+    for name in ["UpgradeOrder", "CardPriority", "DungeonScores", "ShopBuy", "ShrineScores", "Matchmaking", "Replay", "SkyTiers"]
         cfg.%name% := from.%name%.Clone()
     cfg.Units := []
     for u in from.Units
@@ -482,9 +499,8 @@ CopyPresetCode(*) {
     A_Clipboard := code
     AddToLog("Code of " PresetLabel() " copied: " code)
     maps := FileExist(PresetPath()) && MapSectionCount(ReadIniSections(PresetPath()))
-    Popup(code "`n`nCopied: paste it in Discord. It holds the activity (" AppConfig.Mode "), the unit slots, the upgrades and the "
-        . "options of this activity.`n`nTell which unit goes in each slot: the code only knows the slots."
-        . (maps ? "`n`nNot in the code: the map setups (Maps tab). Use Export for them." : ""), title, 0x40)
+    Popup(code "`n`nCopied: paste it in Discord.`nHolds: " AppConfig.Mode ", unit slots, upgrades.`n`nTell which unit goes in each slot."
+        . (maps ? "`nMap setups are not in it: use Export." : ""), title, 0x40)
 }
 
 PastePresetCode(*) {
@@ -514,8 +530,8 @@ PastePresetCode(*) {
         return
     AddPresetFromCode(cfg, name)
     AddToLog('Preset "' name '" added from the code ' code " (" cfg.Mode ").")
-    Popup('Preset "' name '" added: ' cfg.Mode ".`n`nPut the units in the same slots as the player who gave you the code. "
-        . "Discord, keybinds and map setups come from your preset shown before.", title, 0x40)
+    Popup('Preset "' name '" added: ' cfg.Mode ".`n`nPut your units in the same slots as the player who gave it.`n"
+        . "Discord, keybinds and map setups stay yours.", title, 0x40)
 }
 
 ; New preset: a copy of the one shown, with the settings of a code

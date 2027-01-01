@@ -16,7 +16,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Off        ; only one all the same: OnlyThisMacro(), below
 
-global MACRO_VERSION := "v2.8a" ; shown in the title bar of the macro
+global MACRO_VERSION := "v2.8b" ; shown in the title bar of the macro
 
 SendMode("Event")
 SetWorkingDir(A_ScriptDir)
@@ -32,6 +32,7 @@ CoordMode("Pixel", "Client")
 ; --- Settings & UI ---
 #Include %A_ScriptDir%\Lib\Settings.ahk
 #Include %A_ScriptDir%\Lib\Look.ahk           ; colors, font, logo
+#Include %A_ScriptDir%\Lib\Theme.ahk         ; look of the window: buttons, check boxes, tabs, dark lists
 #Include %A_ScriptDir%\Lib\Gui.ahk
 #Include %A_ScriptDir%\Lib\Popup.ahk          ; the macro's own dark pop-ups (instead of MsgBox / InputBox)
 #Include %A_ScriptDir%\Lib\PresetCode.ahk     ; a preset as a very short code
@@ -52,7 +53,9 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\RobloxSetup.ahk   ; Roblox installed in the desktop of an account
 #Include %A_ScriptDir%\Lib\Tasks.ahk
 #Include %A_ScriptDir%\Lib\Navigation.ahk
+#Include %A_ScriptDir%\Lib\SkyPortal.ahk     ; the tiers of the Sky Portals
 #Include %A_ScriptDir%\Lib\Match.ahk
+#Include %A_ScriptDir%\Lib\MapPaths.ahk      ; Sky Island: which of its paths are open
 #Include %A_ScriptDir%\Lib\MapName.ahk       ; the name of the map read as text, and looked at again in the match
 #Include %A_ScriptDir%\Lib\VoteCount.ahk     ; players in the match, read in the Vote start box
 #Include %A_ScriptDir%\Lib\Party.ahk         ; several players in the same matches: host, guest

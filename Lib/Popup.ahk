@@ -34,17 +34,23 @@ global POP_TEXT_MAX    := 440         ; wider text wraps
 global POP_TEXT_MIN    := 200
 global POP_SCROLL_H    := 380         ; taller text: in a box with a scroll bar
 global POP_FIELD_H     := 28
-global POP_FOOT_BG     := "0x121419"  ; the macro's bottom bar
-global POP_LINE        := "0x2C3140"  ; borders, line above the buttons
-global POP_BORDER_REF  := 0x40312C    ; POP_LINE as a COLORREF (0xBBGGRR), Windows 11 border
 global POP_TEXT        := "E6E8EE"
-global POP_HELP        := "9AA5CE"    ; gray help text, as in the tabs
-global POP_BTN_BG      := "0x2A2E3A", POP_BTN_HOVER  := "0x3A4052", POP_BTN_TEXT  := "E6E8EE"
-global POP_MAIN_BG     := "0x7AA2F7", POP_MAIN_HOVER := "0x9DBAFB", POP_MAIN_TEXT := "11131A"
+global POP_BTN_TEXT    := "E6E8EE"
 global POP_CLOSE_HOVER := "0xD32F2F"  ; X of the title bar, as the macro window's
-; MsgBox icon value -> [glyph of Segoe Fluent Icons / MDL2 Assets, color, letter if no icon font]
-global POP_ICONS := Map(0x10, ["EA39", "F7768E", "×"], 0x20, ["E9CE", "7AA2F7", "?"],
-                        0x30, ["E7BA", "E0AF68", "!"], 0x40, ["E946", "7AA2F7", "i"])
+PopupColors()
+
+; Those of the theme: at the start, and when it changes (ChangeTheme, Gui.ahk)
+PopupColors() {
+    global POP_FOOT_BG    := "0x" TINT.foot          ; the macro's bottom bar
+    global POP_LINE       := "0x" TINT.edge          ; borders, line above the buttons
+    global POP_BORDER_REF := ColorRef(TINT.edge)     ; POP_LINE as a COLORREF (0xBBGGRR), Windows 11 border
+    global POP_HELP       := TINT.help               ; gray help text, as in the tabs
+    global POP_BTN_BG     := "0x" TINT.field, POP_BTN_HOVER  := "0x" TINT.line
+    global POP_MAIN_BG    := "0x" TINT.accent, POP_MAIN_HOVER := "0x" TINT.accentHover, POP_MAIN_TEXT := TINT.onAccent
+    ; MsgBox icon value -> [glyph of Segoe Fluent Icons / MDL2 Assets, color, letter if no icon font]
+    global POP_ICONS := Map(0x10, ["EA39", "F7768E", "×"], 0x20, ["E9CE", TINT.accent, "?"],
+                            0x30, ["E7BA", "E0AF68", "!"], 0x40, ["E946", TINT.accent, "i"])
+}
 global POP_BUTTON_SETS := [["OK"], ["OK", "Cancel"], ["Abort", "Retry", "Ignore"], ["Yes", "No", "Cancel"],
                            ["Yes", "No"], ["Retry", "Cancel"], ["Cancel", "Try Again", "Continue"]]
 
@@ -275,7 +281,7 @@ PopupOwner(hwnd := 0) {
 ; Title bar w wide: logo (drag), title (drag), X (= Esc). minimize: "-" too
 PopupTitleBar(p, w, minimize := false) {
     g := p.g, x := 0
-    if (ui.logoColor != "" && (hBmp := LogoBitmap(LogoFile("png"), LOGO_AREA[1], POP_BAR_H, LOGO_SIZE, COLOR_BAR))) {
+    if (hBmp := LogoBitmap(LogoFile("png"), LOGO_AREA[1], POP_BAR_H, LOGO_SIZE, COLOR_BAR)) {
         logo := g.Add("Picture", "x0 y0 w" LOGO_AREA[1] " h" POP_BAR_H, "HBITMAP:" hBmp)
         logo.OnEvent("Click", (*) => PopupDrag(p))
         x := LOGO_AREA[1]
@@ -290,7 +296,7 @@ PopupTitleBar(p, w, minimize := false) {
         SetFont(g, "s16 Bold cWhite")
         less := g.Add("Text", Format("x{} y0 w30 h{} Center +0x200 Background{}", w - 60, POP_BAR_H, COLOR_BAR), "-")
         less.OnEvent("Click", (*) => g.Minimize())
-        PopupHover(p, less, COLOR_BAR, "0x555555")
+        PopupHover(p, less, COLOR_BAR, "0x" TINT.barHover)
     }
     SetFont(g, "s10 Bold cWhite")
     close := g.Add("Text", Format("x{} y0 w30 h{} Center +0x200 Background{}", w - 30, POP_BAR_H, COLOR_BAR), "X")
@@ -362,7 +368,7 @@ PopupField(p, x, y, w, value := "", options := "") {
 
 ; Section title in a pop-up (as SectionTitle in the tabs)
 PopupSection(p, x, y, w, text) {
-    SetFont(p.g, "s9 Bold cA9B1D6")
+    SetFont(p.g, "s9 Bold c" TINT.help)
     t := p.g.Add("Text", Format("x{} y{} w{} h18 +0x80", x, y, w), text)
     SetFont(p.g)
     return t

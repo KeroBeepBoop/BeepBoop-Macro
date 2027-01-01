@@ -33,6 +33,9 @@ global MAHORAGA_INSIDE   := [[-10, -10], [0, -10], [10, -10], [-10, 9], [0, 9], 
 global MAHORAGA_BOX_EDGE := [[-100, -174], [-40, -174], [40, -174], [100, -174], [-100, -79], [-40, -79], [40, -79], [100, -79]
                            , [-127, -153], [-127, -103], [126, -153], [126, -103]]
 global MAHORAGA_BOX_DARK := [[-38, -128], [38, -128], [-115, -163], [-115, -88]]
+; Stadium: the Defenses panel is over the left of the box (up to this x, client): its points there
+; are left out, the others must nearly all be right (user's report of 28/12/2026: the box stayed open)
+global MAHORAGA_BOX_LEFT := 166
 global MAHORAGA_ADAPTS   := Map("Divine Wings", [-76, -114], "Heavenly Force", [0, -114], "AdaptedSlash", [77, -114])
 global MAHORAGA_ADAPT_BALLS := [[0, -19], [13, -13], [13, 13], [0, 18], [-13, 13], [-13, -13]]   ; of a button that can be taken: white
 
@@ -85,16 +88,22 @@ MahoragaLook(dx := 0, dy := 0, shot := true) {
     if shot
         ft.ScreenShot(cx - 128, cy - 175, cx + 128, cy + 28)
     look.form := WheelForm(ft, cx, cy)
-    edge := 0, dark := 0
+    edge := 0, dark := 0, edges := 0, darks := 0, left := InStadiumMatch() ? MAHORAGA_BOX_LEFT : 0
     for pt in MAHORAGA_BOX_EDGE {
+        if (mahoraga.x + pt[1] < left)
+            continue
+        edges++
         c := ft.GetColor(cx + pt[1], cy + pt[2], 0), r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
-        edge += r >= 235 && g >= 205 && g <= 245 && b >= 40 && b <= 120
+        edge += r >= (left ? 225 : 235) && g >= 205 && g <= 245 && b >= 40 && b <= (left ? 155 : 120)
     }
     for pt in MAHORAGA_BOX_DARK {
+        if (mahoraga.x + pt[1] < left)
+            continue
+        darks++
         c := ft.GetColor(cx + pt[1], cy + pt[2], 0)
         dark += Max((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF) <= 0x50
     }
-    look.box := edge >= 9 && dark >= 3
+    look.box := edges = 12 ? edge >= 9 && dark >= 3 : edge >= edges - 1 && dark >= Min(darks, 2)
     if look.box
         for name, at in MAHORAGA_ADAPTS
             if (WhitePoints(ft, cx + at[1], cy + at[2], MAHORAGA_ADAPT_BALLS) >= 5)

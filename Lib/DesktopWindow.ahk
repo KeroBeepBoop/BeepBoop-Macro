@@ -29,12 +29,10 @@
 #Include %A_ScriptDir%\Look.ahk
 #Include %A_ScriptDir%\Film.ahk
 
-LOGO_DIR := A_ScriptDir "\Logo"              ; Look.ahk: this script is in Lib itself
-global ui := { logoColor: "Sky" }
 global DESK_W := 1440, DESK_H := 810         ; smallest desktop: the macro window and the taskbar fit in it
 global MACRO_PART := { x: 0, y: 0, w: 1266, h: 662 }       ; size of the macro window (GUI_W x GUI_H, Gui.ahk) under its title bar
 global MACRO_BAR := 30 / 692                 ; its title bar: this part of its height
-global BAR_H := 30, BAR_VIEW_W := 112, BAR_HOVER := "0x555555", BAR_CLOSE := "0xD32F2F"
+global BAR_H := 30, BAR_VIEW_W := 112, BAR_HOVER := "0x" TINT.barHover, BAR_CLOSE := "0xD32F2F"
 global FILM_START_MS := 5000, FILM_AGAIN_MS := 2500        ; the film is seen this long: at first, when the mouse moves on it
 global MACRO_WAIT_MS := 45000                ; the desktop is there, its macro not yet: a page meanwhile
 global MACRO_GONE_MS := 15000                ; its macro starts again: the picture stays as it is
@@ -141,6 +139,7 @@ class RdpEvents {
 ; ==============================================================================
 BuildWindow(title) {
     global win, frame, film
+    TakeTint(MacroState(bar.folder).theme)                 ; the colors its macro had last
     try TraySetIcon(LogoFile("ico"))                       ; the window takes this icon
     win := Gui("+Resize +MinSize420x230", title)
     win.BackColor := COLOR_BG
@@ -148,12 +147,12 @@ BuildWindow(title) {
     BuildBar()
     SetFont(win, "s14 Bold cE6E8EE")
     page.title := win.Add("Text", "x0 y40 w100 h30 Center")
-    SetFont(win, "s10 Norm c9AA5CE")
+    SetFont(win, "s10 Norm c" TINT.help)
     page.body := win.Add("Text", "x0 y80 w100 h60 Center")
     loop 2 {
         i := A_Index
-        SetFont(win, "s9 Bold c" (i = 1 ? "11131A" : "E6E8EE"))
-        b := win.Add("Text", "x0 y150 w150 h32 Center +0x200 Background" (i = 1 ? "7AA2F7" : "2A2E3A"))
+        SetFont(win, "s9 Bold c" (i = 1 ? TINT.onAccent : "E6E8EE"))
+        b := win.Add("Text", "x0 y150 w150 h32 Center +0x200 Background" (i = 1 ? TINT.accent : TINT.field))
         b.OnEvent("Click", (ctrl, *) => ctrl.Run.Call())
         b.Run := () => 0
         page.buttons.Push(b)
@@ -167,7 +166,7 @@ BuildWindow(title) {
     Listen(5)
     OnExit((*) => Listen(0))                               ; the window goes away after the variables: no message to it then
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", win.Hwnd, "UInt", 20, "Int*", 1, "UInt", 4)               ; dark borders
-    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", win.Hwnd, "UInt", 34, "UInt*", 0x40312C, "UInt", 4)       ; as the pop-ups'
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", win.Hwnd, "UInt", 34, "UInt*", ColorRef(TINT.edge), "UInt", 4)       ; as the pop-ups'
     win.Show("Hide w640 h360")
     DllCall("SetWindowPos", "Ptr", win.Hwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x37)     ; OnFrameSize, from now on
     FitWindow(true)
@@ -204,6 +203,40 @@ BuildBar() {
     bar.less  := Add("s16 Bold", "-", (*) => PostMessage(0x112, 0xF020, 0, , win.Hwnd))
     bar.close := Add("s10 Bold", "X", (*) => AskClose())
     SetFont(win)
+}
+
+; This window has the colors of the macro in it (user, 29/12/2026), also when its theme
+; changes. "" = a macro from before: they stay
+TakeTint(name) {
+    global BAR_HOVER
+    static icons := Map()                                  ; loaded once each
+    if (!TINTS.Has(name) || name = TINT_NAME)
+        return
+    SetTint(name), BAR_HOVER := "0x" TINT.barHover
+    if !win
+        return
+    win.BackColor := COLOR_BG
+    page.body.SetFont("c" TINT.help)
+    for i, b in page.buttons
+        b.Opt("+Background" (i = 1 ? TINT.accent : TINT.field)), b.SetFont("c" (i = 1 ? TINT.onAccent : "E6E8EE"))
+    if (bar.logo.Type = "Pic" && (picture := LogoBitmap(LogoFile("png"), LOGO_AREA[1], BAR_H, LOGO_SIZE, COLOR_BAR)))
+        bar.logo.Value := "HBITMAP:" picture
+    for ctrl in [bar.title, bar.view, bar.less, bar.close]
+        ctrl.Opt("+Background" COLOR_BAR)
+    for ctrl in [bar.view, bar.less, bar.close]
+        ctrl.Lit := false
+    film.Tint()
+    try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", win.Hwnd, "UInt", 34, "UInt*", ColorRef(TINT.edge), "UInt", 4)
+    try {
+        TraySetIcon(LogoFile("ico"))
+        for big in [0, 1] {                                ; WM_SETICON: title and taskbar
+            if !icons.Has(name big)
+                icons[name big] := LoadPicture(LogoFile("ico"), "Icon1 w" (big ? 32 : 16), &kind)
+            SendMessage(0x80, big, icons[name big], win.Hwnd)
+        }
+    }
+    DllCall("RedrawWindow", "Ptr", win.Hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x85)      ; all of it, erased first
+    ArrangeBar()
 }
 
 ShowBar() {
@@ -264,6 +297,8 @@ DesktopThere() {
 ; What the macro there says of itself (watchdog.ini), every second
 WatchMacro() {
     m := MacroState(bar.folder), here := m.open && (bar.session = "" || bar.session = m.session), first := InStr(m.note, "First steps") = 1
+    if here
+        TakeTint(m.theme)
     now.playing := here && m.running && !m.paused
     now.state := !here || !now.connected ? "" : m.note != "" && !m.running ? m.note
                : (m.paused ? "Paused" : m.running ? "Running" : "Ready") (m.text != "" ? " - " m.text : "")

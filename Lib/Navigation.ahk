@@ -103,16 +103,55 @@ global PT_STAGE_6_MARK  := [292, 395]    ; light border of the 6th one once chos
 global PT_STAGE_6_DOWN  := [290, 388]    ; the 6th one with its list scrolled down
 
 ; Portals (inventory -> portals tab -> search)
+; fallback: none left, the Infinite that gives this portal (user 29/12/2026: "tu fais les infinites
+; pour avoir les portails"; none gives Deception: Shibuya, never the Dungeon, user 29/12), then the lobby and the portal again.
+; map: its key in MAP_INTROS, read on the panels (user's captures 29/12/2026 13:53). text: old
+; picture of the name, "" = none needed: the name is read (PortalRead)
 global PORTALS := Map(
     "Shibuya Portal", {
-        search: "Shibuya", text: ShibuyaPortalText,
+        search: "Shibuya", text: ShibuyaPortalText, map: "ShibuyaDistrict",
         fallback: "Shibuya District Infinite"
     },
     "Deception Portal", {
-        search: "Deception", text: DeceptionPortalText,
-        fallback: "Dungeon"
+        search: "Deception", text: DeceptionPortalText, map: "AssassinPark",
+        fallback: "Shibuya District Infinite"
+    },
+    "Noble Portal", {
+        search: "Noble", text: "", map: "MountainTemple",
+        fallback: "Mountain Temple Infinite"
+    },
+    "Eclipse Portal", {
+        search: "Eclipse", text: "", map: "OtherwordlyPlane",
+        fallback: "Snowy Kingdom Infinite"
+    },
+    "Puppet Portal", {
+        search: "Puppet", text: "", map: "PuppetIsland",
+        fallback: "Puppet Island Infinite"
+    },
+    "Demon Leader's Portal", {
+        search: "Demon Leader", text: "", map: "FabledKingdom",
+        fallback: "Fabled Kingdom Infinite"
+    },
+    ; 29/12/2026, user: Explosion Mage and Sky come from the Summer Event, the 2 others from Shibuya
+    "Explosion Mage's Portal", {
+        search: "Explosion Mage", text: "", map: "HauntedAcademySummer",
+        fallback: "Summer Event"
+    },
+    "Restriction Portal", {
+        search: "Restriction", text: "", map: "ShibuyaDistrict",
+        fallback: "Shibuya District Infinite"
+    },
+    "Divine Treasure Portal", {
+        search: "Divine Treasure", text: "", map: "ShibuyaDistrict",
+        fallback: "Shibuya District Infinite"
+    },
+    "Sky Portal", {
+        search: "Sky", text: "", map: "SkyIsland",      ; its tier is chosen (SkyPortal.ahk)
+        fallback: "Summer Event"
     }
 )
+global PT_NEXT_PORTAL   := [488, 121]   ; end screen: yellow "Pick Next Portal", right of "Return to lobby" (user's captures 29/12/2026 14:17)
+global PORTAL_NAME_MISSES := 3           ; wrong letters at most in a name read on a panel
 ; Inventory window measured on the captures of 27/12/2026 01:51 (UPD 21.6): the tabs are
 ; 205-222 high, the search box 163-186. The old clicks (225, 190) were just under them.
 global PT_INV_PORTALS    := [532, 214]   ; "Portals" tab
@@ -121,6 +160,7 @@ global PT_INV_FIRST      := [220, 290]   ; first card
 global PT_INV_CLOSE      := [660, 180]   ; red cross
 global PT_PORTAL_FRIENDS := [400, 352]   ; "Open Portal?": Open (Friends Only)
 global PORTAL_OPEN_WAIT  := 8000         ; ms: Open clicked -> "Game will begin soon..."
+global PORTAL_USE_TRIES  := 3            ; clicks on Use, while its panel stays
 global PORTAL_TRIES      := 2            ; then the fallback activity
 
 global currentActivity := "none"
@@ -168,8 +208,9 @@ StartActivity(mode) {
     }
 }
 
-; Find Match for this stage? Never with a party: Play Here (Party.ahk)
-UsesMatchmaking(item) => !PartyHost() && PlayMatchmaking(item)
+; Find Match for this stage? The box of the Activity tab, for the host of a party too
+; (user 30/12/2026; before: always Play Here with a party)
+UsesMatchmaking(item) => PlayMatchmaking(item)
 
 ; Activity selected in the UI (can be overridden at runtime, e.g. low HP in dungeon)
 CurrentMode() {
@@ -194,7 +235,7 @@ PlaySolo(solo := true) {
 }
 
 PlayMisty(solo := true) {
-    solo := solo || PartyHost()
+    solo := solo || PartyFindFails()
     global lastStartSolo := solo      ; end of match: Replay (solo) or Find Match (Match.ahk)
     if (solo && !PartyHost())         ; the party may not be friends
         ClickWait(PT_FRIENDS_ONLY[1], PT_FRIENDS_ONLY[2], 500)
@@ -264,7 +305,7 @@ FindWeeklyPopUp() {
 ; 27/12/2026 21:17 (user): never closed in a party, it hid the right of the field and the wall clicked
 ; there was refused.
 global PT_PROFILE_X  := [765, 212]       ; lobby
-global PROFILE_X_LOOK := [718, 100, 190] ; match: x, and y from .. to (156 with a party of 2)
+global PROFILE_X_LOOK := [718, 100, 225] ; match: x, and y from .. to (156 with a party of 2); lobby too (212, 29/12/2026)
 ClosePlayerProfile() {
     if !PlayerProfileSeen(&x, &y)
         return false
@@ -298,7 +339,7 @@ PlayerProfileSeen(&x := 0, &y := 0) {
 ProfileWindowAt(x, y) {
     return ShowsColour("white", x, y) && ShowsColour("red", x - 8, y - 6) && ShowsColour("red", x + 8, y)
         && ShowsColour("green", x - 189, y + 84) && ShowsColour("green", x - 135, y + 84) && ShowsColour("green", x - 125, y + 84) && ShowsColour("green", x - 71, y + 84)
-        && ShowsColour("dark", x - 131, y + 77)
+        && ((c := SafePixelGetColor(x - 131, y + 77)) >= 0 && Max(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF) <= 110)      ; a light lobby is seen through it
 }
 
 ; In the room of an Infinite / a Story, no match started: only its red Cancel (no green Start above)
@@ -629,7 +670,7 @@ GoToArtifacts(stage := 1, solo := true) {
 ; open: only Start. None left, or not opened PORTAL_TRIES times: the fallback.
 GoToPortal(portalName) {
     portal := PORTALS[portalName], result := ""
-    SetActivity(StrReplace(portalName, " ") "s", "Going To " portalName)
+    SetActivity(PortalActivity(portalName), "Going To " portalName)
     if !PortalPanelSeen()
         LeaveRoom()                          ; (the inventory can't be opened there)
     loop PORTAL_TRIES {
@@ -646,7 +687,22 @@ GoToPortal(portalName) {
         AddToLog(portalName " not found")
         ClosePortalWindows()
     }
-    StartActivity(portal.fallback)
+    PlayWithoutPortal(portalName)
+}
+
+; No portal left (or not opened): what the Activity tab says (user 29/12/2026: "changer en tant
+; qu'utilisateur ce que tu veux faire"), the activity that gives it by default. That choice is for
+; the portal of the Main tab; and a portal or a dungeon chosen there, that can't be played either,
+; never asks for another one, and so on without an end
+PlayWithoutPortal(portalName) {
+    static inside := false
+    usual := PORTALS[portalName].fallback
+    mode := (inside || portalName != CurrentMode() || AppConfig.PortalUsual || AppConfig.PortalNoneMap = portalName)
+        ? usual : AppConfig.PortalNoneMap
+    AddToLog("Playing " mode " instead")
+    outer := inside, inside := true
+    try StartActivity(mode)
+    finally inside := outer
 }
 
 ; "open" (its lobby, or the loading screen already), "none" = no such portal, "failed"
@@ -656,26 +712,179 @@ OpenPortal(portalName, portal) {
         WaitUntil(InventorySeen, 2000)
         Sleep(400)
     }
+    if ((result := UsePortal(portalName, portal)) != "used")
+        return result
+    WaitUntil(PortalConfirmSeen, 2000)
+    Sleep(200)
+    ClickPoint(PT_PORTAL_FRIENDS)
+    return WaitUntil(() => PortalPanelSeen() || IsLoadingScreen(), PORTAL_OPEN_WAIT, 200) ? "open" : "failed"
+}
+
+; Inventory open: "Portals" tab (at the end of a match it opens on "All", where the search finds no
+; portal, roblox2 29/12/2026 14:38) > search > first card > Use. "used", "none" (no such portal) or
+; "failed"
+UsePortal(portalName, portal) {
+    ClosePlayerProfile()                 ; it hides the Portals tab and cards
     ClickWait(PT_INV_PORTALS[1], PT_INV_PORTALS[2], 800)
     ClickWait(PT_INV_SEARCH[1], PT_INV_SEARCH[2], 400)
     Send("{End}{BackSpace 20}")          ; what an earlier search left
     Send(portal.search)
     typed := WaitUntil(PortalSearchTyped, 1000)
     Sleep(500)
-    ClickPoint(PT_INV_FIRST)
+    card := PT_INV_FIRST
+    if (portalName = "Sky Portal" && !(card := SkyPortalCard()))
+        return typed ? "none" : "failed"
+    ClickPoint(card)
     use := 0
     WaitUntil(() => use := PortalUseButton(), 1500)
     if !use
         return typed ? "none" : "failed"
-    ; the search did not take: only a card with the right name is used
-    if (!Seen(portal.text) && !typed)
+    ; only the right portal is used: its name is read. Nothing read (no text reader in this
+    ; Windows): the search typed, or the old picture of the name
+    read := PortalRead(use, &text)
+    sure := read = portalName || (read = "" && typed)
+    if (!sure && (PORTALS.Has(read) || portal.text = "" || !Seen(portal.text))) {
+        AddToLog("The first card is not " portalName (text != "" ? ": " Trim(SubStr(text, 1, 40)) : ""))
         return "failed"
+    }
     AddToLog("Found " portalName)
-    ClickPoint(use)
-    WaitUntil(PortalConfirmSeen, 2000)
-    Sleep(200)
-    ClickPoint(PT_PORTAL_FRIENDS)
-    return WaitUntil(() => PortalPanelSeen() || IsLoadingScreen(), PORTAL_OPEN_WAIT, 200) ? "open" : "failed"
+    return ClickPortalUse() ? "used" : "failed"
+}
+
+; Use (or Select) clicked where it is now, and seen to answer. 29/12/2026: found, then the name was
+; read, then clicked: 4 clicks out of 6 on a Sky Portal changed nothing, and one opened the profile
+; of the player behind (user). Never "Open (Friends Only)" while Use is still there: that click
+; fell on another card
+ClickPortalUse() {
+    clicked := false
+    loop PORTAL_USE_TRIES {
+        ClosePlayerProfile()
+        if !(use := SteadyUseButton())
+            return clicked
+        HoverPoint(use[1], use[2])
+        Sleep(120)
+        if (!(now := PortalUseButton()) || Abs(now[1] - use[1]) > 4 || Abs(now[2] - use[2]) > 4)
+            continue                     ; its panel moved under the mouse
+        ClickPoint(use), clicked := true
+        if WaitUntil(() => PortalConfirmSeen() || PortalPanelSeen() || IsLoadingScreen() || !PortalUseButton(), 1500, 100)
+            return true
+        AddToLog("Use clicked at " use[1] "," use[2] ", its panel is still there (" A_Index "/" PORTAL_USE_TRIES ")")
+    }
+    return false
+}
+
+; Twice at the same place, 0 = not there
+SteadyUseButton() {
+    last := 0, start := A_TickCount
+    loop {
+        now := PortalUseButton()
+        if (now && last && now[1] = last[1] && now[2] = last[2])
+            return now
+        last := now
+        if (A_TickCount - start > 1500)
+            return 0
+        Sleep(120)
+    }
+}
+
+; End of a portal's match: "Pick Next Portal" > the same inventory > Use, without the lobby (user
+; 29/12/2026). What comes after Use there was not seen yet: one capture per run. true: the next
+; match is coming (PlayAgain waits for it). false: back to the lobby as before
+PickNextPortal(portalName) {
+    static shot := false
+    if !WaitUntil(NextPortalSeen, 900)
+        return false
+    loop 2 {
+        ClickPoint(PT_NEXT_PORTAL)
+        if WaitUntil(InventorySeen, 2000)
+            break
+    }
+    if !InventorySeen()
+        return IsLoadingScreen()
+    Sleep(400)
+    global portalPicking := true
+    try result := UsePortal(portalName, PORTALS[portalName])
+    finally
+        portalPicking := false
+    if (result = "used") {
+        gone := () => PortalPanelSeen() || IsLoadingScreen() || (!InventorySeen() && !PortalConfirmSeen())
+        WaitUntil(() => PortalConfirmSeen() || gone(), 2000)
+        if !shot
+            shot := true, SaveDebugCapture("PortalPick", , true)
+        if PortalConfirmSeen() {
+            Sleep(200)
+            ClickPoint(PT_PORTAL_FRIENDS)
+        }
+        if WaitUntil(gone, PORTAL_OPEN_WAIT, 200) {
+            AddToLog("Pick Next Portal: " portalName)
+            if PortalPanelSeen()
+                StartPortal()
+            return true
+        }
+    }
+    if !shot
+        shot := true, SaveDebugCapture("PortalPick", , true)
+    AddToLog("Pick Next Portal: " (result = "none" ? "no " portalName " left" : portalName " not opened"))
+    ClosePortalWindows()
+    return false
+}
+
+; The yellow button of the end screen, and its text when Windows can read it ("Replay" and others
+; are yellow too)
+NextPortalSeen() {
+    if !LobbyButtonVisible()
+        return false
+    for pt in [[411, 111], [411, 133], [565, 111], [565, 133]] {
+        c := SafePixelGetColor(pt[1], pt[2]), r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
+        if (c < 0 || r < 170 || g < 100 || r - b < 110)
+            return false
+    }
+    said := StrLower(RegExReplace(ReadInk([406, 106, 570, 138], InkWhite, 2), "[^A-Za-z]"))
+    return said = "" || LettersWrong("picknextportal", said) <= 5
+}
+
+; The portal whose panel is open, "Use" being there: its name in PORTALS, "other" = a name that
+; is no known portal, "" = nothing read. The name is 241-263 px above Use, 410 on a Sky Portal
+PortalRead(use, &text := "") {
+    text := ReadInk([use[1] - 66, Max(0, use[2] - 424), use[1] + 66, Max(30, use[2] - 396)], InkWhite, 3)
+    if ((name := PortalInText(text)) = "Sky Portal")
+        return name
+    for times in [2, 3] {
+        text := RegExReplace(ReadInk([use[1] - 66, Max(0, use[2] - 300), use[1] + 66, use[2] - 230], InkWhite, times), "\s+", " ")
+        if ((name := PortalInText(text)) != "" && name != "other")
+            return name
+    }
+    return name
+}
+
+InkWhite(c) => (Min(c >> 16 & 255, c >> 8 & 255, c & 255) - 110) * 2
+
+PortalInText(text) {
+    said := StrLower(RegExReplace(text, "[^A-Za-z]")), best := "", bestMisses := second := 99
+    if (StrLen(said) < 6)
+        return ""
+    for portalName in PORTALS {
+        name := StrLower(RegExReplace(portalName, "[^A-Za-z]")), misses := 99
+        loop Max(1, StrLen(said) - StrLen(name) + 2)          ; it may be anywhere in the text
+            misses := Min(misses, LettersWrong(name, SubStr(said, A_Index, StrLen(name))))
+        if (StrLen(name) < 10 && misses > 1)                  ; "skyportal": 3 wrong letters make it of any "...portal"
+            continue
+        if (misses < bestMisses)
+            second := bestMisses, bestMisses := misses, best := portalName
+        else
+            second := Min(second, misses)
+    }
+    return bestMisses <= PORTAL_NAME_MISSES && second >= bestMisses + 2 ? best : "other"
+}
+
+PortalActivity(portalName) => StrReplace(portalName, " ") "s"
+
+; Map of the portal just started, "" = no portal
+PortalMap() {
+    for portalName, portal in PORTALS
+        if (currentActivity = PortalActivity(portalName))
+            return portal.map
+    return ""
 }
 
 StartPortal() {
@@ -691,6 +900,7 @@ StartPortal() {
 }
 
 ClosePortalWindows() {
+    ClosePlayerProfile()
     if PortalConfirmSeen()
         ClickWait(546, 352, 500)         ; its Cancel
     if InventorySeen()
@@ -723,26 +933,34 @@ PortalSearchTyped() {
 
 ; Middle of the green "Use" of a card's panel, 0 = not there. Delete is 5 px under it and
 ; the panel's height changes with the portal's modifiers: never a fixed click. Use = a green
-; bar 16-24 px high with a red one just under it.
+; bar 16-24 px high with a red one just under it. "Pick Next Portal" (end of a match): one
+; blue "Select" in place of the three (29/12/2026: not known, "no portal left" every time).
+; Select only there and in the lower half: in the lobby, something blue at the top was taken for it,
+; and its name read outside the picture stopped the macro (roblox2, 29/12/2026 16:42)
+global portalPicking := false            ; "Pick Next Portal" is being used
+global PORTAL_SELECT_TOP := 300          ; client y
 PortalUseButton() {
-    static X0 := 200, Y0 := 60, STEP := 4, COLS := 101, ROWS := 116
+    static X0 := 200, Y0 := 60, STEP := 4, COLS := 101, ROWS := 130
     grid := GridColors(X0, Y0, COLS, ROWS, STEP), found := Map()
     loop COLS {
         col := A_Index, kinds := ""
         loop ROWS {
             c := grid[(A_Index - 1) * COLS + col], r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
-            kinds .= g >= 130 && g - r >= 80 && g - b >= 80 ? "g" : r >= 120 && r - g >= 80 && r - b >= 80 ? "r" : "."
+            kinds .= g >= 130 && g - r >= 80 && g - b >= 80 ? "g" : r >= 120 && r - g >= 80 && r - b >= 80 ? "r"
+                   : b >= 150 && b - r >= 80 && b - g >= 40 ? "b" : Max(r, g, b) <= 48 ? "d" : "."
         }
-        if (at := RegExMatch(kinds, "(?<!g)(g{4,6})\.{1,2}r{4,6}(?!r)", &m)) {
-            key := at "|" m.Len[1]
+        blue := !RegExMatch(kinds, "(?<!g)(g{4,6})[.d]{1,2}r{4,6}(?!r)", &m)
+        if (!blue || (portalPicking && RegExMatch(kinds, "(?<=d)[.b]?(b{4,6})[.b]?(?=d)", &m, (PORTAL_SELECT_TOP - Y0) // STEP))) {
+            at := m.Pos[1], key := at "|" m.Len[1] (blue ? "|b" : "")
             if !found.Has(key)
-                found[key] := { n: 0, left: col, right: col, top: at, rows: m.Len[1] }
+                found[key] := { n: 0, left: col, right: col, top: at, rows: m.Len[1], blue: blue }
             found[key].n++, found[key].right := col
         }
     }
     best := 0
     for , bar in found
-        if (bar.n >= 10 && (!best || bar.n > best.n))
+        if (bar.n >= 10 && (!bar.blue || (bar.right - bar.left >= 24 && bar.right - bar.left <= 33))
+            && (!best || (best.blue && !bar.blue) || (best.blue = bar.blue && bar.n > best.n)))
             best := bar
     return best ? [X0 + (best.left + best.right - 2) * STEP // 2, Y0 + (2 * best.top + best.rows - 3) * STEP // 2] : 0
 }

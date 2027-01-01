@@ -279,8 +279,7 @@ PlaylistWindow() {
     pop := PopupWindow("Preset Playlist", PopupOwner())
     g := pop.g, w := 470, x := POP_PAD, fw := w - 2 * POP_PAD
     y := POP_BAR_H + 16
-    y := PopupBottom(PopupText(pop, x, y, fw, "Plays several presets one after the other, each with its own activity, units and "
-        . "in-game team (Main tab). The change is made in the lobby, between two matches.", POP_HELP)) + 14
+    y := PopupBottom(PopupText(pop, x, y, fw, "Plays several presets one after the other. The change is made in the lobby.", POP_HELP)) + 14
     SetFont(g, "s9 Norm c" POP_TEXT)
     on := g.Add("CheckBox", Format("x{} y{} w{} h22", x, y, fw), "Use the playlist")
     on.Value := playlist.on ? 1 : 0
@@ -297,26 +296,25 @@ PlaylistWindow() {
         r := A_Index <= playlist.rows.Length ? playlist.rows[A_Index] : { preset: 0, amount: 10, unit: "matches" }
         PopupText(pop, x, y + 5, 20, A_Index ".", POP_HELP)
         SetFont(g, "s9 Norm c" POP_TEXT)
-        list := g.Add("DropDownList", Format("x{} y{} w216", x + 24, y), names)
+        list := g.Add("DropDownList", THEME_LIST_STYLE Format("x{} y{} w216", x + 24, y), names)
         for i, n in numbers
             if (n = r.preset)
                 list.Choose(i)
         if !list.Value
             list.Choose(1)
         amount := g.Add("Edit", Format("x{} y{} w50 h24 Number Limit5 Center Background{}", x + 252, y, COLOR_INPUT), r.amount)
-        unit := g.Add("DropDownList", Format("x{} y{} w90", x + 310, y), PLAYLIST_UNITS)
+        unit := g.Add("DropDownList", THEME_LIST_STYLE Format("x{} y{} w90", x + 310, y), PLAYLIST_UNITS)
         unit.Choose(r.unit = "minutes" ? 2 : 1)
         lines.Push({ list: list, amount: amount, unit: unit })
         y += 31
     }
     y += 6
     SetFont(g, "s9 Norm c" POP_TEXT)
-    repeat := g.Add("CheckBox", Format("x{} y{} w{} h22", x, y, fw), "At the end, start again from the top (else the last one goes on)")
+    repeat := g.Add("CheckBox", Format("x{} y{} w{} h22", x, y, fw), "Start again from the top at the end")
     repeat.Value := playlist.repeat ? 1 : 0
     SetFont(g)
     y += 32
-    y := PopupBottom(PopupText(pop, x, y, fw, "Start begins with the preset shown in the macro if it is in the list, else with the first one. "
-        . "Dungeon: 1 room = 1 match.", POP_HELP)) + POP_PAD
+    y := PopupBottom(PopupText(pop, x, y, fw, "Begins with the preset shown, if it is in the list. Dungeon: 1 room = 1 match.", POP_HELP)) + POP_PAD
 
     Save(*) {
         rows := []
@@ -340,6 +338,7 @@ PlaylistWindow() {
     PopupTitleBar(pop, w)
     PopupFooter(pop, y, w)
     PopupFooterButtons(pop, y, w, [["Save", true, Save], ["Cancel", false, (*) => PopupClose(pop)]])
+    ThemeWindow(g)                                                     ; its lists and boxes as in the macro window (Theme.ahk)
     PopupShow(pop, w, y + POP_FOOT_H)
     return pop
 }

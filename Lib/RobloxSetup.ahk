@@ -147,6 +147,106 @@ RegisterRoblox(dir, version, root := "HKCU\Software") {
     RegWrite(exe, "REG_SZ", key, "clientExe")
 }
 
+; ==============================================================================
+; An update of Roblox that never ends (29/12/2026: roblox1 could not open Roblox any more)
+; ==============================================================================
+; Its installer downloads the new version, then looks at every Roblox that is open. The one of
+; another Windows account can't be read ("Access is denied"): it stops there, and the links and
+; the shortcuts still open the old version, which starts the same update again, for ever.
+; The new version is whole in its folder: only what is left is done here, the links and the
+; shortcuts. Nothing without the installer's own log saying both, nor with another launcher.
+global UPDATE_MAX_MS := 300000       ; ms: its download, at most
+
+; { version, dir }: downloaded, but the old one still opens. 0 = no
+StuckUpdate(base := ROBLOX_LOCAL, root := "HKCU\Software") {
+    logs := [], newest := 0
+    loop files base "\logs\RobloxPlayerInstaller_*.log"
+        logs.Push({ path: A_LoopFilePath, time: A_LoopFileTimeModified }), newest := Max(newest, A_LoopFileTimeModified)
+    for entry in logs {                           ; the installer starts a second one: the last minute, not only the last file
+        if (DateDiff(newest, entry.time, "Seconds") > 60)
+            continue
+        try text := FileRead(entry.path, "UTF-8")
+        catch
+            continue
+        if !(InStr(text, "Download completed") && InStr(text, "FailFast") && InStr(text, "Access is denied")
+            && RegExMatch(text, "version GUID: (version-\w+)", &m))
+            continue
+        dir := base "\Versions\" m[1], opened := ""
+        try opened := RegRead(root "\Classes\roblox-player\shell\open\command")
+        if !(RegExMatch(opened, 'i)^"([^"]+)\\(version-\w+)\\RobloxPlayerBeta\.exe"', &old) && old[1] = base "\Versions" && old[2] != m[1])
+            continue
+        whole := true
+        for name in ["RobloxPlayerBeta.exe", "RobloxPlayerBeta.dll", "RobloxPlayerInstaller.exe", "AppSettings.xml", "content"]
+            whole := whole && FileExist(dir "\" name) != ""
+        if whole
+            return { version: m[1], dir: dir }
+    }
+    return 0
+}
+
+; True: the new version opens from now on
+FinishRobloxUpdate(base := ROBLOX_LOCAL, root := "HKCU\Software", places := 0) {
+    static refused := ""
+    if (!IsObject(update := StuckUpdate(base, root)) || update.version = refused)
+        return false
+    if !SignedByRoblox(update.dir "\RobloxPlayerBeta.exe") {
+        refused := update.version
+        AddToLog("Roblox's update is stuck, and its new version is not signed by Roblox: not used")
+        return false
+    }
+    RegisterRoblox(update.dir, update.version, root)
+    n := RobloxShortcuts(base, update.dir, places)
+    AddToLog("Roblox's update was stuck (a Roblox is open in another Windows account): finished by the macro, " update.version " opens now" (n ? ", " n " shortcut(s) too" : ""))
+    return true
+}
+
+; The shortcuts that open a Roblox of this folder open the new one. Returns how many
+RobloxShortcuts(base, dir, places := 0) {
+    n := 0
+    if !IsObject(places)
+        places := [A_Desktop, A_Programs, A_AppData "\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"]
+    for place in places
+        loop files place "\*Roblox*.lnk", "R" {
+            try {
+                link := ComObject("WScript.Shell").CreateShortcut(A_LoopFilePath)
+                if !(RegExMatch(link.TargetPath, "i)^(.+)\\version-\w+\\RobloxPlayerBeta\.exe$", &m) && m[1] = base "\Versions")
+                    continue
+                link.TargetPath := dir "\RobloxPlayerBeta.exe"
+                if InStr(link.WorkingDirectory, "\version-")
+                    link.WorkingDirectory := dir
+                if InStr(link.IconLocation, "\version-")
+                    link.IconLocation := dir "\RobloxPlayerBeta.exe,0"
+                link.Save(), n++
+            }
+        }
+    return n
+}
+
+; After LaunchRoblox: its window comes. An update first: its download is waited for, and it is
+; finished here when it gets stuck
+RobloxComes(ms := 45000) {
+    if WaitUntil(() => RobloxHwnd() || IsObject(StuckUpdate()), ms, 1000) && RobloxHwnd()
+        return true
+    if InstallerHere() {
+        AddToLog("Roblox is updating...")
+        WaitUntil(() => RobloxHwnd() || IsObject(StuckUpdate()) || !InstallerHere(), UPDATE_MAX_MS, 1000)
+    }
+    if (!RobloxHwnd() && IsObject(StuckUpdate())) {
+        try LaunchRoblox()                       ; (it finishes the update first)
+        catch as e
+            AddToLog("Roblox not launched: " e.Message)
+    }
+    return WaitUntil(() => RobloxHwnd() != 0, 15000, 1000)
+}
+
+InstallerHere() {
+    here := WindowsSession()
+    for , session in RobloxProcesses("RobloxPlayerInstaller.exe")
+        if (session = here)
+            return true
+    return false
+}
+
 ; Windows checks the signature and whose it is
 SignedByRoblox(file) {
     if !FileExist(file)

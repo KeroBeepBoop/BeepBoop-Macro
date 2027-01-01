@@ -82,9 +82,9 @@ global TOWER_GAP          := 45        ; px between two tower spots
 global STADIUM_MINE_ON    := true
 global STADIUM_MINE_KEY   := "9"
 global R_MINE_COUNT       := [120, 338, 163, 368]   ; client: its "8/8" (73-87 orange pixels, none at "0/N")
-global MINE_IN            := [26, 36, 45]           ; px from the wall's line toward the base (18-19/12/2026: 26 accepted 568 times out of 582)...
-global MINE_IN_LEFT_TOP   := [45, 36, 26]           ; ...on the left above the base (26: refused 160 times out of 185; 45 accepted)...
-global MINE_IN_TOP        := [48, 56, 40]           ; ...and at the top, the picture of the wall covers the ground there (24: always refused, 48 accepted 86 times out of 99)
+global MINE_IN            := [42, 36, 50]           ; px from the wall's life line toward the base: the middle of the square (user 29/12/2026: not against the wall)...
+global MINE_IN_MORE       := [42, 50, 60, 36]       ; ...the 2nd and 3rd ones...
+global MINE_WALL_GAP      := 32        ; ...and px from the line of any wall at least: one on the line of the next wall, that wall could not be placed again ("A unit is standing in the way!", 29/12/2026 23:06)
 global MINE_FREE          := 20        ; px from the towers, statues and cannons
 global MINE_NO_CLICK      := [[300, 91, 500, 120], [0, 0, 215, 165], [576, 0, 800, 56]]   ; client: Yes / No, HP panel, top right buttons
 global MINE_ALONG         := 26        ; px along the wall between two mines of the same wall
@@ -146,6 +146,7 @@ global CANNON_TRIES       := 8
 global CANNON_ON_PATH     := 12        ; px from the arrows at most: in the path (user 28/12/2026: "les 2 canons dans le path"), one behind the other, so that the way in stays open
 global CANNON_ON_CLOSE    := 100       ; px from the circle's center, when 2 don't fit in the path farther than STATUE_DIST (decoys are accepted from 88)
 global CANNON_ON_TRIES    := 3         ; spots in the path tried at most, then beside it
+global CANNON_ON_EDGE     := 45        ; px from the outer line of the squares at least, in the path: closer the game refuses it (18-29/12/2026: 19 of 27 under 36 px, none of 76 above 42)
 global CANNON_PATH_MIN    := 28        ; px from the path: beside it, not on it
 global CANNON_PATH_MAX    := 110       ; and not farther: on the path's side of the circle
 global CANNON_RANGE       := 220       ; px in front of it where the path is looked for
@@ -177,7 +178,9 @@ global wallCannons        := []        ; [x, y] of those of this match
 ; disappears. The band shown before the click goes both ways, from one wall to
 ; the other: pink when it bounces, yellow when they are too far (the ball is
 ; lost). Square under the launcher: light blue = allowed, red = refused.
-; Placed across the enemies' path, the closest to their way in.
+; Placed across the enemies' path, far from the base: they shoot it from there, a
+; ball that touches them only then is no use (user 29/12/2026). First on the path
+; just before the way in, if the game shows it bounces there, else inside the walls.
 global STADIUM_GUMMY_ON   := true
 global STADIUM_GUMMY_KEY  := "vkBDsc00C"   ; "-" by its place on the keyboard, whatever the layout
 global R_GUMMY_COUNT      := [73, 386, 117, 416]     ; client: its "3/3"
@@ -187,9 +190,18 @@ global GUMMY_WIDTH        := 14        ; px each side of its line: the band, whe
 global GUMMY_PATH_MIN     := 22        ; px from the path, when there is room
 global GUMMY_END          := 20        ; px from the wall or rock behind it
 global GUMMY_TOP_DY       := 20        ; the top walls' line is drawn that much lower than the grid's
-global GUMMY_LINE_GAP     := 28        ; px between two balls' lines going the same way
+global GUMMY_LINE_GAP     := 28        ; px between two balls' lines going the same way...
+global GUMMY_LINE_TIGHT   := 14        ; ...when the other lines only meet the path close to the base
 global GUMMY_CORE         := 50        ; px each side of the circle's center: no ball through the base
-global GUMMY_NEAR         := 130       ; px from the way in: the path counts 3 times more there than far from it
+global GUMMY_BASE         := 140       ; px from the core: the path closer than that counts for almost nothing (as GUM_BASE, Gums.ahk)...
+global GUMMY_DEEP         := 100       ; ...and up to 3 times more, that many px farther
+global GUMMY_OUT          := [170, 270]     ; px from the core: where a ball is tried before the way in, outside the walls (a corner left outside too)
+global GUMMY_OUT_FIRST    := 235       ; ...the closest to that first: the decoy of the way in is accepted there
+global GUMMY_LAUNCHER_GAP := 24        ; px from another defense: its launcher disappears
+global GUMMY_OUT_BOTTOM   := 485       ; y: the units' bar is under it
+global GUMMY_OUT_TRIES    := 3         ; ...tries at most in a match
+global GUMMY_OUT_FAILS    := 9         ; ...refused that many times in a row: not tried any more until the macro restarts
+global gummyOutFails      := 0
 global GUMMY_BAND_PART    := 0.5       ; part of the band seen on one side: read for sure
 global GUMMY_WAIT         := 400       ; ms at most for its band to show
 global gummyShots         := 0
@@ -400,10 +412,12 @@ global GUEST_CORE_Y    := [290, 307]
 global GUEST_CORE      := [396, 298]
 ; Mines on the enemies' path, in the player's own Survival too since 24/12/2026
 global PATH_MINE_GAP  := 30            ; px between two of them
+global PATH_MINE_CLOSE := 20          ; ...those in between
 global PATH_MINE_FROM := 120           ; px from the core at least
 global PATH_MINE_LINE := 200           ; px from the core: a hidden arrow is followed that far, straight
 global PATH_MINE_FREE := 20            ; px from the towers, statues and cannons
-global PATH_MINE_SIDE := [0, 30, -30]  ; px beside the path: on it first, then each side
+global PATH_MINE_SIDE := [0, 30, -30, 14, -14]  ; px beside the path: on it first, then each side, then between them (a narrow way in)
+global PATH_MINE_WALL := 28            ; px from the line of any wall
 global PATH_MINE_ARROW := 45           ; arrow points at least (fewer: a unit's circle)
 global GUEST_TURNED    := 45           ; degrees: the path comes from another side since the first look
 ; One path left: our own row of walls behind theirs, all around but on the
@@ -479,7 +493,7 @@ WallIsCover(e) {
 ; Places the walls (vote time of a Heaven's Stadium match). Returns the walls placed.
 PlaceStadiumWalls() {
     global stadiumWalls := [], stadiumWallGrid, wallNextCheck, stadiumCore := 0, wallNoticeShots := 0, stadiumWayIn := 0, stadiumDeepSpot := 0, decoysDone := false, statuesFront := 0, statueNear := 0, wallLater := [], defenseSpots := [], stadiumRocks := Map(), stadiumOut := Map(), stadiumRing := []
-    global wallToBuy := [], stadiumUnitsPlaced := false, wallBuyNext := 0, wallBuyOther := false, defenseWatch := 0, wallPriceNow := 0, wallPriceSeen := 0, wallKeepTold := 0
+    global wallToBuy := [], stadiumUnitsPlaced := false, wallBuyNext := 0, wallBuyOther := false, defenseWatch := 0, wallPriceNow := 0, wallPriceSeen := 0, wallKeepTold := 0, keepBlindShots := 0
     global stadiumMines := NewMines(), mineWeakNext := 0, stadiumOtherWalls := []
     global stadiumFarWalls := [], wallOpenSides := [], wallNewWay := 0
     global wallCannons := [], wallFixShots := 0, wallLastLook := 0, wallIdleLogged := 0, wallAlertAt := 0, wallFixedAt := 0, wallPanelNext := 0, stadiumPathsKept := 0
@@ -511,8 +525,11 @@ PlaceStadiumWalls() {
     stadiumWayIn := FindWayIn(g, openAt, &paths)
     if (!guest && CloseSecondWays(g, st, openAt, paths))
         stadiumWayIn := FindWayIn(g, openAt, &paths)
-    if !guest
+    if !guest {
         FillCross(g, st, openAt, paths)
+        if IsObject(w := OpenBaseAgain(g, st, openAt))
+            openAt := [w.x, w.y], stadiumWayIn := FindWayIn(g, openAt, &paths)
+    }
     WallLog("way in (units and statues there): " stadiumWayIn[1] "," stadiumWayIn[2])
     DeepSpotLook(g)
     ; the towers first: their "placed all" message can't be the statues' one
@@ -1614,6 +1631,7 @@ CloseSecondWays(g, st, openAt, paths) {
             break
         }
         done[e.key] := true, st.edges[e.key] := e, st.tried[e.key] := true
+        was := CorePaths(g).Length
         WallLog("2nd way in by side " e.key " at " e.x "," e.y " (" e.arrows " arrow points): wall, mouse " e.hx "," e.hy)
         QuickWall(e, st)
         if (e.counted != 1 && ClosePlayerProfile())      ; the click fell on it
@@ -1630,6 +1648,8 @@ CloseSecondWays(g, st, openAt, paths) {
         else if (WallThere(g, e) != 1)
             e.noLine := true, e.line := "counter went down, life line not seen"
         stadiumWalls.Push(e)
+        if WallBringsPaths(g, e, st, was)
+            closed--
         paths := ArrowPaths(g)
     }
     if (few >= SPARE_WALLS_FROM && few - closed > WALLS_SPARE)
@@ -1664,6 +1684,8 @@ SpareOnOpenSides(g, st, most) {
         if (WallThere(g, e) != 1)
             e.noLine := true, e.line := "counter went down, life line not seen"
         stadiumWalls.Push(e)
+        if WallBringsPaths(g, e, st, 1)
+            n--, keys := SubStr(keys, 1, -StrLen(" " e.key))
     }
     if n
         WallLog(n " more wall(s) on the open sides:" keys)
@@ -1829,22 +1851,22 @@ DefenseLeft(r) {
 }
 
 ; The arrows seen of the way that comes in there, without the straight lines WayInPath adds
-WayArrows(g, paths, wayIn) {
-    list := []
+WayArrows(g, paths, wayIn, far := 0) {
+    list := [], fx := far ? far : 2 * g.cw + 40, fy := far ? far : 2 * g.ch + 40
     if IsObject(paths)
         for way in paths
             if ((way.ex - wayIn[1]) ** 2 + (way.ey - wayIn[2]) ** 2 <= STATUE_WAY_NEAR ** 2)
                 for pt in way.pts
-                    if (Mod(A_Index, 4) = 1 && Abs(pt[1] - g.cx) <= 2 * g.cw + 40 && Abs(pt[2] - g.cy) <= 2 * g.ch + 40)
+                    if (Mod(A_Index, 4) = 1 && Abs(pt[1] - g.cx) <= fx && Abs(pt[2] - g.cy) <= fy)
                         list.Push(pt)
     return list
 }
 
 ; Points of the enemies' path: the arrow that comes in by the way in (inside
 ; the walls and 80 px around), then the line from the way in to the circle
-; (the whole path if no arrow is seen)
-WayInPath(g, paths, wayIn) {
-    ox := g.cx, oy := g.cy - WALL_DISK_DY, path := WayArrows(g, paths, wayIn)
+; (the whole path if no arrow is seen). far: px from the core instead of these 80
+WayInPath(g, paths, wayIn, far := 0) {
+    ox := g.cx, oy := g.cy - WALL_DISK_DY, path := WayArrows(g, paths, wayIn, far)
     loop 11
         path.Push([wayIn[1] + (ox - wayIn[1]) * (A_Index - 1) / 10, wayIn[2] + (oy - wayIn[2]) * (A_Index - 1) / 10])
     return path
@@ -1867,15 +1889,22 @@ PlaceStadiumCannons(g, wayIn, openAt, paths := 0) {
     spots := PathCannonSpots(g, wayIn, openAt, paths)
     WallLog("cannon (key " STADIUM_CANNON_KEY "): " spots.Length " spot(s), opening on the " WallEdgeName(g, openAt[1], openAt[2]) " side")
     n := 0, placed := 0
-    for s in spots {
-        if (n >= CANNON_TRIES || !CannonsLeft())
-            break
-        if !CannonFree(s[1], s[2], CANNON_GAP_TIGHT)          ; too close to the one just placed
-            continue
-        n++, ok := PlaceCannon(s[1], s[2], s[3], 0, &how)
-        WallLog("   cannon at " s[1] "," s[2] (s[6] ? " in the path" : " beside the path") " to the " s[3] " (" how ", " s[4] " path points in front)" (ok = 0 ? ": refused" : ""))
-        if (ok != 0)
-            placed++, defenseSpots.Push(s)
+    clicked := []
+    loop 2 {
+        for s in spots {
+            if (n >= CANNON_TRIES || !CannonsLeft())
+                break 2
+            if (!CannonFree(s[1], s[2], CANNON_GAP_TIGHT) || NearPoint(clicked, s[1], s[2], 10))     ; too close to the one just placed, or refused there
+                continue
+            clicked.Push(s), n++, ok := PlaceCannon(s[1], s[2], s[3], 0, &how)
+            WallLog("   cannon at " s[1] "," s[2] (s[6] ? " in the path" : " beside the path") " to the " s[3] " (" how ", " s[4] " path points in front)" (ok = 0 ? ": refused" : ""))
+            if (ok != 0)
+                placed++, defenseSpots.Push(s)
+        }
+        ; one left: closer to the first one, or to the base, rather than along a wall (user
+        ; 29/12/2026: "il faut vraiment que les canons soient devant le path")
+        spots := CannonSpots(g, paths, wayIn, openAt, , CANNON_GAP_TIGHT, , true, CANNON_ON_CLOSE)
+        spots.Push(CannonSpots(g, paths, wayIn, openAt, , CANNON_GAP_TIGHT, , , CANNON_ON_CLOSE)*)
     }
     if (WALL_CANNON_ON && CannonsLeft()) {
         r := PlaceWallCannons(g, wayIn, openAt, paths)
@@ -2006,12 +2035,17 @@ PlaceStadiumGummies(g, wayIn, openAt, paths := 0) {
         return 0
     }
     WallLog("gummy balls (key after 0):")
-    placed := 0, n := 0, lines := [], tried := [], tooFar := 10 ** 6
+    global gummyOutFails
+    placed := 0, n := 0, lines := [], tried := [], tooFar := 10 ** 6, outs := 0
     while (placed < GUMMY_MAX && n < GUMMY_TRIES && DefenseLeft(R_GUMMY_COUNT)) {
-        if !(s := GummySpot(g, wayIn, openAt, paths, lines, tried, tooFar))
+        s := outs < GUMMY_OUT_TRIES && gummyOutFails < GUMMY_OUT_FAILS ? GummyOutside(g, wayIn, paths, tried) : 0
+        if (out := IsObject(s))
+            outs++
+        else if !(s := GummySpot(g, wayIn, openAt, paths, lines, tried, tooFar))
             break
         n++, tried.Push([s.x, s.y])
-        what := "   gummy ball at " s.x "," s.y " " (s.vertical ? "up-down" : "left-right") ", " Round(s.len) " px between two walls"
+        what := "   gummy ball at " s.x "," s.y " " (s.vertical ? "up-down" : "left-right") ", " (out ? "before the way in" : Round(s.len) " px between two walls")
+            . ", path " Round(s.far) " px from the base"
         HoverPoint(s.x, s.y)
         PictureWait(80)
         ground := GummyColors(s.x, s.y), before := WallCountMask(R_GUMMY_COUNT)
@@ -2019,6 +2053,13 @@ PlaceStadiumGummies(g, wayIn, openAt, paths := 0) {
         Sleep(WALL_QUICK_KEY_WAIT)
         color := TurnGummy(s.x, s.y, s.vertical, ground, &how)
         square := GummySquare(s.x, s.y)
+        if (out && (color != "pink" || square != "blue")) {        ; nothing known of the walls there: only what the game shows for sure
+            SendGameKey("q")
+            Sleep(WALL_QUICK_CLICK_WAIT)
+            gummyOutFails++
+            WallLog(what " (" how ", " (square = "" ? "square not read" : square " square") "): not clicked")
+            continue
+        }
         if (color = "yellow" || square = "red") {
             SendGameKey("q")
             Sleep(WALL_QUICK_CLICK_WAIT)
@@ -2033,29 +2074,80 @@ PlaceStadiumGummies(g, wayIn, openAt, paths := 0) {
         PictureWait(WALL_QUICK_CLICK_WAIT + WALL_COUNT_WAIT)
         ok := WallCountChange(before, R_GUMMY_COUNT)
         WallLog(what " (" how ", " (square = "" ? "square not read" : square " square") ")" (ok = 0 ? ": refused" : ""))
+        if out
+            gummyOutFails := ok = 0 ? gummyOutFails + 1 : 0
         if (ok != 0)
-            placed++, lines.Push(s)
+            placed++, out ? 0 : lines.Push(s)
     }
     path := placed ? SaveDebugCapture("StadiumGummy", , STADIUM_WALL_CAPTURES) : ""
     WallLog("   " placed " gummy ball(s) placed, " n " spot(s) tried" (path != "" ? " (capture: " path ")" : ""))
     return placed
 }
 
+; Across the arrows just before the way in. The launcher is on them, or beside them if a defense is there.
+; { x, y, vertical, pos, len: 0 (not known), far: px from the base to the path }, 0 if none
+GummyOutside(g, wayIn, paths, tried) {
+    ox := g.cx, oy := g.cy - WALL_DISK_DY, best := 0
+    if !IsObject(paths)
+        return 0
+    for way in paths {
+        if ((way.ex - wayIn[1]) ** 2 + (way.ey - wayIn[2]) ** 2 > STATUE_WAY_NEAR ** 2)
+            continue
+        for pt in way.pts {
+            far := Sqrt((pt[1] - ox) ** 2 + (pt[2] - oy) ** 2), off := Abs(far - GUMMY_OUT_FIRST)
+            if (far < GUMMY_OUT[1] || far > GUMMY_OUT[2] || (best && off >= best.off) || !OutsideWalls(g, pt[1], pt[2]))
+                continue
+            across := 0, along := 0, n := 0                ; the way the path goes there
+            for q in way.pts
+                if ((q[1] - pt[1]) ** 2 + (q[2] - pt[2]) ** 2 <= 30 ** 2)
+                    across += Abs(q[1] - pt[1]), along += Abs(q[2] - pt[2]), n++
+            if (n < 5)
+                continue
+            vertical := across > along
+            for shift in [0, 24, -24, 40, -40] {
+                x := Round(pt[1] + (vertical ? 0 : shift)), y := Round(pt[2] + (vertical ? shift : 0))
+                if (y > GUMMY_OUT_BOTTOM || !OutsideWalls(g, x, y) || NoDefenseThere(x, y) || !CannonFree(x, y, GUMMY_LAUNCHER_GAP))
+                    continue
+                ok := true
+                for s in tried                             ; another line, not the same one from another place
+                    ok := ok && Abs(vertical ? s[1] - x : s[2] - y) >= GUMMY_LINE_GAP - 8
+                if !ok
+                    continue
+                best := { x: x, y: y, vertical: vertical, pos: vertical ? x : y, len: 0, off: off, far: far }
+                break
+            }
+        }
+    }
+    return best
+}
+
+; Outside the ring of walls, or in a corner square left outside
+OutsideWalls(g, x, y) => Max(Abs(x - g.cx) - 2 * g.cw, Abs(y - g.cy) - 2 * g.ch) >= 20 || InRingSquare(g, stadiumOut, x, y, -8)
+
 ; The best spot left for a ball: the line that meets the most of the enemies'
-; path for its length (short = it comes back often), the closest to their way
-; in, between two walls or rocks of the ring.
-; { x, y, vertical, pos, len: between the two walls }, 0 if none
+; path for its length (short = it comes back often), far from the base,
+; between two walls or rocks of the ring.
+; { x, y, vertical, pos, len: between the two walls, far: px from the base to the path it meets }, 0 if none
 GummySpot(g, wayIn, openAt, paths, lines, tried, maxLen := 10 ** 6) {
+    s := GummyInside(g, wayIn, openAt, paths, lines, tried, maxLen, GUMMY_LINE_GAP, CANNON_GAP_TIGHT)
+    if (lines.Length && (!s || s.far < GUMMY_BASE))              ; nothing else far from the base: closer to the first ball's line
+        if ((near := GummyInside(g, wayIn, openAt, paths, lines, tried, maxLen, GUMMY_LINE_TIGHT, GUMMY_LAUNCHER_GAP)) && (!s || near.far > s.far))
+            return near
+    return s
+}
+
+GummyInside(g, wayIn, openAt, paths, lines, tried, maxLen, lineGap, defenseGap) {
     ox := g.cx, oy := g.cy - WALL_DISK_DY, path := WayInPath(g, paths, wayIn)
     loop 11                                    ; the opening to the way in
         path.Push([openAt[1] + (wayIn[1] - openAt[1]) * (A_Index - 1) / 10, openAt[2] + (wayIn[2] - openAt[2]) * (A_Index - 1) / 10])
-    ; one point for each 8x8 px of the path; the enemies are the most numerous at their way in
+    ; one point for each 8x8 px of the path
     cells := Map(), pts := []
     for pt in path
         cells[Round(pt[1] / 8) * 1000 + Round(pt[2] / 8)] := true
     for k in cells {
         px := (k // 1000) * 8, py := Mod(k, 1000) * 8
-        pts.Push([px, py, 1 + 2 * Max(0, 1 - Sqrt((px - openAt[1]) ** 2 + (py - openAt[2]) ** 2) / GUMMY_NEAR)])
+        d := Sqrt((px - ox) ** 2 + (py - oy) ** 2)
+        pts.Push([px, py, d < GUMMY_BASE ? 0.02 : 1 + 2 * Min(1, (d - GUMMY_BASE) / GUMMY_DEEP), d])
     }
     best := 0
     for vertical in [true, false] {
@@ -2085,7 +2177,7 @@ GummySpot(g, wayIn, openAt, paths, lines, tried, maxLen := 10 ** 6) {
                 pos := Round(from + 18)
                 while (pos <= from + size - 18) {
                     if (Abs(pos - (vertical ? ox : oy)) >= GUMMY_CORE && b - a < maxLen) {
-                        if ((s := GummyOnLine(g, vertical, pos, a, b, pts, lines, tried)) && (!best || s.score > best.score))
+                        if ((s := GummyOnLine(g, vertical, pos, a, b, pts, lines, tried, lineGap, defenseGap)) && (!best || s.score > best.score))
                             best := s
                     }
                     pos += 6
@@ -2101,22 +2193,22 @@ GummyAtOpening(x, y, openAt) => (x - openAt[1]) ** 2 + (y - openAt[2]) ** 2 < 35
 
 ; The best place for the launcher on one line (x = pos or y = pos, from a to
 ; b), 0 if none: not on a defense, beside the path if there is room
-GummyOnLine(g, vertical, pos, a, b, pts, lines, tried) {
+GummyOnLine(g, vertical, pos, a, b, pts, lines, tried, lineGap, defenseGap) {
     for l in lines
-        if (l.vertical = vertical && Abs(l.pos - pos) < GUMMY_LINE_GAP)
+        if (l.vertical = vertical && Abs(l.pos - pos) < lineGap)
             return 0
-    hits := 0, met := 0
+    hits := 0, met := 0, far := 0
     for pt in pts {
         at := vertical ? pt[2] : pt[1]
         if (Abs((vertical ? pt[1] : pt[2]) - pos) <= GUMMY_WIDTH && at > a + 5 && at < b - 5)
-            hits += pt[3], met++
+            hits += pt[3], met++, far := Max(far, pt[4])
     }
     if (met < 2)
         return 0
     best := 0, at := a + GUMMY_END
     while (at <= b - GUMMY_END) {
         x := Round(vertical ? pos : at), y := Round(vertical ? at : pos), at += 6
-        if (NoDefenseThere(x, y) || !CannonFree(x, y, CANNON_GAP_TIGHT))
+        if (NoDefenseThere(x, y) || !CannonFree(x, y, defenseGap))
             continue
         ok := true
         for s in tried
@@ -2128,7 +2220,7 @@ GummyOnLine(g, vertical, pos, a, b, pts, lines, tried) {
             near := Min(near, (pt[1] - x) ** 2 + (pt[2] - y) ** 2)
         score := 100 * hits / (b - a) * (near >= GUMMY_PATH_MIN ** 2 ? 1 : 0.8)
         if (!best || score > best.score)
-            best := { x: x, y: y, vertical: vertical, pos: pos, len: b - a, score: score }
+            best := { x: x, y: y, vertical: vertical, pos: pos, len: b - a, score: score, far: far }
     }
     return best
 }
@@ -2419,15 +2511,15 @@ CannonSpots(g, paths, wayIn, openAt, maxDist := CANNON_PATH_MAX, gap := CANNON_G
             fx += pt[1] - ox, fy += pt[2] - oy
     fl := Max(1, Sqrt(fx * fx + fy * fy)), fx /= fl, fy /= fl
     facing := Map("left", -fx, "right", fx, "up", -fy, "down", fy)
-    cand := [], y := g.cy - 2 * g.ch + 25
+    edge := on ? CANNON_ON_EDGE : 25, cand := [], y := g.cy - 2 * g.ch + edge
     ; around the circle the path is not worth aiming at (the shot ends on it)
     aim := []
     for pt in path
         if ((pt[1] - ox) ** 2 + (pt[2] - oy) ** 2 >= (STATUE_DIST - 20) ** 2)
             aim.Push(pt)
-    while (y <= g.cy + 2 * g.ch - 25) {
-        x := g.cx - 2 * g.cw + 25
-        while (x <= g.cx + 2 * g.cw - 25) {
+    while (y <= g.cy + 2 * g.ch - edge) {
+        x := g.cx - 2 * g.cw + edge
+        while (x <= g.cx + 2 * g.cw - edge) {
             if ((x - ox) ** 2 + (y - oy) ** 2 >= fromBase ** 2 && !NoDefenseThere(x, y) && !NotInside(g, x, y)) {
                 near := 10 ** 9, hit := Map("left", 0, "down", 0, "right", 0, "up", 0)
                 for pt in on ? arrows : path
@@ -2471,6 +2563,16 @@ CannonSpots(g, paths, wayIn, openAt, maxDist := CANNON_PATH_MAX, gap := CANNON_G
     }
     if (spots.Length < need && gap > CANNON_GAP_TIGHT)
         return CannonSpots(g, paths, wayIn, openAt, maxDist, CANNON_GAP_TIGHT, need, on, fromBase)
+    if (on && need = 2 && spots.Length = 1) {                       ; the best spot alone takes all the room: the best two together
+        two := 0
+        for i, a in cand
+            if CannonFree(a[1], a[2], gap)
+                for j, b in cand
+                    if (j > i && (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2 >= gap ** 2 && (!two || a[5] + b[5] > two[1][5] + two[2][5]) && CannonFree(b[1], b[2], gap))
+                        two := a[5] >= b[5] ? [a, b] : [b, a]
+        if two
+            return two
+    }
     if (!on && spots.Length < need && maxDist < CANNON_RANGE)      ; rocks and defenses everywhere near the path: farther
         return CannonSpots(g, paths, wayIn, openAt, CANNON_RANGE, gap, need)
     return spots
@@ -2754,7 +2856,7 @@ PathMineSpots(g, openAt, paths) {
             for pt in pts {
                 x := Round(pt[1] + side * px), y := Round(pt[2] + side * py), d := Sqrt((x - ox) ** 2 + (y - oy) ** 2)
                 if (d < PATH_MINE_FROM || d > MINE_PATH_FAR || y > WALL_PLAY_AREA[4] - 20 || NoDefenseThere(x, y) || InZones(MINE_NO_CLICK, x, y)
-                    || OnStadiumRock(g, x, y) || !CannonFree(x, y, PATH_MINE_FREE) || MineOnUnit(x, y))
+                    || OnStadiumRock(g, x, y) || !CannonFree(x, y, PATH_MINE_FREE) || MineOnUnit(x, y) || MineOnWall(g, x, y, PATH_MINE_WALL))
                     continue
                 far := Abs(d - MINE_PATH_BEST), i := 1
                 while (i <= list.Length && list[i][3] <= far)
@@ -2764,7 +2866,7 @@ PathMineSpots(g, openAt, paths) {
             for s in list {
                 free := true
                 for o in spots
-                    free := free && (o[1] - s[1]) ** 2 + (o[2] - s[2]) ** 2 >= PATH_MINE_GAP ** 2
+                    free := free && (o[1] - s[1]) ** 2 + (o[2] - s[2]) ** 2 >= (Abs(side) = 30 || !side ? PATH_MINE_GAP : PATH_MINE_CLOSE) ** 2
                 if free
                     spots.Push([s[1], s[2]])
             }
@@ -2837,25 +2939,38 @@ MinePathDist(x, y, openAt, paths) {
 ; The points to try, in order, for the n-th mine of a wall (its middle, then each side), just
 ; behind it: the base's side. None: something of ours is there, or a game button
 MinePoints(g, w, n) {
-    points := [], along := [0, MINE_ALONG, -MINE_ALONG][n]
-    for d in MineDepths(g, w) {
-        at := MineBehind(g, w, d, along)
-        if !(NoDefenseThere(at[1], at[2]) || InZones(MINE_NO_CLICK, at[1], at[2]) || !CannonFree(at[1], at[2], MINE_FREE) || MineOnUnit(at[1], at[2]) || NearPoint(stadiumMines.at, at[1], at[2], MINE_APART))
-            points.Push(at)
-    }
+    points := []
+    for along in (n = 1 ? [0, 14, -14] : [n = 2 ? MINE_ALONG : -MINE_ALONG])         ; a corner: away from the next wall
+        for d in (n = 1 ? MINE_IN : MINE_IN_MORE) {
+            at := MineBehind(g, w, d, along)
+            if !(NoDefenseThere(at[1], at[2]) || InZones(MINE_NO_CLICK, at[1], at[2]) || !CannonFree(at[1], at[2], MINE_FREE) || MineOnUnit(at[1], at[2]) || MineOnWall(g, at[1], at[2]) || NearPoint(stadiumMines.at, at[1], at[2], MINE_APART))
+                points.Push(at)
+        }
     return points
 }
 
-MineDepths(g, w) => !w.vertical ? (w.y < g.cy ? MINE_IN_TOP : MINE_IN) : w.x < g.cx && w.y < g.cy ? MINE_IN_LEFT_TOP : MINE_IN
+; "deep" px behind the wall's line, inside, and "along" px beside its middle
+MineBehind(g, w, deep, along := 0) {
+    at := WallLineAt(g, w, along)
+    return w.vertical ? [Round(at[1] + (w.x < g.cx ? deep : -deep)), Round(at[2])] : [Round(at[1]), Round(at[2] + (w.y < g.cy ? deep : -deep))]
+}
 
-; "deep" px behind the wall, inside, and "along" px beside its middle
-MineBehind(g, w, deep, along := 0) => w.vertical ? [Round(w.x + (w.x < g.cx ? deep : -deep)), Round(w.y + along)]
-                                                 : [Round(w.x + along), Round(w.y + (w.y < g.cy ? deep : -deep))]
+; Too close to a wall, there now or still to come: it could not be placed again once broken
+MineOnWall(g, x, y, gap := MINE_WALL_GAP) {
+    for list in [stadiumWalls, wallLater, wallToBuy]
+        for w in list {
+            at := WallLineAt(g, w), half := (w.vertical ? g.ch : g.cw) / 2
+            across := Abs(w.vertical ? x - at[1] : y - at[2]), past := Max(0, Abs(w.vertical ? y - at[2] : x - at[1]) - half)
+            if (across ** 2 + past ** 2 < gap ** 2)
+                return true
+        }
+    return false
+}
 
 ; Another wall of the same square has its mine: it does for both, whatever comes in crosses the
 ; middle of the square. Returns true, and keeps it as this wall's mine too
 MineShared(g, w) {
-    here := MineBehind(g, w, MineDepths(g, w)[1])
+    here := MineBehind(g, w, MINE_IN[1])
     for key, at in stadiumMines.walls {
         if ((at[1] - here[1]) ** 2 + (at[2] - here[2]) ** 2 > MINE_SHARED ** 2)
             continue
@@ -3018,10 +3133,16 @@ StatueAsClose(cand, where, steps, most, &tried, &n) {
 ; The best of these points at "near" px or more, STATUE_AROUND_GAP from the statues, towers
 ; and cannons already there (0 = none)
 StatueBestPoint(cand, near) {
-    best := 0
-    for c in cand
-        if (c[3] >= near && (!best || c[4] < best[4]) && CannonFree(c[1], c[2], c.Length > 4 ? c[5] : STATUE_AROUND_GAP))
-            best := c
+    best := 0, kept := cannonKept
+    loop 2 {                                    ; off the places kept for the cannons first
+        for c in cand
+            if (c[3] >= near && (!best || c[4] < best[4]) && CannonFree(c[1], c[2], c.Length > 4 ? c[5] : STATUE_AROUND_GAP)
+                && !NearPoint(kept, c[1], c[2], CANNON_GAP_TIGHT))
+                best := c
+        if best
+            break
+        kept := []
+    }
     return best
 }
 
@@ -4004,8 +4125,8 @@ PlaceSpare(g, st, list) {
 ; panel titled "Defense"
 DestroyWall(g, w, st) {
     SendGameKey("q")
-    for off in [0, -20, 20] {
-        x := w.hx + (w.vertical ? 0 : off), y := w.hy + (w.vertical ? off : 0)
+    for at in WallBricks(g, w) {
+        x := at[1], y := at[2]
         if (InWallUi(x, y) || OnMatchButton(x, y))
             continue
         CloseDefensePanel()
@@ -4028,8 +4149,94 @@ DestroyWall(g, w, st) {
         WallLog("wall " w.key " destroyed")
         return true
     }
-    WallLog("wall " w.key ": not destroyed")
+    path := SaveDebugCapture("StadiumWallNotBroken", , true)
+    WallLog("wall " w.key ": not destroyed" (path != "" ? " (capture: " path ")" : ""))
     return false
+}
+
+; Where a wall can be clicked: its bricks are drawn past its line, away from the base. On the line
+; itself the click fell on the ground half of the time (29/12/2026: 6 matches with the base left closed)
+WallBricks(g, w) {
+    points := []
+    for spot in [[0, 11], [-18, 11], [18, 11], [0, 16], [0, 6]] {
+        at := WallLineAt(g, w, spot[1])
+        points.Push(w.vertical ? [at[1] + (w.x >= g.cx ? spot[2] : -spot[2]), at[2]] : [at[1], at[2] + (w.y >= g.cy ? spot[2] : -spot[2])])
+    }
+    return points
+}
+
+; The life line of a wall on the screen, "along" px from its middle (as WallLineCover)
+WallLineAt(g, w, along := 0) => w.vertical
+    ? [w.x + (w.x >= g.cx ? 1 : -1) * Round(-6 + 0.075 * (w.y + along - g.cy)), w.y + along]
+    : [w.x + along, w.y + Round(15.5 - 0.031 * (w.y - g.cy))]
+
+; How many paths now. More than before: read again, the arrows move for a moment
+PathsNow(g, was) {
+    n := CorePaths(g).Length
+    loop 2 {
+        if (n <= was)
+            break
+        Sleep(400)
+        n := Min(n, CorePaths(g).Length)
+    }
+    return n
+}
+
+; One wall more and there are MORE paths than before: it closed the last way in, the enemies come from
+; everywhere again (user 29/12/2026: "2 paths, you put one, a third one appears: break it"). Taken away,
+; never placed again on that side in this match. True: it was that
+WallBringsPaths(g, e, st, was) {
+    if (!was || (n := PathsNow(g, was)) <= was)
+        return false
+    WallLog("side " e.key ": " was " path(s) before this wall, " n " with it: every way in was closed, taken away")
+    if !DestroyWall(g, e, st)
+        return false
+    wallCover[e.key] := true
+    AddToLog("Heaven's Stadium: a wall closed every way in, taken away")
+    Sleep(ONE_PATH_WAIT)
+    return true
+}
+
+; Everything is placed and the enemies still come from everywhere: no way in is left. The wall the
+; closest to an arrow is taken away (those of the way in by a corner first). Returns that wall, 0 = none
+global BASE_CLOSED_PATHS := 3
+OpenBaseAgain(g, st, openAt) {
+    if (st.HasOwnProp("few") || !stadiumWalls.Length || (n := PathsNow(g, BASE_CLOSED_PATHS - 1)) < BASE_CLOSED_PATHS)
+        return 0
+    WallLog(n " paths with the walls up: every way in is closed")
+    list := [], paths := ArrowPaths(g), first := Map()
+    if st.HasOwnProp("elbow") {
+        if st.elbow.door
+            first[st.elbow.door.key] := true
+        for w in st.elbow.shut
+            first[w.key] := true
+    }
+    for w in stadiumWalls {
+        if ((w.HasOwnProp("hidden") && w.hidden) || WallTopSide(g, w))
+            continue
+        w.openRank := MinePathDist(w.x, w.y, openAt, paths) + (first.Has(w.key) ? -1000 : 0), i := 1
+        while (i <= list.Length && list[i].openRank <= w.openRank)
+            i++
+        list.InsertAt(i, w)
+    }
+    for w in list {
+        if (A_Index > 3)
+            break
+        if !DestroyWall(g, w, st)
+            continue
+        Sleep(ONE_PATH_WAIT)
+        if ((now := PathsNow(g, BASE_CLOSED_PATHS - 1)) < n) {
+            wallCover[w.key] := true
+            WallLog("wall " w.key " taken away: " now " path(s) now")
+            AddToLog("Heaven's Stadium: every way in was closed, one wall taken away")
+            return w
+        }
+        QuickWall(w, st)                       ; not that one: back
+        if (w.counted != 0)
+            st.placed++, stadiumWalls.Push(w)
+    }
+    WallLog("no wall changed the paths: THE BASE MAY BE CLOSED")
+    return 0
 }
 
 ; The corners still walled on their outer sides: closed on the base's side too (user 26/12/2026:
@@ -4048,7 +4255,13 @@ FillCross(g, st, openAt, paths) {
     if !list.Length
         return
     WallLog("ring: " hand + WALLS_SPARE " wall(s) in hand, corner(s) closed on the base's side too:" keys)
-    if PlaceSpare(g, st, list)
+    all := PlaceSpare(g, st, list), i := list.Length
+    while (i >= 1) {                           ; the last ones first, until one path is left again
+        e := list[i--]
+        if (SideOfAny(stadiumWalls, e.key) && WallBringsPaths(g, e, st, 1))
+            all := false
+    }
+    if all
         for k in corners
             stadiumOut[k] := true
 }

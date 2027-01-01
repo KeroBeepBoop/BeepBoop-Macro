@@ -32,14 +32,17 @@ class GrayFilm {
         g.BackColor := COLOR_BG
         SetFont(g, "s13 Bold cWhite")
         g.Add("Text", Format("x0 y14 w{} h26 Center", FILM_BOX_W), "Click to interact")
-        SetFont(g, "s9 Norm c9AA5CE")
-        g.Add("Text", Format("x10 y44 w{} h34 Center", FILM_BOX_W - 20), help)
+        SetFont(g, "s9 Norm c" TINT.help)
+        this.help := g.Add("Text", Format("x10 y44 w{} h34 Center", FILM_BOX_W - 20), help)
         try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", g.Hwnd, "UInt", 33, "Int*", 2, "UInt", 4)          ; rounded corners
         this.film.Show("Hide w100 h100"), g.Show("Hide w" FILM_BOX_W " h" FILM_BOX_H)
         DllCall("SetWindowPos", "Ptr", this.film.Hwnd, "Ptr", g.Hwnd, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x213)     ; under the text
         this.onDown := (wParam, lParam, msg, hwnd) => this.Is(hwnd) ? SetTimer(this.onClick, -1) : ""
         OnMessage(0x201, this.onDown)                      ; WM_LBUTTONDOWN
     }
+
+    ; The colors of TINT have changed
+    Tint() => (this.box.BackColor := COLOR_BG, this.help.SetFont("c" TINT.help))
 
     Is(hwnd) => hwnd = this.film.Hwnd || hwnd = this.box.Hwnd
 

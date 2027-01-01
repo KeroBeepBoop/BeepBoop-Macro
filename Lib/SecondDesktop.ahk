@@ -73,13 +73,12 @@ ShowSecondDesktop(*) {
 
 SecondDesktopPopup(allow, title) {
     pop := PopupWindow(title, PopupOwner()), w := 470, x := POP_PAD, fw := w - 2 * POP_PAD
-    y := PopupBottom(PopupText(pop, x, POP_BAR_H + POP_PAD, fw, "The macro plays in a second desktop of this PC, shown in a window. "
-        . "Hide this window: the macro plays on, your mouse and keyboard stay free.", , 10)) + 14
-    lines := ["The macro closes here and opens there by itself, with Roblox. Then press Start.",
-              "It is your own Windows account: same settings and same Roblox account. Don't play with this account elsewhere meanwhile.",
-              "Programs that start with Windows start there too. Windows may ask for your password."]
+    y := PopupBottom(PopupText(pop, x, POP_BAR_H + POP_PAD, fw, "The macro plays in a second desktop, in a window. Hide it: your mouse and keyboard stay free.", , 10)) + 14
+    lines := ["The macro closes here and opens there, with Roblox. Then press Start.",
+              "Same Windows and Roblox account: don't play on it elsewhere meanwhile.",
+              "Your startup programs open there too. Windows may ask for your password."]
     if allow
-        lines.Push("Windows asks an administrator to allow it on this PC (it can be turned off again here).")
+        lines.Push("An administrator must allow it (can be turned off here).")
     for line in lines {
         PopupText(pop, x, y, 12, "•", POP_HELP)
         y := PopupBottom(PopupText(pop, x + 14, y, fw - 14, line, POP_HELP)) + 6

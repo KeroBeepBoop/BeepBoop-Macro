@@ -170,6 +170,8 @@ global SETTINGS_SCHEMA := [
     ["Dungeon", "SaveCaptures",      "DungeonCaptures",   "bool"],   ; pictures of the paths, shop, shrine, chests to Discord and Debug (DungeonShot, Dungeon.ahk)
     ["Infinite", "Leave",            "InfiniteLeave",     "bool"],   ; infinite left at a wave (LeaveWave, Match.ahk; user 24/12/2026), off = never
     ["Infinite", "LeaveWave",        "InfiniteLeaveWave", "int"],
+    ["Portal",  "PlayWhatGivesIt",   "PortalUsual",       "bool"],   ; no portal left: the Infinite that gives it (PlayWithoutPortal, Navigation.ahk), off = the next one
+    ["Portal",  "NoPortalMap",       "PortalNoneMap",     "str"],
     ["Survival", "HostKeys",         "SurvivalHostKeys",  "str"],    ; SURVIVAL_HOST_KEYS
     ["Survival", "NoKeys",           "SurvivalNoKeys",    "str"],
     ["Survival", "WaitFull",         "SurvivalWaitFull",  "bool"],   ; own lobby started at 4/4 (Stadium.ahk, SurvivalWaitFull)
@@ -201,6 +203,7 @@ global SETTINGS_SCHEMA := [
 ]
 ; Map settings saved as a whole section: [AppConfig property, value type]
 global MAP_SETTINGS := [["DungeonScores", "int"], ["ShopBuy", "bool"], ["ShrineScores", "int"],
+                       ["SkyTiers", "bool"],        ; tiers of the Sky Portals to open (SkyPortal.ahk)
                        ["Matchmaking", "bool"], ["Replay", "bool"]]   ; Play options (PlayItems)
 ; Unit slot fields (sections Unit1 .. Unit6)
 global UNIT_FIELDS := [["Enabled", "bool"], ["Option", "str"], ["Count", "int"], ["MaxUpgrade", "str"], ["Target", "str"]]
@@ -223,6 +226,7 @@ DefaultConfig() {
                 ReplayDungeon: true, BuyKeys: false, StopAt2HP: true,
         StopAt2HPMap: "Shibuya Portal", NoKeysMap: "Shibuya Portal", DungeonCaptures: false,
         InfiniteLeave: true, InfiniteLeaveWave: 40,
+        PortalUsual: true, PortalNoneMap: "Shibuya District Infinite",
         SurvivalHostKeys: "Use first", SurvivalNoKeys: "Join Players", SurvivalSearchSec: 60, SurvivalWaitFull: true, SurvivalBoosts: "Best wave", SurvivalBuyCandy: true,     ; Stadium Survival with no Host Key left (SURVIVAL_NO_KEYS)
         StadiumUnitsAt: "Path entry",                              ; Heaven's Stadium units: octagon point by the way in, or the way in (STADIUM_UNITS_AT)
         StadiumTimeStop: true, StadiumBuyUpgrades: true,
@@ -231,6 +235,7 @@ DefaultConfig() {
             "Shop", 50, "Shrine", 80, "Hoard", 30, "Chest", 20, "RareChest", 100,
             "Explosive", -10, "Flying", -15, "Health", -200, "HoardDrop", -30, "Shield", -22,
             "ShopPrice", -30, "Speed", -20, "Regen", -25, "Random", -30),
+        SkyTiers: Map("T3", true, "T4", true, "T5", true, "T6", true, "T7", true, "T8", true, "T9", true, "T10", true, "T11", true, "T12", true),
         ShopBuy: Map(
             "MaskOfRiches", true, "GoldenMushroom", true, "GoldenBranch", true, "PhilosopherStone", true,
             "GenieLamp", true, "GoldenFishhook", true, "Fishhook", true, "Scimitar", true, "Sword", true,
@@ -889,7 +894,8 @@ ActivitiesOf(category) {
         case "Misty":           return ["Misty Village - Day", "Misty Village - Night", "Misty Village - Blood Moon", "Misty Tower"]
         case "Heaven's Stadium": return [STADIUM_CLIMB, STADIUM_FIGHT, STADIUM_SURVIVAL]
         case "Summer Event":    return ["Summer Event"]
-        case "Portals":         return ["Shibuya Portal", "Deception Portal", "Cursed Womb"]
+        case "Portals":         return ["Shibuya Portal", "Deception Portal", "Noble Portal", "Eclipse Portal", "Puppet Portal", "Demon Leader's Portal",
+                                        "Explosion Mage's Portal", "Restriction Portal", "Divine Treasure Portal", "Sky Portal", "Cursed Womb"]
         case "Artifacts":       return ["Artifacts"]
         default:                return ["Dungeon"]
     }

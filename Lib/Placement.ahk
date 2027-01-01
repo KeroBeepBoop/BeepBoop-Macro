@@ -933,6 +933,7 @@ SpiralLotusPlacement() {
             case "Hill", "Carrot": placed := PlaceHillUnits(slot, s, lotus.home)
             case "Buffer": placed := PlaceBufferUnits(slot, s, lotus)
             case "Griffin": placed := PlaceGriffin(slot, s)             ; Griffin.ahk: out of reach of the others
+            case "Magician": placed := PlaceMagicians(slot, s, lotus)   ; Gums.ahk: Stadium, close enough to his gums
             case "Rukia":  placed := PlaceRukiaUnits(slot, s, lotus)    ; Rukia.ahk: ability after the other units, ON 21 s apart
             case "Farm":
                 if AppConfig.FarmsApart {
@@ -1377,6 +1378,7 @@ PlaceLotusUnits(slot, s, lotus, placed, target, sameHome := false, most := SPOTS
             retrySpot := true
         } else if CheckInfinitePlacement() {
             AddToLog("Infinite Placement Detected. Backtracking")
+            CheckSettingsNow()
             placed := BacktrackPlacements(slot, s, placed, target)
             if (placed < target) {
                 PlacementLimitAlert(slot, placed, target)

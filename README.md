@@ -76,13 +76,13 @@ Leave the role on Other for a normal unit. These units need their own role:
 
 ## The other tabs
 
-Activity shows the options of what you play: Find Match and Replay, dungeon shop and shrine choices, or where units go in Heaven's Stadium. For an infinite, you can also choose the wave to leave at. For Stadium Climb, "Buy upgrades with the tickets" buys the shop's upgrades after each floor.
+Activity shows the options of what you play: Find Match and Replay, dungeon shop and shrine choices, or where units go in Heaven's Stadium. For an infinite, you can also choose the wave to leave at. For Stadium Climb, "Buy upgrades with the tickets" buys the shop's upgrades after each floor. For Portals, choose which one to open and what to play when you have none left.
 
-Maps sets the camera and the walk at the start of each map. Most people never need to touch it.
+Maps sets the camera and the walk at the start of each map. Type a name in the search box to find a map. Sky Island can have one setup for each set of open paths, named by their colors on the minimap (R, G, B). Most people never need to touch it.
 
 Cards is the order in which cards are picked. Drag a card to move it.
 
-System has the Discord messages, the keys, the picture tools and an option to run Roblox at 30 FPS to use less CPU (beta).
+System has the Discord messages, the keys, the color theme, the picture tools and an option to run Roblox at 30 FPS to use less CPU (beta).
 
 ## Play as a party (beta)
 

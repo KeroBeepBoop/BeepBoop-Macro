@@ -673,38 +673,39 @@ AutoUpgradeOffSeen() {
     return ok
 }
 
-; The "Upgrade" button of the open panel: 1 bright green (enough money), 0 dark
-; green (not enough), -1 not read
+; The "Upgrade" button of the open panel: 1 bright green or yellow (enough money), 0 dark
+; green or dark yellow (not enough), -1 not read
 UpgradeAffordable() {
     ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y, bright := 0, dark := 0
     Critical("On")
     ft.ScreenShot(156 + sx, 373 + sy, 264 + sx, 377 + sy)
     for pt in PT_UPGRADE_BUTTON {
         c := ft.GetColor(pt[1] + sx, pt[2] + sy, 0), r := (c >> 16) & 0xFF, gr := (c >> 8) & 0xFF, b := c & 0xFF
-        bright += gr >= 0xB0 && r <= 0x70 && b <= 0x40
-        dark += gr >= 0x30 && gr <= 0x65 && r <= 0x30 && b <= 0x20
+        bright += gr >= 0xB0 && b <= 0x40 && (r <= 0x70 || r >= 0xE0)                        ; yellow: the next level brings an ability (29/12/2026)
+        dark += gr >= 0x30 && gr <= 0x65 && b <= 0x20 && (r <= 0x30 || (r >= 0x40 && r <= 0x68 && gr < r))
     }
     Critical("Off")
     return bright = 2 ? 1 : dark = 2 ? 0 : -1
 }
 
-; The price on that button ("Upgrade: 2600¥"), -1 when it can't be read: a text over it, or its
-; text green for a moment after an upgrade. White on green (orange when the level brings an
-; ability), grey when it is dark: the text is what has blue. The game shrinks it to the
+; The price on that button ("Upgrade: 2600¥"), -1 when it can't be read (a text over it).
+; White on green (orange when the level brings an ability), grey when it is dark: the text is what
+; has blue. It can also be green on the bright button, for minutes (28/12/2026, roblox2: 67 s
+; without upgrading with 70,000 yen): no blue then, its red is the lower one. The game shrinks it to the
 ; button's width: the size of the digits is known from the word before them (4 digits: 53 px
 ; from its "U" to its ":", 5 digits: 50). dx, dy, shot: tests only
 global COST_ZONE := [155, 372, 108, 20]            ; client: x, y, columns, rows
 UpgradeCost(dx := 0, dy := 0, shot := true) {
     z := COST_ZONE, ink := [], most := 0, i := 0
     colors := GridColors(z[1], z[2], z[3], z[4], 1, dx, dy, shot)
-    for c in colors
-        most := Max(most, c & 0xFF)
-    if (most < 50)
-        return -1
+    for c in colors                                ; (the last columns: the edge of the "R" key, up to 79)
+        if Mod(A_Index - 1, z[3]) < z[3] - 5
+            most := Max(most, c & 0xFF)
+    green := most < 50
     loop z[4] {
         row := []
         loop z[3]
-            row.Push(Max(0, Min(1, ((colors[++i] & 0xFF) / most - 0.15) / 0.75)))
+            c := colors[++i], row.Push(Max(0, Min(1, ((green ? GreenInk(c) : (c & 0xFF) / most) - 0.15) / 0.75)))
         ink.Push(row)
     }
     signs := [], sign := 0                         ; columns with ink side by side
@@ -733,6 +734,9 @@ UpgradeCost(dx := 0, dy := 0, shot := true) {
     return StrLen(text) >= 3 ? Integer(text) : -1
 }
 
+; The green text (9,246,4) in its black outline, on the green of the button (62,237,3 to 49,161,25)
+GreenInk(c) => ((c >> 8) & 0xFF) / 246 * Max(0, Min(1, (46 - ((c >> 16) & 0xFF)) / 30))
+
 ; Heaven's Stadium: R only when the price of a wall is still there after the upgrade (user
 ; 24/12/2026, WallYenKept). The price is read on the button, the yen under it, twice: they may
 ; still be going down. last: what was read before the R just pressed, 0 = none pressed in this
@@ -743,9 +747,12 @@ global KEEP_BLIND_TIME  := 10000    ; a unit whose price or yen can't be read (a
 global KEEP_BLIND_TIMES := 4        ; ...and this many times in a row: R as before
 global KEEP_HOLD_MAX    := 300000   ; a unit held back for this long (ms) with enough yen for its upgrade alone: bought anyway, never stuck
 global KEEP_FAR         := 10       ; yen left for this many times the price: the next levels of the visit without reading again (26/12/2026: "so slow upgrading")
-global keepBlindShots   := 0
+global KEEP_BLIND_NEXT  := 60000    ; ms: the units visited after that one do not wait again (each Buffer did, one after the other)
+global keepBlindUntil   := 0
+global keepBlindShots   := 0        ; this match
+global upgradeWhy       := ""       ; why the last MayUpgrade() said no (NoteUpgradeWait)
 MayUpgrade(unit, &last) {
-    global wallKeepTold, keepBlindShots
+    global wallKeepTold, keepBlindShots, keepBlindUntil, upgradeWhy := ""
     static nobody := {}
     if (!isAccessible || !(keep := WallYenKept()))
         return true
@@ -760,7 +767,8 @@ MayUpgrade(unit, &last) {
     who := unit || nobody, start := A_TickCount, changed := last ? 0 : start
     if !who.HasOwnProp("keepBlind")
         who.keepBlind := 0, who.keepBlindAt := 0, who.heldAt := 0
-    blind := who.keepBlind >= KEEP_BLIND_TIMES && start - who.keepBlindAt >= KEEP_BLIND_TIME
+    known := start < keepBlindUntil
+    blind := known || (who.keepBlind >= KEEP_BLIND_TIMES && start - who.keepBlindAt >= KEEP_BLIND_TIME)
     loop {
         if ((cost := UpgradeCost()) < 0 && MaxSeen())
             return false
@@ -784,6 +792,7 @@ MayUpgrade(unit, &last) {
                     return true
                 if (wallKeepTold != keep)
                     wallKeepTold := keep, WallLog("upgrades wait: " again " yen, the next one costs " cost ", " keep " kept for a wall")
+                upgradeWhy := again " yen, the next level costs " cost (again >= cost ? " and " keep " are kept for a wall" : "")
                 return false
             }
         }
@@ -791,18 +800,43 @@ MayUpgrade(unit, &last) {
             break
         Sleep(40)
     }
+    upgradeWhy := cost < 0 ? "its price can't be read" : !changed ? "R pressed, no new level yet" : "the yen can't be read"
     if (cost >= 0 && !changed)              ; nothing new since the last R: the next visit will tell
         return false
     if !who.keepBlind
         who.keepBlindAt := start
-    if (++who.keepBlind >= KEEP_BLIND_TIMES && start - who.keepBlindAt >= KEEP_BLIND_TIME) {
-        if (!blind && ++keepBlindShots <= 5) {
-            WallLog("the yen or the price of the upgrade can't be read for " Round((A_TickCount - who.keepBlindAt) / 1000) " s: upgraded without keeping the price of a wall")
+    who.keepBlind++
+    if (blind || (who.keepBlind >= KEEP_BLIND_TIMES && start - who.keepBlindAt >= KEEP_BLIND_TIME)) {
+        if !known
+            keepBlindUntil := A_TickCount + KEEP_BLIND_NEXT
+        if (!known && ++keepBlindShots <= 5) {
+            WallLog("the yen or the price of the upgrade can't be read for " Round((A_TickCount - who.keepBlindAt) / 1000) " s: upgraded without keeping the price of a wall (the other units too, for " KEEP_BLIND_NEXT // 1000 " s)")
             SaveDebugCapture("StadiumUpgradeBlind", , STADIUM_WALL_CAPTURES)
         }
         return true
     }
     return false
+}
+
+; The same level for UPGRADE_NOTE_AFTER ms: the log says why, once a minute (user 29/12/2026: "je
+; sais pas pourquoi il y a rien dans les logs", 85 s without a line). At the end of a visit, its panel open.
+global UPGRADE_NOTE_AFTER := 15000     ; ms
+global UPGRADE_NOTE_EVERY := 60000     ; ms
+NoteUpgradeWait(unit) {
+    if (!unit || !isAccessible || !UpgradeTabOpened() || MaxSeen())
+        return
+    level := ReadUnitLevel(), now := A_TickCount
+    ; another level, or not visited for a while (the units before it, its neighbours in turn)
+    if (!unit.HasOwnProp("noteAt") || (level >= 0 && level != unit.noteLevel) || now - unit.noteSeen > UPGRADE_NOTE_AFTER) {
+        unit.noteLevel := level, unit.noteAt := unit.noteSeen := now, unit.noteNext := now + UPGRADE_NOTE_AFTER
+        return
+    }
+    unit.noteSeen := now
+    if (now < unit.noteNext)
+        return
+    unit.noteNext := now + UPGRADE_NOTE_EVERY
+    why := upgradeWhy != "" ? upgradeWhy : (paid := UpgradeAffordable()) = 0 ? "not enough yen" : paid = 1 ? "enough yen, but R changes nothing" : "the Upgrade button can't be read"
+    AddToLog("Upgrade waiting: slot " unit.slot " at X" unit.x " Y" unit.y (level >= 0 ? ", level " level : "") ", for " Round((now - unit.noteAt) / 1000) " s: " why)
 }
 
 PressAutoUpgrade() {
@@ -1021,17 +1055,20 @@ UpgradeUnit(x, y, nbUpgrade := 3, levelCap := 0, retry := false) {
 
     if (isAccessible && levelCap > 0 && (level := ReadUnitLevel()) >= 0) {
         capped := UpgradeToCap(level, nbUpgrade, levelCap, unit)
+        if !capped
+            NoteUpgradeWait(unit)
         if (!capped && WallsWatched())
             StadiumWallTick(true)
         return capped
     }
 
-    last := 0
+    last := 0, noted := false
     loop nbUpgrade {
         Sleep(50)
         if (levelCap > 0 && LevelSeen(levelCap))
             return true
         if !MayUpgrade(unit, &last) {        ; Stadium: the price of a wall stays aside
+            NoteUpgradeWait(unit), noted := true
             if (WallsWatched() && StadiumWallTick(true))
                 return false
             break
@@ -1047,6 +1084,8 @@ UpgradeUnit(x, y, nbUpgrade := 3, levelCap := 0, retry := false) {
         if (isAccessible && WallsWatched() && StadiumWallTick(true))
             return false
     }
+    if !noted
+        NoteUpgradeWait(unit)
     Sleep(100 + UPGRADE_CYCLE_WAIT)   ; end of the cycle, before the "max upgrade" check and the next cycle
     return false
 }
