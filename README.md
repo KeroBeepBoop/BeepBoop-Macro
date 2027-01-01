@@ -84,6 +84,15 @@ Cards is the order in which cards are picked. Drag a card to move it.
 
 System has the Discord messages, the keys, the color theme, the picture tools and an option to run Roblox at 30 FPS to use less CPU (beta).
 
+## The dungeon
+
+The macro reads the map of each floor, then plays keys, treasures and coins first, cursed rooms just before the boss, and the shop last. Two things to set up:
+
+- Units tab: write the names of your DPS, buffers, slows and farms, best first. The macro picks a team for each room from these lists. "Always use it" keeps a DPS in every room, unless the room bans it.
+- Activity tab: sort the rooms and the treasures, and tick the curses you accept. For the shrines, choose which treasures are worth their curse.
+
+At "Choose a Run", it always keeps the old run.
+
 ## Play as a party (beta)
 
 The Party tab lets several players run the macro in the same matches.

@@ -506,7 +506,9 @@ BotCommandProblems(mode, botId, guildId, &who) {
 
 ; "Test Bot" button, both places. owner: "Owner<hwnd> " or ""
 ShowTestBot(owner := "") {
-    text := TestBot(&ok)
+    text := TestBot(&ok), off := ok ? DiscordOffNote() : ""
+    if (off != "")
+        text .= "`n`n" off
     Popup(text, "BeepBoop Macro - Discord bot", owner (ok ? "64" : "48"))
 }
 

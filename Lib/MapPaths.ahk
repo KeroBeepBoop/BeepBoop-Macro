@@ -64,7 +64,7 @@ SkyColorNote(skyKey) {
 }
 
 ; Setup and unit spots of a map: the sort of Sky Island of this match, else the map itself
-MapSortKey(key) => (key = "SkyIsland" && skySort != "") ? skySort : key
+MapSortKey(key) => riftMatch ? RiftKey(key) : (key = "SkyIsland" && skySort != "") ? skySort : key
 
 SkySortRead(&why := "") {
     m := MINIMAP_INSIDE, grid := GridColors(m.x, m.y, m.size, m.size), key := "", lines := [], why := ""

@@ -8,7 +8,6 @@
 
 #Requires AutoHotkey v2.0
 
-global InDungeon := false
 global hasReconnect := false
 
 ; Replay / Find Match at the end of a match of the main activity (08/12/2026)
@@ -60,8 +59,7 @@ global MAP_INTROS := [
     { key: "SkyIsland",       pattern: SkyIsland,       region: R_MAP_NAME },
     { key: "SkyAircraft",     pattern: SkyAircraft,     region: R_MAP_NAME },
     { key: "NightmareTrain",  pattern: NightmareTrain,  region: R_MAP_NAME },
-    ; v2.0a: "Travelling to..." names of the infinite maps. No entry in
-    ; SPAWN_SETUPS: they use NormalSpawnSetup(); found early, MapFinder stops
+    ; v2.0a: "Travelling to..." names of the infinite maps; found early, MapFinder stops
     ; instead of trying 15 times.
     { key: "PlanetGreenie",   pattern: PlanetGreenie,   region: R_MAP_INTRO },
     { key: "WalledCity",      pattern: WalledCity,      region: R_MAP_INTRO },
@@ -85,6 +83,7 @@ global MAP_INTROS := [
     { key: "AdventurerTown",  pattern: AdventurerTown,  region: R_MAP_INTRO },
     { key: "FutureCity",      pattern: FutureCity,      region: R_MAP_INTRO },
     { key: "SpiritTown",      pattern: SpiritTown,      region: R_MAP_INTRO },
+    { key: "LotusGarden",     pattern: LotusGarden,     region: R_MAP_INTRO },
     ; Heaven's Stadium (13/12/2026): units around the star where the player
     ; spawns (Lib/Stadium.ahk); setup: a step onto the star (SPAWN_SETUPS)
     { key: "HeavensStadium",  pattern: HeavensStadium,  region: R_MAP_INTRO },
@@ -298,6 +297,27 @@ global SPAWN_SETUPS := Map(
         camera: { arrow: "top" },
         keys: ["s down", 62, "lshift down", 762, "a down", 925, "s up", 1464, "s down", 350, "s up", 11,
                "a up", 25, "lshift up"]
+    },
+    "LotusGarden", {
+        camera: { arrow: "top" },
+        keys: ["w down", 40, "lshift down", 6750, "a down", 127, "a up", 420, "lshift up", 14, "w up"]
+    },
+    ; Curse of the Rift, after the portal (DungeonRift.ahk): recorded by the user, 01/01/2027
+    "LotusGardenRift", {
+        camera: { arrow: "top" },
+        keys: ["w down", 34, "lshift down", 3522, "a down", 53, "w up", 659, "a up", 62, "lshift up"]
+    },
+    "AdventurerTownRift", {
+        camera: { arrow: "top" },
+        keys: ["lshift down", "w down", 47, "d down", 713, "d up", 708, "a down", 20, "w up", 174, "a up", 33, "lshift up"]
+    },
+    "HauntedAcademyRift", {
+        camera: { arrow: "top" },
+        keys: ["w down", 26, "lshift down", 1842, "a down", 192, "a up", 1302, "d down", 619, "d up", 134, "w up", 13, "lshift up"]
+    },
+    "WalledCityRift", {
+        camera: { arrow: "top" },
+        keys: ["w down", 26, "lshift down", 340, "d down", 60, "w up", 1181, "d up", 21, "w down", 75, "w up", 7, "lshift up"]
     },
     "MistyVillageBloodMoon", {
         camera: "",
@@ -552,7 +572,7 @@ CloseHolidayCalendar() {
 ; replayMap: map of the last match (after Replay: same map), used when no
 ; loading screen was seen (loadingSeen) or its map name was not found.
 PlayMatch(waitMs := 100000, replayMap := "", loadingSeen := false) {
-    global lastMapKey, skySort, spotRun, guestInGame := false
+    global lastMapKey, skySort, riftMatch, entranceDone, spotRun, guestInGame := false, leavingMatch := false
     if (replayMap = "")
         spotRun++                           ; maybe another map (SpotMemory.ahk)
     SurvivalWaveReset(), MatchWaveReset()
@@ -560,6 +580,8 @@ PlayMatch(waitMs := 100000, replayMap := "", loadingSeen := false) {
         AddToLog("Found Loading Screen")
     else if WaitUntil(() => IsLoadingScreen() || IsVoteStartVisible(), waitMs)
         AddToLog("Found Loading Screen / Vote Start")
+    if (PlaysDungeon() && dungeonRun.next)      ; it started while the macro did something else: the room is known all the same
+        DungeonStarted()
     if (replayMap != "" && !loadingSeen) {
         mapKey := replayMap
         AddToLog("No loading screen after Replay: same setup as last match (" mapKey ")")
@@ -570,14 +592,14 @@ PlayMatch(waitMs := 100000, replayMap := "", loadingSeen := false) {
             mapKey := replayMap
         }
     }
-    lastMapKey := mapKey, skySort := ""
+    lastMapKey := mapKey, skySort := "", riftMatch := 0, entranceDone := ""
     BackInLobbyCheck("before loading in")
     LoadedLoop()
     StartedLoop(mapKey)
     TryPlacingUnits()
 }
 
-; v1.7 ReplayDungeon: re-open the dungeon menu from inside the dungeon
+; Opens the map of the dungeon again at the end of a room
 ReplayDungeon() {
     loop {
         if IsLoadingScreen() || IsVoteStartVisible()
@@ -587,18 +609,20 @@ ReplayDungeon() {
         if PixelSeen(COLOR_UPGRADE_MENU, 20, 350, 85, 380, 3)
             ClickPoint(PT_CLOSE_UPGRADE)
         AddToLog("Replaying Dungeon")
-        ClickWait(520, 120, 500)   ; dungeon (in game)
-        DungeonMenu(true)
+        ClickWait(PT_DUNGEON_IN_GAME[1], PT_DUNGEON_IN_GAME[2], 500)
+        if DungeonMenu(true)                    ; the loading screen is there: read at once
+            break
         Sleep(1000)
         Reconnect()
     }
-    Sleep(1000)
     PlayMatch()
 }
 
 ; v1.7 LobbyLoop (without the recursive call): wait until we are back in the lobby.
 ; Still in the match LEAVE_AGAIN_AFTER ms later (a click that was lost): left again
+global leavingMatch := false          ; on the way to the lobby: "Leave party?" gets Leave, not Cancel (Party.ahk)
 WaitForLobby() {
+    global leavingMatch := true
     start := A_TickCount, away := AwayFromLobby()
     loop {
         CheckScheduledTasks()
@@ -679,6 +703,10 @@ RelaunchStuck(away) {
 ; for again during MAP_FIND_LONGER ms (28/12/2026)
 MapFinder() {
     global mapSure := false
+    if ((key := DungeonRoomMap()) != "") {      ; (looked at again in the match, MapName.ahk)
+        AddToLog(key " found! (the map of the room)")
+        return key
+    }
     start := A_TickCount
     while (A_Index <= MAP_FIND_TRIES || (A_TickCount - start < MAP_FIND_LONGER && IsLoadingScreen())) {
         exact := Mod(A_Index, MAP_ROBUST_EVERY) != 0
@@ -801,7 +829,6 @@ LoadedLoop() {
 }
 
 StartedLoop(mapKey := "Normal") {
-    global InDungeon
     AddToLog("Spawn setup starting")
     CheckScheduledTasks()
     Sleep(100)
@@ -810,6 +837,7 @@ StartedLoop(mapKey := "Normal") {
     PartyAtVote()                       ; somebody of the party missing? (Lib/Party.ahk)
     if IsPlayerLoaded() {
         Sleep(100)
+        DungeonWindowAway()
         CheckDamageTab()
         CheckChatBox()
         LookDown()
@@ -819,7 +847,9 @@ StartedLoop(mapKey := "Normal") {
         CloseLeaveParty()
         mapKey := GuestStadiumLook(mapKey)
         MapPathsLook(mapKey)            ; Sky Island: 1, 2 or 3 paths (MapPaths.ahk)
+        RiftBefore()                    ; the enemies come out halfway (DungeonRift.ahk)
         RunSpawnSetup(MapSortKey(SetupKeyFor(mapKey)))
+        BackOnTheMap(MapSortKey(SetupKeyFor(mapKey)))
         if InStadiumMatch() {           ; walls before the vote (Lib/StadiumWalls.ahk)
             WallLog("Stadium match (" StadiumMatchReason() ")")
             StadiumFloorCheck()         ; floor number of the panel: a lost Fight not seen? (Lib/Stadium.ahk)
@@ -829,6 +859,8 @@ StartedLoop(mapKey := "Normal") {
             BuyCandyBuckets()           ; Survival: more than 50,000 tickets (Candy.ahk)
             StadiumVoteNow()            ; then Yes at once, no waiting for the countdown (Lib/Stadium.ahk)
         }
+        DungeonTeamAtVote()             ; the units for this room (Lib/DungeonTeam.ahk)
+        RiftAfter(mapKey)
     }
 
     VotePlayersLook()
@@ -851,27 +883,80 @@ StartedLoop(mapKey := "Normal") {
 
     ; No more 6 s wait for income here (removed 05/12/2026: units are placed
     ; as soon as the game starts)
-    InDungeon := false
     global guestInGame := PartyGuest()       ; a vote box from now on = another match (GuestNewMatch, Party.ahk)
     AddToLog("Game started")
-    MapSecondLook(mapKey)                    ; map not found or not sure: its name is at the top now (MapName.ahk)
+    mapKey := MapSecondLook(mapKey)          ; map not found or not sure: its name is at the top now (MapName.ahk)
+    RiftAfter(mapKey, true)
+    EntranceLast()                           ; no setup for this map: its path was not seen during the vote
+}
+
+; A bug of the game (user 01/01/2027: "quand tu appuies sur TP to spawn, tu passes sous la map"): the player is then far from the path on the
+; minimap, 40 and 59 px that day, 16 at most in the 32 other matches: nothing can be placed there. To the spawn again, twice at most.
+; The same place again after it: the setup of this map ends there, not checked any more
+global LOST_FROM_PATH := 28
+BackOnTheMap(mapKey) {
+    static usual := Map()
+    if (InStadiumMatch() || riftMatch || usual.Has(mapKey) || !MapSetup(mapKey) || !(at := FarFromPath()))
+        return
+    loop 2 {
+        AddToLog("The player is off the map (" Round(at.far) " px from the path on the minimap), teleporting to the spawn again")
+        before := at
+        TPtoSpawn()
+        Sleep(500)
+        RunSpawnSetup(mapKey)
+        if !(at := FarFromPath())
+            return
+        if (Abs(at.x - before.x) <= 5 && Abs(at.y - before.y) <= 5) {
+            usual[mapKey] := true
+            return
+        }
+    }
+    AddToLog("The player is still off the map")
+}
+; { x, y, far }: where the player is and how far from the path, twice the same, 0 = close to it, or not read
+FarFromPath() {
+    out := 0
+    loop 2 {
+        if (A_Index = 2)
+            Sleep(500)
+        if !(look := RiftLook())
+            return 0
+        far := 9999
+        for pt in look.path.pts
+            far := Min(far, Sqrt((pt.x - look.x) ** 2 + (pt.y - look.y) ** 2))
+        if (far < LOST_FROM_PATH)
+            return 0
+        out := { x: look.x, y: look.y, far: far }
+    }
+    return out
 }
 
 ; Setup of the Maps tab if changed there (maps.ini), else SPAWN_SETUPS
 RunSpawnSetup(mapKey) {
-    if !(setup := MapSetup(mapKey)) {
-        NormalSpawnSetup()
+    if (IsRiftKey(mapKey) && !MapSetup(mapKey)) {      ; The Rift, not changed in the Maps tab: the normal one, then along the path
+        key := riftMatch && lastMapKey != "" ? SetupKeyFor(lastMapKey) : SubStr(mapKey, 1, -StrLen(RIFT_SUFFIX))
+        RunSpawnSetup(key = "SkyIsland" && skySort != "" ? skySort : key)
+        RiftWalk()
         return
     }
+    if !(setup := MapSetup(mapKey)) {
+        NormalSpawnSetup(mapKey)
+        return
+    }
+    global entranceDone := ""
     AddToLog(mapKey " Spawn Setup" (IsCustomSetup(mapKey) ? " (Maps tab)."
         : MIRRORED_MAPS.Has(mapKey) ? " (" MIRRORED_MAPS[mapKey] " keys swapped)." : "."))
-    if IsObject(setup.camera) && !AlignCamera(setup.camera)
+    if IsObject(setup.camera) && !AlignCamera(setup.camera, !riftMatch && !InStadiumMatch() && mapKey != "HauntedAcademySummer")
         return
     PlayKeys(setup.keys)
 }
 
-NormalSpawnSetup() {
+; A map that is not known, or without a setup: to the entrance of its path (DungeonRift.ahk). Emptied in the Maps tab: stays at the spawn.
+; HauntedAcademySummer: as before, to the path shown by the game
+NormalSpawnSetup(mapKey) {
     AddToLog("Normal Spawn Setup.")
+    if (riftMatch || InStadiumMatch() || CustomSetups().Has(mapKey) || mapKey != "HauntedAcademySummer" && EntranceWalk())
+        return
     if PlaysSummerEvent()
         searchForPath()
 }
@@ -882,12 +967,15 @@ PlaysSummerEvent() => CurrentMode() = "Summer Event" || (playingMain && (Current
 ; Turns the camera left until a reference color is visible (8 tries), or until
 ; the minimap arrow points to the top (arrow setups, Maps tab, see
 ; Lib/MinimapArrow.ahk). Returns false if it fell back to searchForPath().
-AlignCamera(camera) {
+; entrance: then it walks to the entrance of the path, like on a map without a setup, whatever the angle is (user 01/01/2027: "au lieu de juste
+; cliquer sur le path, tu fais le path finding")
+AlignCamera(camera, entrance := false) {
     if (CameraMode(camera) = "arrow") {
         if AlignCameraToTop()
             return true
         AddToLog("Camera not turned with the minimap arrow: following the path instead")
-        searchForPath()
+        if !(entrance && EntranceWalk("Camera not turned"))
+            searchForPath()
         return false
     }
     r := camera.region
@@ -899,7 +987,8 @@ AlignCamera(camera) {
             }
         }
         if (A_Index = 8) {
-            searchForPath()
+            if !(entrance && EntranceWalk("Camera not turned"))
+                searchForPath()
             return false
         }
         AddToLog("Incorrect Angle. Turning again.")
@@ -1201,6 +1290,7 @@ SettingsRowStill(&y, timeoutMs) {
 ; then Leave in the window that opens.
 TPtoLobby() {
     CheckScheduledTasks()
+    global leavingMatch := true
     AddToLog("Going back to the lobby (settings > Return to Lobby)")
     if !SettingsWindowSeen()                                 ; (2nd time: it can still be open)
         ClickWait(PT_SETTINGS[1], PT_SETTINGS[2], 1000)
@@ -1500,7 +1590,10 @@ PlayAgain() {
 ; ==============================================================================
 ; - The infinite chosen in the Main tab: the wave of the Activity tab, 40 by
 ;   default. Box unchecked or no number: never, it is played until it is lost.
-; - Summer Event, Stadium Survival (endless waves, user 17/12/2026): never.
+; - The infinite played because no portal is left (the portal of the Main tab): the
+;   wave of the portal's options, the same way (user 30/12/2026).
+; - Summer Event, Stadium Survival (endless waves, user 17/12/2026): never, also
+;   when the macro did not start the match itself (PlaysMain).
 ; - Everything else, the infinites of the quests too: wave 40, or one hour.
 ; Then back to the lobby (TPtoLobby), where the activity is started again.
 ; The wave: the "Wave NN" counter at the top left (ReadWave, SurvivalWaves.ahk),
@@ -1513,10 +1606,19 @@ global WAVE_QUIET_LOG   := 1200000    ; ms without any log line: the next wave i
 global matchWave     := 0             ; wave of this match, 0 = not read yet
 global matchWaveAt   := A_TickCount   ; when it was last read (else the start of the match)
 global matchWaveSeen := 0             ; last number read
+global matchCards    := false         ; a card was voted for: the Summer Event, the only one with cards (its map changes, 30/12/2026)
 
 PlaysInfinite() => RegExMatch(currentActivity, "Inf$") > 0
-; the infinite of the Main tab, not the one of a quest
-PlaysChosenInfinite() => playingMain && PlaysInfinite() && RegExMatch(AppConfig.Mode, " Infinite$")
+; The activity of the Main tab. Only a task (challenge, quest) plays another one, and it gives its name: a match started by
+; hand while the host waits for its party, or already going when the macro starts, has none (31/12/2026: two Survivals left at wave 40)
+PlaysMain() => playingMain || currentActivity = "" || currentActivity = "none"
+; the infinite of the Main tab, or the one played to get its portal: not the one of a quest
+PlaysChosenInfinite() => PlaysMain() && (RegExMatch(AppConfig.Mode, " Infinite$") ? PlaysInfinite() || !playingMain : PORTALS.Has(AppConfig.Mode) && playingMain && PlaysInfinite())
+; The wave set in the Activity tab, 0 = never
+InfiniteWaveSet() {
+    name := PORTALS.Has(AppConfig.Mode) ? "PortalLeave" : "InfiniteLeave"
+    return AppConfig.%name% ? Max(0, AppConfig.%name "Wave"%) : 0
+}
 
 ShouldLeaveNow() {
     static nextLook := 0
@@ -1543,11 +1645,11 @@ LeaveWave() {
     static last := "", since := 0
     if PartyGuest()
         return GuestLeaveWave()
-    if (playingMain && (PlaysSummerEvent() || StadiumPlaysSurvival()))
+    if (matchCards || (PlaysMain() || InStadiumMatch()) && (PlaysSummerEvent() || StadiumPlaysSurvival()))      ; (cards: only in the Summer Event)
         return 0
     if !PlaysChosenInfinite()
         return WAVE_LEAVE_USUAL
-    at := AppConfig.InfiniteLeave ? Max(0, AppConfig.InfiniteLeaveWave) : 0
+    at := InfiniteWaveSet()
     if (at != last)
         since := (last = "") ? 0 : A_TickCount, last := at
     return (since && A_TickCount - since < WAVE_LEAVE_TYPED) ? 0 : at
@@ -1555,7 +1657,7 @@ LeaveWave() {
 
 ; Start of a match (PlayMatch)
 MatchWaveReset() {
-    global matchWave := 0, matchWaveSeen := 0, matchWaveAt := A_TickCount
+    global matchWave := 0, matchWaveSeen := 0, matchWaveAt := A_TickCount, matchCards := false
 }
 
 ; Reads the wave. Believed once read twice in a row, and when enough time went by
@@ -1626,6 +1728,8 @@ ShouldStopUpgrading(sleepMs := 0) {
         return true
     }
 
+    PrizeWindow()                        ; dungeon, "Choose a treasure" over the end screen (Dungeon.ahk)
+
     ; Heaven's Stadium end screen: "Don't Use" of the "Extra Rewards!" panel
     ; before Next (user 14/12/2026: Don't Use, Next, rewards, heal, Replay;
     ; Lib/Stadium.ahk)
@@ -1643,6 +1747,7 @@ ShouldStopUpgrading(sleepMs := 0) {
             AddToLog("End screen (XP Progress): Next")
         ClickPoint(xpEnd ? PT_NEXT_END : PT_NEXT)
         loop 30 {
+            PrizeWindow()
             ClickPoint(PT_REWARDS_NEXT)  ; passes the rewards one by one
             if LobbyButtonVisible()
                 break
@@ -1659,6 +1764,7 @@ ShouldStopUpgrading(sleepMs := 0) {
     ; base HP bar at "0.0/..." = loss (DeathText_v2: new font, 12/12/2026)
     ; Exact search: with a tolerance "3.0/100" was taken for it (27/12/2026, a floor won counted lost)
     result := MatchLost() ? "loss" : "win"
+    DungeonMatchResult(result)
     if DiscordPrefs().results {
         SendInput("{Tab}")      ; damage board on the screenshot
         Sleep(150)
@@ -1701,7 +1807,7 @@ MatchLost() {
 ; The end screen is up: "Next", "XP Progress", "Extra Rewards!" or "Return to
 ; lobby". Only looks, no click (EndMatchIfOver() does the rest).
 MatchEndSeen() {
-    return StadiumEndScreen() || LobbyButtonVisible()
+    return StadiumEndScreen() || LobbyButtonVisible() || PrizeWindowSeen()
 }
 
 ; Ends the current run (jumps back to the main loop) if the match is over

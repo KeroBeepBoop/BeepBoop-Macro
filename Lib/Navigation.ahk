@@ -316,6 +316,22 @@ ClosePlayerProfile() {
     return gone
 }
 
+; The same under the window of the dungeon, that hides all of it but its X and its right edge: "Battle" and the name of a curse do nothing then
+; (01/01/2027 14:52). Only looked for with that window open
+CoveredProfileSeen(&y := 0) {
+    look := PROFILE_X_LOOK, cols := 25, rows := look[3] - look[2] + 1, px := GridColors(look[1] - 12, look[2], cols, rows)
+    loop rows - 16 {                                           ; the white cross in the middle of the red, on its four sides
+        i := (A_Index + 7) * cols + 13
+        if (White(px[i]) && Red(px[i - 10]) && Red(px[i + 10]) && Red(px[i - 8 * cols]) && Red(px[i + 8 * cols]) && White(px[i - 3 * cols - 3]) && White(px[i + 3 * cols + 3])) {
+            y := look[2] + A_Index + 7
+            return true
+        }
+    }
+    return false
+    Red(c) => (c >> 16 & 0xFF) >= 190 && (c >> 8 & 0xFF) <= 70 && (c & 0xFF) <= 100
+    White(c) => Min(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF) >= 170
+}
+
 PlayerProfileSeen(&x := 0, &y := 0) {
     if ProfileWindowAt(PT_PROFILE_X[1], PT_PROFILE_X[2]) {
         x := PT_PROFILE_X[1], y := PT_PROFILE_X[2]
@@ -696,14 +712,15 @@ GoToPortal(portalName) {
 ; never asks for another one, and so on without an end
 PlayWithoutPortal(portalName) {
     static inside := false
-    usual := PORTALS[portalName].fallback
-    mode := (inside || portalName != CurrentMode() || AppConfig.PortalUsual || AppConfig.PortalNoneMap = portalName)
-        ? usual : AppConfig.PortalNoneMap
+    mode := (inside || portalName != CurrentMode()) ? PORTALS[portalName].fallback : PortalInstead(portalName)
     AddToLog("Playing " mode " instead")
     outer := inside, inside := true
     try StartActivity(mode)
     finally inside := outer
 }
+
+; What the Activity tab says to play when there is none left
+PortalInstead(portalName) => (AppConfig.PortalUsual || AppConfig.PortalNoneMap = portalName) ? PORTALS[portalName].fallback : AppConfig.PortalNoneMap
 
 ; "open" (its lobby, or the loading screen already), "none" = no such portal, "failed"
 OpenPortal(portalName, portal) {

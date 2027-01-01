@@ -296,14 +296,14 @@ PlaylistWindow() {
         r := A_Index <= playlist.rows.Length ? playlist.rows[A_Index] : { preset: 0, amount: 10, unit: "matches" }
         PopupText(pop, x, y + 5, 20, A_Index ".", POP_HELP)
         SetFont(g, "s9 Norm c" POP_TEXT)
-        list := g.Add("DropDownList", THEME_LIST_STYLE Format("x{} y{} w216", x + 24, y), names)
+        list := NewList(g, Format("x{} y{} w216", x + 24, y), names)
         for i, n in numbers
             if (n = r.preset)
                 list.Choose(i)
         if !list.Value
             list.Choose(1)
         amount := g.Add("Edit", Format("x{} y{} w50 h24 Number Limit5 Center Background{}", x + 252, y, COLOR_INPUT), r.amount)
-        unit := g.Add("DropDownList", THEME_LIST_STYLE Format("x{} y{} w90", x + 310, y), PLAYLIST_UNITS)
+        unit := NewList(g, Format("x{} y{} w90", x + 310, y), PLAYLIST_UNITS)
         unit.Choose(r.unit = "minutes" ? 2 : 1)
         lines.Push({ list: list, amount: amount, unit: unit })
         y += 31

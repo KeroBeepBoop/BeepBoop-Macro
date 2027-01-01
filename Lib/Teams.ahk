@@ -17,9 +17,10 @@
 ; row is clicked on its units, only where its green LOAD button is seen, else
 ; the macro says it and plays with the team equipped. LOAD itself: only when
 ; the click on the units did nothing.
-; Which row is it? Rows are 86.2 px apart and 3 fit in the window. The scroll
-; bar tells how far the list went down: its length / the track = the part of
-; the list on screen. No guess about the size of a wheel notch (100 px here).
+; Which row is it? Rows are 84 px apart and 3 fit in the window. The scroll
+; bar tells how far the list went down: 1.34 px for each px of the bar (its look
+; since 31/12/2026: a white outline of always the same length). No guess about
+; the size of a wheel notch (100 px here).
 ; The row of the team in use has a green frame (the others: white): checked
 ; after the click.
 ; ==============================================================================
@@ -29,17 +30,20 @@
 global TEAM_CHOICES := ["Don't change", "Team 1", "Team 2", "Team 3", "Team 4", "Team 5", "Team 6"]
 global PT_UNITS     := [35, 244]       ; "Units" (K) of the left menu, same place in both lobbies
 global PT_UNITS_X   := [662, 191]      ; X of its "Collection" window
-global PT_TEAMS     := [399, 224]      ; "Teams" of that window
+global PT_TEAMS     := [463, 224]      ; "Teams" of that window (31/12/2026; before: 399, 224)
 global PT_TEAMS_X   := [610, 127]      ; X of the "Switch Team" window
 global PT_TEAM_LIST := [400, 300]      ; mouse here for the wheel
-global TEAM_LOAD_X  := 567             ; LOAD buttons: x 537-597, read at 543 and 592 (no letters there)
-global TEAM_LOAD_Y  := 233             ; the one of row 1, list at the top
-global TEAM_ROW_H   := 86.2
+global TEAM_LOAD_X  := 556             ; LOAD buttons: x 528-584, read at the two ends (no letters there)
+global TEAM_LOAD_ENDS := [533, 580]
+global TEAM_LOAD_Y  := 231             ; the one of row 1, list at the top
+global TEAM_ROW_H   := 84
 global TEAM_ROW_X   := 398, TEAM_ROW_UP := 34    ; the units of a row (middle of the 4th): this far above its LOAD
 global TEAM_LIST_Y  := [158, 478]      ; the list on screen
 global TEAM_LOAD_H  := [17, 25]        ; a whole LOAD button is 21 px high (cut at the edges: not used)
-global TEAM_BAR_X   := 610             ; scroll bar (grey 0x86), track 162-491, faded under 463
-global TEAM_BAR_Y   := [162, 491], TEAM_BAR_CUT := 455
+global TEAM_BAR_X   := 609             ; scroll bar: the right side of its white outline
+global TEAM_BAR_Y   := [165, 489]
+global TEAM_BAR_LONG := [150, 170]     ; its length, always about 160: another one = not read right
+global TEAM_BAR_STEP := 1.34           ; the list goes down that much for 1 px of the bar (measured at 100, 200 and 221 px)
 
 global teamLoaded := 0                 ; row loaded last (0: none since Start)
 global teamFailed := 0                 ; row not loaded at the last lobby visit
@@ -53,11 +57,12 @@ ResetPresetTeam() {
 }
 
 ; Called in the lobby (LobbyCycle, Match.ahk): works only when the team of the
-; preset is not the one loaded last
-EquipPresetTeam() {
+; preset is not the one loaded last. Not for the dungeon when the macro chooses
+; its units (DungeonTeam.ahk), instead: another activity in its place
+EquipPresetTeam(instead := false) {
     global teamLoaded, teamFailed
     team := PresetTeam()
-    if (!team || team = teamLoaded)
+    if (!team || team = teamLoaded || !instead && CurrentMode() = "Dungeon" && TeamWanted())
         return
     if InStadium()
         StadiumResetMenus()                      ; its menus closed (Lib/Stadium.ahk)
@@ -73,6 +78,7 @@ EquipPresetTeam() {
         CloseTeamWindows()
         if (why = "") {
             teamLoaded := team, teamFailed := 0
+            ForgetTeamSlots()
             AddToLog("In-game team: Team " team " loaded")
             return
         }
@@ -116,6 +122,11 @@ LoadTeam(team, again := false) {
             return ""
         if (StableTeamRows(bar).Get(team, 0) != y)       ; window closed, list moved
             break
+        if (A_Index = 3) {                       ; LOAD itself was pressed on the right row: loaded, only its frame is not as expected
+            path := SaveDebugCapture("Team", , true)
+            AddToLog("In-game team: LOAD pressed, the frame of Team " team " is not green, taken as loaded" (path != "" ? " (capture: " path ")" : ""))
+            return ""
+        }
     }
     return "Team " team " clicked, but its row is not the one in use"
 }
@@ -151,7 +162,7 @@ FindTeamRow(team, &bar) {
 }
 
 ; The wheel with the mouse at a client point
-WheelAt(pt, dir, notches) {
+WheelAt(pt, dir, notches, pause := 150) {
     RobloxOrigin(&ox, &oy)
     mode := A_CoordModeMouse
     CoordMode("Mouse", "Screen")
@@ -160,7 +171,7 @@ WheelAt(pt, dir, notches) {
     Sleep(150)
     loop notches {
         SendInput("{Wheel" dir "}")
-        Sleep(150)
+        Sleep(pause)
     }
     Sleep(200)
 }
@@ -201,9 +212,9 @@ TeamWindowFrom(px) {
         c := px(x, y)
         return (c >> 16 & 0xFF) >= 200 && (c >> 8 & 0xFF) <= 60 && (c & 0xFF) <= 60
     }
-    grey(y) {
-        c := px(TEAM_BAR_X, y), r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
-        return r >= 100 && r <= 170 && Abs(r - g) <= 6 && Abs(g - b) <= 6
+    bar(y) {
+        c := px(TEAM_BAR_X, y)
+        return Min(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF) >= 150
     }
     ; the X of each window: red, white cross in the middle. Points that are red at
     ; both its sizes: once clicked, it stays smaller (x 0.8) the next time its
@@ -216,7 +227,7 @@ TeamWindowFrom(px) {
         return t
     first := 0, y := TEAM_LIST_Y[1]
     while (y <= TEAM_LIST_Y[2] + 1) {
-        if (y <= TEAM_LIST_Y[2] && IsTeamGreen(px(543, y)) && IsTeamGreen(px(592, y))) {
+        if (y <= TEAM_LIST_Y[2] && IsTeamGreen(px(TEAM_LOAD_ENDS[1], y)) && IsTeamGreen(px(TEAM_LOAD_ENDS[2], y))) {
             if !first
                 first := y
         } else if first {
@@ -228,7 +239,7 @@ TeamWindowFrom(px) {
     }
     first := 0, y := TEAM_BAR_Y[1] - 3
     while (y <= TEAM_BAR_Y[2]) {
-        if grey(y)
+        if bar(y)
             first := first ? first : y, last := y
         else if first
             break
@@ -245,12 +256,14 @@ IsTeamGreen(c) {
 }
 
 ; Map(row number -> y of its LOAD button) of the rows on screen. bar: length of
-; the scroll bar when it was whole (0 = the list does not scroll)
+; the scroll bar at the top (0 = the list does not scroll)
 TeamRows(t, bar) {
     rows := Map()
     if (t.open != "teams" || (t.thumb && !bar))
         return rows
-    down := t.thumb ? (t.thumb[1] - TEAM_BAR_Y[1]) * (TEAM_BAR_Y[2] - TEAM_BAR_Y[1] + 1) / bar : 0
+    if (t.thumb && (bar < TEAM_BAR_LONG[1] || bar > TEAM_BAR_LONG[2]) && t.thumb[1] > TEAM_BAR_Y[1] + 1)
+        return rows
+    down := t.thumb ? (t.thumb[1] - TEAM_BAR_Y[1]) * TEAM_BAR_STEP : 0
     for y in t.loads {
         n := Round((y - TEAM_LOAD_Y + down) / TEAM_ROW_H)
         if (n >= 0 && Abs(y - TEAM_LOAD_Y + down - n * TEAM_ROW_H) <= 12)     ; else: not read right

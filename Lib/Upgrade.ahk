@@ -38,20 +38,7 @@ global LEVEL_MIN_SCORE    := 0.75     ; below: not a digit (panel closed / cover
 global LEVEL_MIN_MARGIN   := 0.03     ; best digit must beat the 2nd best by this much, else -1
 global UPGRADES_PER_VISIT := 3
 global UPGRADE_CYCLE_WAIT  := 100   ; extra wait between two upgrade cycles (asked 12/12/2026): "Not enough money!" partly covered "max upgrade"
-; Upgrading with the game's auto upgrade (user 20/12/2026: "instead of R three
-; times, T once to turn it on and T once to turn it off: faster, and no Not
-; enough money! text"). The panel shows its state ("Auto: Off", grey) and if
-; the next upgrade can be paid (green button, bright or dark).
-global AUTO_T_UPGRADE      := false  ; false = R three times, as before (user 21/12/2026: back to R, safer)
-global AUTO_T_HOLD         := 200    ; ms between the two T (user 20/12/2026: "T, 200 ms later T again", it upgrades very fast)
-global AUTO_T_HOLD_MORE    := 200    ; ms more from the 2nd visit in a row with money and no new level (kept)
-global autoTHold           := AUTO_T_HOLD
-global AUTO_T_SEEN_WAIT    := 800    ; ms at most for "Auto: Off" to be back after the 2nd T
-global AUTO_T_LAG          := 300    ; ms: "Auto: Off" never left the screen after the 2nd T: it is off
-global AUTO_T_MISS_MAX     := 4      ; visits in a row with money and no new level: back to R
-global autoTMisses         := 0
-global PT_AUTO_OFF         := [[[148, 344], [150, 344], [152, 344]], [[156, 349], [160, 349], [168, 349], [172, 349], [182, 349], [186, 349]]]   ; client: the grey button, the letters of "Auto: Off" (5 captures, same pixels)
-global PT_UPGRADE_BUTTON   := [[158, 375], [262, 375]]   ; client: ends of the "Upgrade" button
+global PT_UPGRADE_BUTTON   := [[166, 373], [182, 373]]   ; client: left part of the "Upgrade" button, over its text
 global UPGRADE_R_GAP       := 100    ; ms between two R
 global UPGRADE_R_WAIT      := 400    ; ms at most for the panel to show the new level
 global SKY_ARK_EVERY       := 180000 ; ms from one Sky Ark to the next
@@ -315,8 +302,8 @@ UseAbilityIfOff(option := "", coord := "") {
 ; The open panel has an ability button (Fusion, gums, Sky Ark...): the white "E" of its
 ; key, the same pixels on every capture (2 px lower while it is pressed). A unit with
 ; no ability has none. dx, dy, shot: tests only.
-global ABILITY_KEY_AT     := [346, 333]      ; client: top left of the letter (7 x 10 px)
-global ABILITY_KEY_WHITE  := [[0, 0], [3, 0], [6, 0], [0, 3], [0, 5], [3, 4], [0, 8], [0, 9], [3, 9], [6, 9]]
+global ABILITY_KEY_AT     := [346, 333]      ; client: top left of the letter (7 x 10 px, its last column half lit when it is half a pixel further left)
+global ABILITY_KEY_WHITE  := [[0, 0], [3, 0], [5, 0], [0, 3], [0, 5], [3, 4], [0, 8], [0, 9], [3, 9], [5, 9]]
 global ABILITY_KEY_DARK   := [[3, 2], [6, 2], [3, 7], [6, 7], [-3, 0], [-3, 5], [-3, 9], [9, 0], [9, 5], [9, 9]]
 
 AbilityKeySeen(dx := 0, dy := 0, shot := true) => KeyLetterAt(ABILITY_KEY_AT[1], ABILITY_KEY_AT[2], ABILITY_KEY_WHITE, ABILITY_KEY_DARK, dx, dy, shot)
@@ -337,15 +324,17 @@ TwoAbilityKeys(dx := 0, dy := 0, shot := true) {
     return true
 }
 
-; The letter with these white and dark points, its top left there (2 px around)
+; The letter with these white and dark points, its top left there, or a few px around: the game draws the
+; button bigger under the mouse (31/12/2026: Griffin stands under his own panel, his letter 2 px to the
+; right and 3 px lower, "no button" 18 times)
 KeyLetterAt(x, y, white, dark, dx, dy, shot) {
     y += AbilityDy(), w := 18, h := 18                          ; from 5 px left of it, 4 px above
     grey := []
     for c in GridColors(x - 5, y - 4, w, h, 1, dx, dy, shot)
         grey.Push((((c >> 16) & 0xFF) * 38 + ((c >> 8) & 0xFF) * 75 + (c & 0xFF) * 15) >> 7)
     at := (px, py) => grey[(4 + py) * w + 5 + px + 1]
-    for sy in [0, 1, 2, 3, -1, -2] {
-        for sx in [0, -1, 1] {
+    for sy in [0, 1, 2, 3, -1, -2, -3, -4] {
+        for sx in [0, -1, 1, 2] {
             ok := true
             for pt in white
                 ok := ok && at(sx + pt[1], sy + pt[2]) >= 170
@@ -386,7 +375,7 @@ UpgradeUnits() {
 ; Groups placed units by slot, in the "Upgrade Priority Order" of the UI
 GroupBySlotPriority(units) {
     groups := []
-    for slot in AppConfig.UpgradeOrder {
+    for slot in UpgradeOrderNow() {                            ; (the slots of the dungeon's team: DungeonTeam.ahk)
         group := []
         for unit in units {
             if (unit.slot = slot)
@@ -657,28 +646,14 @@ UnitOption(unit) => unit.HasOwnProp("fused") ? "Other" : unit.HasOwnProp("food")
 ; PanelWrongUnit() for a placed unit: the one made by a fusion has not its slot's name
 WrongUnitOpened(unit, strict := false) => !unit.HasOwnProp("fused") && PanelWrongUnit(unit.slot, strict)
 
-; "Auto: Off" in the open unit panel (the game's auto upgrade is off)
-AutoUpgradeOffSeen() {
-    ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y
-    Critical("On")
-    ft.ScreenShot(146 + sx, 342 + sy, 190 + sx, 351 + sy)
-    ok := true
-    for i, pts in PT_AUTO_OFF
-        for pt in pts {
-            c := ft.GetColor(pt[1] + sx, pt[2] + sy, 0), r := (c >> 16) & 0xFF, gr := (c >> 8) & 0xFF, b := c & 0xFF
-            lo := i = 1 ? 0x38 : 0x66, hi := i = 1 ? 0x62 : 0x98
-            ok := ok && Min(r, gr, b) >= lo && Max(r, gr, b) <= hi && Max(r, gr, b) - Min(r, gr, b) <= 20
-        }
-    Critical("Off")
-    return ok
-}
-
 ; The "Upgrade" button of the open panel: 1 bright green or yellow (enough money), 0 dark
-; green or dark yellow (not enough), -1 not read
+; green or dark yellow (not enough), -1 not read. Only its left part: "Not enough money!" pushed
+; up by the next ones has its red band over the right one (30/12/2026: its two ends were read, "can't be read"
+; for 3 waits out of 4)
 UpgradeAffordable() {
     ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y, bright := 0, dark := 0
     Critical("On")
-    ft.ScreenShot(156 + sx, 373 + sy, 264 + sx, 377 + sy)
+    ft.ScreenShot(160 + sx, 371 + sy, 188 + sx, 375 + sy)
     for pt in PT_UPGRADE_BUTTON {
         c := ft.GetColor(pt[1] + sx, pt[2] + sy, 0), r := (c >> 16) & 0xFF, gr := (c >> 8) & 0xFF, b := c & 0xFF
         bright += gr >= 0xB0 && b <= 0x40 && (r <= 0x70 || r >= 0xE0)                        ; yellow: the next level brings an ability (29/12/2026)
@@ -835,89 +810,16 @@ NoteUpgradeWait(unit) {
     if (now < unit.noteNext)
         return
     unit.noteNext := now + UPGRADE_NOTE_EVERY
-    why := upgradeWhy != "" ? upgradeWhy : (paid := UpgradeAffordable()) = 0 ? "not enough yen" : paid = 1 ? "enough yen, but R changes nothing" : "the Upgrade button can't be read"
+    why := upgradeWhy != "" ? upgradeWhy : UpgradeWaitReason()
     AddToLog("Upgrade waiting: slot " unit.slot " at X" unit.x " Y" unit.y (level >= 0 ? ", level " level : "") ", for " Round((now - unit.noteAt) / 1000) " s: " why)
 }
 
-PressAutoUpgrade() {
-    SendGameKey("t")
-    KeyWait("t")
-}
-
-; One visit with the auto upgrade: T, AUTO_T_HOLD ms (less once "levels" new
-; levels are seen), T. Then "Auto: Off" is checked: still on = a T was lost,
-; pressed once more. unit.autoOn: turned on by the macro and not seen off since
-; (card screen, panel closed...): the next visit turns it off.
-UpgradeByAuto(unit, levels) {
-    global autoTMisses, autoTHold
-    if MaxSeen(true) {
-        AutoUpgradeIsOff(unit)
-        return
-    }
-    option := IsObject(unit) ? SlotSettings(unit.slot).option : ""
-    off := AutoUpgradeOffSeen()
-    if (option = "Farm" || option = "Auto") {          ; its auto upgrade stays on
-        if off
-            PressAutoUpgrade()
-        return
-    }
-    left := !off && IsObject(unit) && unit.HasOwnProp("autoOn")
-    level := ReadUnitLevel(), paid := UpgradeAffordable(), seenOn := left
-    if !left {
-        if (off && paid = 0)                           ; no money: nothing to do
-            return
-        start := A_TickCount
-        PressAutoUpgrade()
-        if IsObject(unit)
-            unit.autoOn := true
-        if !off {
-            Sleep(AUTO_T_LAG)
-            if AutoUpgradeOffSeen() {                  ; it was on: off now
-                AutoUpgradeIsOff(unit)
-                return
-            }
-        }
-        while ((rest := autoTHold - (A_TickCount - start)) > 0) {
-            Sleep(Min(rest, 20))
-            seenOn := seenOn || (off && !AutoUpgradeOffSeen())
-            if (level >= 0 && ReadUnitLevel() >= level + levels)
-                break
-        }
-    }
-    PressAutoUpgrade()
-    isOff := !(off || left)                            ; its button can't be read here: two T = as it was
-    start := A_TickCount
-    while (!isOff && A_TickCount - start < AUTO_T_SEEN_WAIT) {
-        Sleep(20)
-        if AutoUpgradeOffSeen()
-            isOff := seenOn || A_TickCount - start >= AUTO_T_LAG
-        else if MaxSeen(true)   ; maxed: nothing left to turn off
-            isOff := true
-        else
-            seenOn := true
-    }
-    if (!isOff && UpgradeTabOpened() && !cardSelectorOpened()) {   ; (else the T went elsewhere: turned off at the next visit)
-        PressAutoUpgrade()                             ; one T lost
-        isOff := WaitUntil(AutoUpgradeOffSeen, AUTO_T_SEEN_WAIT, 30)
-    }
-    if isOff
-        AutoUpgradeIsOff(unit)
-
-    ; enough money and no new level: the time between the two T is too short here
-    if (left || paid != 1 || level < 0)
-        return
-    if WaitUntil(() => ReadUnitLevel() > level || MaxSeen(true), AUTO_T_LAG, 30)
-        autoTMisses := 0
-    else {
-        if (++autoTMisses >= 2)
-            autoTHold += AUTO_T_HOLD_MORE
-        if (autoTMisses = AUTO_T_MISS_MAX)
-            AddToLog("Auto upgrade (T): no new level " AUTO_T_MISS_MAX " times in a row with enough money, back to R")
-    }
-}
-AutoUpgradeIsOff(unit) {
-    if (IsObject(unit) && unit.HasOwnProp("autoOn"))
-        unit.DeleteProp("autoOn")
+; What the button says, with the yen and the price when both are read
+UpgradeWaitReason() {
+    paid := UpgradeAffordable(), cost := UpgradeCost(), yen := YenSeen(), short := yen >= 0 && yen < cost
+    if (paid = 0 || (paid < 0 && short))
+        return "not enough yen" (short ? " (" yen " yen, the next level costs " cost ")" : "")
+    return paid = 1 ? "enough yen, but R changes nothing" : "the Upgrade button can't be read"
 }
 
 ; The level is read once, then R just as many times as needed: never above the
@@ -959,8 +861,7 @@ NothingToUpgrade(unit) {
     return unit.blind >= most
 }
 
-; Opens the unit and upgrades it: T on, T off (UpgradeByAuto), or R up to
-; nbUpgrade times when the level must be exact (level cap, one level wanted).
+; Opens the unit and upgrades it: R up to nbUpgrade times.
 ; Returns true when the level cap (levelCap > 0) is reached.
 ; retry: a unit that was behind a defense, one click is enough to see it still is.
 UpgradeUnit(x, y, nbUpgrade := 3, levelCap := 0, retry := false) {
@@ -1040,16 +941,6 @@ UpgradeUnit(x, y, nbUpgrade := 3, levelCap := 0, retry := false) {
     }
     if (defenseInFront || nothing) {
         CloseOpenPanel()                     ; no R there
-        return false
-    }
-
-    if (AUTO_T_UPGRADE && autoTMisses < AUTO_T_MISS_MAX && nbUpgrade > 1 && !levelCap) {
-        if !isAccessible
-            return false
-        ; one unit at a time (priority): all the money; else nbUpgrade levels at most, then the next unit
-        UpgradeByAuto(unit, (AppConfig.PriorityUpgrade && !AppConfig.UpgradeEqually) ? 99 : nbUpgrade)
-        if WallsWatched()
-            StadiumWallTick(true)
         return false
     }
 

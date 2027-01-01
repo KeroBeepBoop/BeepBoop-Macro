@@ -35,7 +35,7 @@ global HUNG_S := 180
 global RESTART_MAX_PER_HOUR := 5
 global START_TRIES := 3
 global START_WAIT_MS := 60000      ; a new copy writes its Pid within a few seconds
-global goneSince := 0, gonePid := 0
+global gonePid := 0
 global started := 0                ; copy just started: { pid, tick, tries, why, error }
 global lastCheck := A_TickCount    ; the PC slept: a check much later than CHECK_MS (Check)
 
@@ -48,7 +48,7 @@ loop {
 }
 
 Check() {
-    global goneSince, gonePid, lastCheck, started
+    global gonePid, lastCheck, started
     ; PC woke up (21/12/2026): the macro's last Beat is from before the sleep,
     ; its heartbeat may come right after this check. No freeze check this time.
     ; (A_TickCount goes on during sleep: the gap is seen.)
@@ -65,13 +65,13 @@ Check() {
     if !ProcessExist(st.pid) {
         ; first time: wait one more check (a Stop / restart starts a new copy)
         if (gonePid != st.pid) {
-            goneSince := A_TickCount, gonePid := st.pid
+            gonePid := st.pid
             return
         }
         Restart(st, "crash")
         return
     }
-    goneSince := 0, gonePid := 0
+    gonePid := 0
     if woke
         return
     if (!st.paused && st.beat != "" && DateDiff(A_NowUTC, st.beat, "Seconds") > HUNG_S) {

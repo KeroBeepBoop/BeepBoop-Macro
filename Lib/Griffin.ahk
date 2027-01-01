@@ -48,10 +48,10 @@ global GRIFFIN_MORE      := 10000              ; ...and this much more each time
 ; reach: his range (px), read: read in his panel, own: he or his food is being placed (his
 ; zone does not count), refused: [[x, y]], turn: his turn in the upgrade order has come, food:
 ; the Buffer to eat, spent: yen eaten, need: yen he needs, full: what a maxed Buffer costs (0 = not known), meal: the last good spot for one, meals: eaten so far, lost: Buffers that
-; vanished before their meal, look: he ate enough and was not looked at since, blind: the price of a meal is not known, next: time of the next try, done: reborn, or given up
+; vanished before their meal, look: he ate enough and was not looked at since, blind: the price of a meal is not known, named: times his panel had another name, next: time of the next try, done: reborn, or given up
 global griffin := NoGriffin()
 
-NoGriffin() => { slot: 0, home: [0, 0], at: 0, unit: 0, reach: 0, read: false, spent: 0, need: GRIFFIN_NEED, full: 0, own: false, refused: [], turn: false, food: 0, meal: 0, meals: 0, lost: 0, look: false, blind: false, rounds: 0, next: 0, done: false, told: Map(), shots: 0 }
+NoGriffin() => { slot: 0, home: [0, 0], at: 0, unit: 0, reach: 0, read: false, spent: 0, need: GRIFFIN_NEED, full: 0, own: false, refused: [], turn: false, food: 0, meal: 0, meals: 0, lost: 0, look: false, blind: false, named: 0, rounds: 0, next: 0, done: false, told: Map(), shots: 0 }
 
 ResetGriffin() {
     global griffin := NoGriffin()
@@ -496,7 +496,7 @@ PlaceFood() {
     griffin.own := true
     try {
         for slot in slots {
-            s := SlotSettings(slot), spots := FoodSpots(), i := 1
+            spots := FoodSpots(), i := 1
             while (i <= spots.Length && i <= GRIFFIN_FOOD_TRY) {
                 CheckScheduledTasks()
                 PlacementChecks()
@@ -562,7 +562,7 @@ Sacrifice(food) {
         WaitClearPicture()                       ; a time stop: his name can't be read
         if !OpenUnitPanel(griffin.unit)
             return GRIFFIN_LATER
-        if (PanelNameIs(griffin.slot, PanelNameProfile()) = 0) {
+        if (PanelNameIs(griffin.slot, PanelNameProfile()) = 0 && !GriffinNamedAgain()) {
             CloseOpenPanel()
             continue
         }
@@ -602,6 +602,22 @@ Sacrifice(food) {
     }
     GriffinStop("Sacrifice did nothing " GRIFFIN_ROUNDS * GRIFFIN_EAT_TRIES " times, no more Buffers for him")
     return 0
+}
+
+; The panel opened on him has not the name taken when he was placed (31/12/2026, 2 matches of 17: nothing
+; pressed, "did nothing" 18 times in a row). It is his when no other slot has this name and it shows an
+; ability at its max level (he is there at level 0): this name is taken
+GriffinNamedAgain() {
+    his := !PanelSlot() && IsMaxUpgrade() && WaitUntil(() => AbilityKeySeen() || AbilityKeySmall(), 1000, 50)
+    if (++griffin.named <= 2) {
+        GriffinShot("OtherName")
+        AddToLog("Griffin: another name in the panel opened on him" (his ? ", with his Sacrifice button: it is him" : ", without a Sacrifice button"))
+    }
+    if his {
+        panelNames.Delete(griffin.slot)
+        LearnPanelName(griffin.slot)
+    }
+    return his
 }
 
 ; Is he another unit now (his name says "Reincarnation")? One of these, seen twice: another name,

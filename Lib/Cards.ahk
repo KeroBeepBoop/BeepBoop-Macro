@@ -62,7 +62,6 @@ global CARD_TOL_STEPS := [0.0001, 0.005, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.
 ; right picture matched at <= 0.005, the closest wrong one at 0.015 (a tier picture on
 ; the next tier's title): a card whose tier has no picture yet stays unknown instead of being
 ; read as another tier. (Never 0: FindText then retries at 0.05 by itself.)
-global CARD_V2_MAX_TOL := 0.01        ; last step of CARD_V2_STEPS
 ; Steps tried in the new font, finer: the closest picture wins. With the steps
 ; above (0.0001, 0.005, 0.01) two tiers often matched at the same step and the
 ; first one in the list was taken: "Spellproof Enemies II" read as "I" (night of
@@ -224,7 +223,7 @@ CardBannerSeen() {
 cardSelector() {
     global bufferPaused := true       ; no unit click (buffer) while the cards are on screen
     try {
-        picked := PickBestCard()
+        PickBestCard()
         ; the cards stay until the vote ends (timer): wait, clicking nothing,
         ; instead of clicking units through the card screen
         endTick := A_TickCount + CARD_VOTE_TIMEOUT
@@ -354,6 +353,7 @@ PickBestCard() {
     ; nothing was voted (07/12/2026, "Picked card" logged but no card chosen).
     ClickCard(pos[best])
     AddToLog("Picked card: " CardTitle(cards[best]))
+    global matchCards := true
     Sleep(CARD_VOTE_DELAY)            ; the game takes the card first, then Vote
     ConfirmCardVote()
     return true

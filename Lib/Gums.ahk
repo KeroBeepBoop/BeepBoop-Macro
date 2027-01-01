@@ -105,7 +105,7 @@ ResetGums() {
     if (heading != "") {
         quarter := Round(heading / 90) * 90
         gums.heading := Abs(heading - quarter) <= MINIMAP_SNAP ? quarter : heading
-        gums.mini := MinimapPath(GridColors(m.x, m.y, m.size, m.size), (zone[1] + zone[3]) / 2 - SCREEN_TO_CLIENT_X, (zone[2] + zone[4]) / 2 - SCREEN_TO_CLIENT_Y)
+        gums.mini := RiftCut(MinimapPath(GridColors(m.x, m.y, m.size, m.size), (zone[1] + zone[3]) / 2 - SCREEN_TO_CLIENT_X, (zone[2] + zone[4]) / 2 - SCREEN_TO_CLIENT_Y))
     }
     AddToLog("Magician: " (!IsObject(gums.mini) ? "path not read on the minimap, gum placed near him"
         : "path read (" gums.mini.pts.Length " points" (gums.mini.portals ? "" : ", entrance not seen") "), "
@@ -633,7 +633,7 @@ GumPlanText() {
 }
 
 ; Other maps: { x, y (the player), pts: [{ x, y, c, from }] (middle of the lines, client; from:
-; minimap px along the path from its entrance, 9999 = not known), portals: entrances seen },
+; minimap px along the path from its entrance, 9999 = not known), portals: entrances seen, ways: colour -> [x, y] of them },
 ; 0 when there is no line. colors: MINIMAP_INSIDE, ax, ay: about where the player's arrow is.
 MinimapPath(colors, ax, ay) {
     m := MINIMAP_INSIDE, pts := [], x1 := y1 := 9999, x2 := y2 := 0
@@ -663,7 +663,7 @@ MinimapPath(colors, ax, ay) {
         FromEntrance(part, ways.Has(kind) ? ways[kind] : [ax, ay])      ; not seen: the player appears near the entrance on every map
         line.Push(part*)
     }
-    return { x: ax, y: ay, pts: line, portals: ways.Count }
+    return { x: ax, y: ay, pts: line, portals: ways.Count, ways: ways }
 }
 
 ; The icons of the entrances, a round spiral at the end of each path, of its color: color =>

@@ -50,6 +50,43 @@ ReadInk(area, ink, times) {
     return text
 }
 
+; The same for small letters: made bigger smoothly (GDI+), with a white margin. What Windows read (its Text, its Words), 0 = no
+; text reader in this Windows
+InkPage(area, ink, times, margin := 8) {
+    static token := Gdip_Startup()                   ; kept: the captures start and stop their own
+    w := area[3] - area[1] + 1, h := area[4] - area[2] + 1, page := 0
+    colors := GridColors(area[1], area[2], w, h, 1, 0, 0, !lookOnPicture)
+    info := Buffer(40, 0)
+    NumPut("UInt", 40, "Int", w, "Int", -h, "UShort", 1, "UShort", 32, info)
+    if !(small := DllCall("CreateDIBSection", "Ptr", 0, "Ptr", info, "UInt", 0, "Ptr*", &bits := 0, "Ptr", 0, "UInt", 0, "Ptr"))
+        return 0
+    for c in colors {
+        gray := 255 - Max(0, Min(255, Round(ink(c))))
+        NumPut("UInt", gray | gray << 8 | gray << 16 | 0xFF000000, bits + (A_Index - 1) * 4)
+    }
+    from := Gdip_CreateBitmapFromHBITMAP(small), big := Gdip_CreateBitmap(w * times + 2 * margin, h * times + 2 * margin), g := Gdip_GraphicsFromImage(big)
+    Gdip_GraphicsClear(g, 0xFFFFFFFF), Gdip_SetInterpolationMode(g, 7), DllCall("gdiplus\GdipSetPixelOffsetMode", "Ptr", g, "Int", 2)
+    Gdip_DrawImage(g, from, margin, margin, w * times, h * times, 0, 0, w, h)
+    picture := Gdip_CreateHBITMAPFromBitmap(big)
+    try page := OCR.FromBitmap(picture)
+    DllCall("DeleteObject", "Ptr", picture), DllCall("DeleteObject", "Ptr", small)
+    Gdip_DeleteGraphics(g), Gdip_DisposeImage(big), Gdip_DisposeImage(from)
+    return page
+}
+ReadSmall(area, ink, times) => (page := InkPage(area, ink, times)) ? page.Text : ""
+
+; The words written in that colour in an area: [{ text, x, y (client, its middle), left, right }]
+InkWords(area, ink, times, margin := 8) {
+    out := []
+    if (page := InkPage(area, ink, times, margin))
+        for word in page.Words {
+            at := word.BoundingRect
+            out.Push({ text: word.Text, x: Round(area[1] + (at.x + at.w / 2 - margin) / times), y: Round(area[2] + (at.y + at.h / 2 - margin) / times)
+                , left: Round(area[1] + (at.x - margin) / times), right: Round(area[1] + (at.x + at.w - margin) / times) })
+        }
+    return out
+}
+
 ; The known map in that text, "" = none for sure. The longest name first:
 ; "Haunted Academy (Summer)" also holds "Haunted Academy"
 MapInText(text) {

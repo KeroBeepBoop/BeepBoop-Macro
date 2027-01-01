@@ -20,9 +20,10 @@
 ;      user wants all the walls placed at the start): the 16 sides around the
 ;      4x4 squares, except the rock ones and the 2 under the vote box (the
 ;      opening, where all the arrows come in)
-;   3. ways in still there (a side refused): arrows read, each other way in
-;      closed on a side it crosses, the arrows read again after each wall
-;   A wall is seen placed by its yellow bricks on the side.
+;   3. a 2nd way in still seen: closed on the side it goes through
+;      (CloseSecondWays)
+;   A wall is known placed by the game's answer (text, counter), standing by its
+;   life line. Its bricks tell nothing: their colour depends on the wall.
 ; Never on the 4 red squares (no wall there, user). Spots under the UI (panels,
 ; vote box, unit bar) are skipped.
 ; ==============================================================================
@@ -32,7 +33,6 @@
 global STADIUM_WALLS_ON   := true
 global STADIUM_WALL_KEY   := "7"       ; first Defense = the walls
 global STADIUM_WALLS_MAX  := 10        ; walls placed at most (Defenses panel: x10)
-global STADIUM_WALL_TRIES := 30        ; clicks at most, refused spots included
 global STADIUM_STATUE_ON  := true
 global STADIUM_STATUE_KEY := "8"       ; second Defense ("the statue", user 14/12/2026)
 global STATUE_DIST        := 119       ; px from the circle's center: the first spot (red squares' edge + 30). Not closer: no statue in a circle around the core (user 14/12; 85 was refused)
@@ -251,7 +251,6 @@ global wallIdleLogged     := 0
 global WALL_LATER_TRIES   := 2
 global STATUE_PATH_MAX    := 220       ; px from the circle's center: arrow points farther are not used for statues
 global WALL_COMES_IN_MIN  := 8         ; arrow points 14-40 px out AND 14-40 px in of a side: an arrow comes in by it (way in choice)
-global WALL_OPEN_ARROWS   := 20        ; arrow points behind the UI sides to call them a way in
 global WALL_TIME_MAX      := 38000     ; ms for all the walls (the vote countdown shows ~50 s when they start)
 global WALL_RING_SETTLE   := 600       ; ms after a ring click (only the bricks are read, not the arrows)
 global WALL_OUTLINE_BAND_H := [-8, 22]  ; px around a horizontal side where a rock outline is looked for (+ = lower)
@@ -277,21 +276,11 @@ global WALL_UI_ZONES := [[0, 0, 215, 165], [0, 165, 172, 560], [298, 25, 502, 12
 global WALL_RED_MARGIN    := 8         ; px around the red squares not read (their lines, the core)
 global WALL_ENTRY_NEAR    := 24        ; a path this close to the red squares comes in
 global WALL_PATH_MIN      := 12        ; pixels read: smaller pink spots are not a path
-global WALL_LINE_NEAR     := 4         ; px: a path pixel this close to a side's line is on it
-global WALL_CROSS_MIN     := 2         ; path pixels on a side to say the path crosses it
-global WALL_ALONG_MAX     := 0.5       ; more of the side covered = the path runs along it (a wall there would not cut it)
 global WALL_HOVER_DEEP    := 16        ; px in the square: a top side under the vote box, the mouse below the box (the "Starts in" text lets the click through, user 17/12)
 global WALL_HOVER_IN      := 4         ; mouse on the side's line (user, 14/12: click the line itself), 4 px in the square closer to the core
-global WALL_BRICK_MIN     := 40        ; (not used since 14/12 15:10: the bricks' colour depends on the wall) more brick pixels than before on the side = wall placed
-global WALL_SEEN_MIN      := 60        ; (not used) brick pixels on a side clicked = a wall there (followed during the match)
-global WALL_VIEW_MID      := [400, 300]  ; middle of the view (the player): walls lean away from it
-; not read for bricks: the vote box and its texts, the money text, the unit bar
-global WALL_BRICK_SKIP    := [[295, 25, 505, 185], [330, 484, 480, 512], [0, 508, 800, 600]]
-global WALL_KEY_WAIT      := 150       ; after the key 7
 global WALL_QUICK_KEY_WAIT   := 90     ; ring (fast): after the key 7 (units: 50 ms)
 global WALL_QUICK_CLICK_WAIT := 60     ; ring: after the click, after the Q
 global WALL_QUICK_SETTLE     := 500    ; ring: before the look at all the walls
-global WALL_ARROW_LOOP    := false     ; after the ring, close the ways in still seen one by one (slow: off, user 14/12 14:10)
 global WALL_SETTLE_MS     := 900       ; after a click: wall built, arrows moved
 global WALL_SAME_ENTRY    := 30        ; px: same way in
 ; During the match (user, 14/12/2026): zombies can break the walls, a broken
@@ -386,7 +375,6 @@ global WALL_STOOD_WAIT    := 8000      ; ms: a wall read broken but standing (th
 global WALL_WEAK_LINE     := 0.8       ; "A wall has fallen!" and none read broken: walls read under this are clicked again, weakest first
 global WALL_WEAK_TRIES    := 3
 global WALL_NOTICE_ON     := true      ; the yellow "A wall has fallen!" text (a picture of it since 17/12; the old yellow pixel count read the money and the tips)
-global WALL_BROKEN_PART   := 0.35      ; (not used) bricks left under this part of the wall's own = broken
 global WALL_CONFIRM_MS    := 250       ; a wall read broken once: looked at again this soon (was the next look, 2 s later)
 global WALL_REPAIR_SETTLE := 450       ; ms after a repair click before its life line is read
 global WALL_BROKEN_READS  := 2         ; looks in a row (an enemy standing on it hides bricks too)
@@ -430,18 +418,16 @@ global GUEST_ROW_ROUNDS := 4           ; plans at most: the sides of the ring fi
 global GUEST_ROW_REFUSED := 3          ; a side refused twice counts as that many walls: another way round if there is one
 global GUEST_ROW_CROSS := 3            ; arrow points on both sides of a side: the path may go through it, no wall
 global GUEST_ROW_NEAR  := 40           ; degrees each side of the path with no wall, when it is not seen crossing a side
-global stadiumWalls    := []           ; walls placed in this match (sides, with their brick counts)
+global stadiumWalls    := []           ; walls placed in this match (sides)
 global stadiumWallGrid := 0
 global stadiumOtherWalls := []         ; another player's match: their walls, seen during the vote
 global wallNextCheck   := 0
 global wallBusy        := false
 global wallNoticeNext  := 0
-global wallNoticeShots := 0
 global WALL_NOTICE_EVERY := 350        ; ms between two looks for the yellow "wall broken" text
 global WALL_NOTICE_ZONE  := [100, 380, 700, 520]   ; client: where "A wall has fallen!" is looked for (seen at 169-324 x 461-478)
 global WALL_NOTICE_TOL   := 0.15
 global WALL_NOTICE_HOLD  := 4000      ; ms the same text is not counted again once seen
-global WALL_NOTICE_MIN   := 40         ; yellow pixels read (1 in 4) to call it a text
 global stadiumCore     := 0            ; [x, y] of the circle (disk center) seen at the start of the match
 global stadiumWayIn    := 0            ; [x, y] where the enemies come in (the opening left by the walls): the units go there (Placement.ahk)
 
@@ -492,7 +478,7 @@ WallIsCover(e) {
 
 ; Places the walls (vote time of a Heaven's Stadium match). Returns the walls placed.
 PlaceStadiumWalls() {
-    global stadiumWalls := [], stadiumWallGrid, wallNextCheck, stadiumCore := 0, wallNoticeShots := 0, stadiumWayIn := 0, stadiumDeepSpot := 0, decoysDone := false, statuesFront := 0, statueNear := 0, wallLater := [], defenseSpots := [], stadiumRocks := Map(), stadiumOut := Map(), stadiumRing := []
+    global stadiumWalls := [], stadiumWallGrid, wallNextCheck, stadiumCore := 0, stadiumWayIn := 0, stadiumDeepSpot := 0, decoysDone := false, statuesFront := 0, statueNear := 0, wallLater := [], defenseSpots := [], stadiumRocks := Map(), stadiumOut := Map(), stadiumRing := []
     global wallToBuy := [], stadiumUnitsPlaced := false, wallBuyNext := 0, wallBuyOther := false, defenseWatch := 0, wallPriceNow := 0, wallPriceSeen := 0, wallKeepTold := 0, keepBlindShots := 0
     global stadiumMines := NewMines(), mineWeakNext := 0, stadiumOtherWalls := []
     global stadiumFarWalls := [], wallOpenSides := [], wallNewWay := 0
@@ -512,15 +498,11 @@ PlaceStadiumWalls() {
     WallLog("core " g.cx "," g.cy ", squares " g.cw "x" g.ch " (" (g.found != "" ? "found by the " g.found : "core not seen, middle of the screen") ")")
     ; another player's match: their walls, ours only if several paths stay
     guest := stadiumJoins && GuestWaitOnePath(g)       ; (false too when everybody left: our walls, at once)
-    st := { placed: 0, tries: 0, tried: Map(), edges: Map(), start: A_TickCount }
+    st := { placed: 0, tries: 0, tried: Map(), start: A_TickCount }
     openAt := guest ? GuestRing(g, st) : WallRing(g, st)
     if st.HasOwnProp("elbow")
         openAt := ElbowCheck(g, st, openAt)
     ownRow := guest ? GuestRow(g, st, &openAt) : []
-    if (WALL_ARROW_LOOP && !guest) {
-        WallArrowLoop(g, st, openAt)
-        FollowSeenWalls(g, st)
-    }
     paths := 0
     stadiumWayIn := FindWayIn(g, openAt, &paths)
     if (!guest && CloseSecondWays(g, st, openAt, paths))
@@ -1083,7 +1065,7 @@ GuestRow(g, st, &openAt) {
         for e in now {
             if out
                 break
-            st.edges[e.key] := e, Place(e), done.Push(e)
+            Place(e), done.Push(e)
         }
         again := [], asked := Map()
         for e in (done.Length ? CheckRingWalls(g, st, done) : []) {      ; once more, the mouse in the other square
@@ -1630,7 +1612,7 @@ CloseSecondWays(g, st, openAt, paths) {
                 WallLog(n " paths, but no open side found on the other one(s): " few - closed " wall(s) left")
             break
         }
-        done[e.key] := true, st.edges[e.key] := e, st.tried[e.key] := true
+        done[e.key] := true, st.tried[e.key] := true
         was := CorePaths(g).Length
         WallLog("2nd way in by side " e.key " at " e.x "," e.y " (" e.arrows " arrow points): wall, mouse " e.hx "," e.hy)
         QuickWall(e, st)
@@ -1674,7 +1656,7 @@ SpareOnOpenSides(g, st, most) {
     for e in list {
         if (n >= most || WallCardBuy() != "" || CorePaths(g).Length != 1)       ; (none: the match has started)
             break
-        st.edges[e.key] := e, st.tried[e.key] := true
+        st.tried[e.key] := true
         QuickWall(e, st)
         if (e.counted != 1)
             continue
@@ -3325,10 +3307,6 @@ StatueLanes(lane) {
     return lanes
 }
 
-; Out of walls, of clicks or of time (the vote countdown: ~50 s left here)
-WallsDone(st) => st.placed >= STADIUM_WALLS_MAX || st.tries >= STADIUM_WALL_TRIES
-    || A_TickCount - st.start > WALL_TIME_MAX || WallCardBuy() != ""
-
 ; 1. The ring (user, 14/12/2026: the obstacles are random, all the walls
 ; possible are placed at the start, nothing waits for the arrows to show a
 ; way in). Sides of the 4x4 squares around the 4 middle ones (16 sides, one
@@ -3446,7 +3424,7 @@ WallRing(g, st, shot := true, place := true) {
         sides.Push(e)
     }
     if !place {
-        st.weak := weakS, st.outl := outl, st.ui := uiS       ; GuestRowPlan
+        st.outl := outl                       ; GuestRowPlan
         st.open := []                          ; the sides with no rock and no wall
         for e in sides {
             if (!e.hidden && WallThere(g, e, false) = 1)
@@ -3548,7 +3526,7 @@ WallRing(g, st, shot := true, place := true) {
     ; in the other square, then a last look. A side refused (rock, "Can't
     ; place a wall flat against cover!") or out of walls costs only its click.
     for e in sides {
-        st.tried[e.key] := true, st.edges[e.key] := e
+        st.tried[e.key] := true
         if (WallCardBuy() != "") {
             e.counted := 0
             continue
@@ -4108,7 +4086,7 @@ PlaceSpare(g, st, list) {
     if !list.Length
         return true
     for e in list
-        st.edges[e.key] := e, QuickWall(e, st)
+        QuickWall(e, st)
     missing := CheckRingWalls(g, st, list), again := []
     for e in missing
         if !wallCover.Has(e.key)
@@ -4304,35 +4282,6 @@ SideKey(s) => s[1] "," s[2] "," s[3] "," s[4]
 ; Nothing of ours in that ring square: a rock, or a corner left outside
 ShutSquare(k) => stadiumRocks.Has(k) || stadiumOut.Has(k)
 
-; A wall on side e: the mouse on the line, in the square on the core's side;
-; refused, once more 12 px in the other square (14/12 12:54: a wall refused
-; at 333,479). Pushed in stadiumWalls (repairs during the match).
-PlaceWallOn(g, e, st, settle) {
-    st.tries++
-    st.edges[e.key] := e
-    ok := TryStadiumWall(g, e, settle)
-    if (!ok && !WallsDone(st) && !wallCover.Has(e.key)) {
-        e2 := e.Clone()
-        e2.hx := e.vertical ? e.x + (e.x - e.hx) * 3 : e.x
-        e2.hy := e.vertical ? e.y : e.y + (e.y - e.hy) * 3
-        a := WALL_PLAY_AREA
-        if !(e2.hx < a[1] || e2.hx > a[3] || e2.hy < a[2] || e2.hy > a[4] || InWallUi(e2.hx, e2.hy)) {
-            WallLog("   again, mouse " e2.hx "," e2.hy " (other square)")
-            st.tries++
-            if (ok := TryStadiumWall(g, e2, settle))
-                e := e2
-        }
-    }
-    if ok {
-        st.placed++
-        e.broken := 0, e.fails := 0, e.nextTry := 0
-        stadiumWalls.Push(e)
-        WallLog("wall " st.placed " placed (life line " e.line ")")
-    }
-    return ok
-}
-
-; Arrow pixels on a side (crossing it: within 12 px of its line)
 ; Arrow points in the square (i, j), out of the UI
 ArrowsInSquare(g, paths, sq) {
     x1 := g.cx + sq[1] * g.cw, y1 := g.cy + sq[2] * g.ch, n := 0
@@ -4345,6 +4294,7 @@ ArrowsInSquare(g, paths, sq) {
     return n
 }
 
+; Arrow pixels on a side (crossing it: within 12 px of its line)
 ArrowsOnSide(g, e, paths) {
     n := 0
     for way in paths {
@@ -4419,83 +4369,11 @@ IsRockOutline(c) {
         || (g >= 170 && r <= 40 && b <= 40)
 }
 
-; 2. Ways in still there after the ring (a side refused, a rock not seen):
-; the arrows are read, the way in by the opening stays open, the others are
-; closed one by one on the sides they cross.
-WallArrowLoop(g, st, openAt) {
-    stuck := []
-    loop {
-        paths := ArrowPaths(g)
-        list := ""
-        for way in paths
-            list .= " [" way.ex "," way.ey " n" way.n (NearEntry(stuck, way) ? " can't close" : "") "]"
-        WallLog(paths.Length " way(s) in:" list)
-        if (paths.Length <= 1 || WallsDone(st))
-            break
-        ; The way in that stays open: the one going by the ring's opening,
-        ; else one that can't be closed (e.g. under the vote box), else the
-        ; biggest. All the others are closed, the smallest first.
-        open := 0, openD := 70 ** 2
-        for way in paths {
-            for pt in way.pts {
-                if ((d := (pt[1] - openAt[1]) ** 2 + (pt[2] - openAt[2]) ** 2) < openD)
-                    open := way, openD := d
-            }
-        }
-        for way in paths {
-            if (!open && NearEntry(stuck, way)) {
-                open := way
-                break
-            }
-        }
-        target := 0
-        i := paths.Length
-        while (i >= 1 && !target) {
-            way := paths[i--]
-            if (way != (open ? open : paths[1]) && !NearEntry(stuck, way))
-                target := way
-        }
-        if !target
-            break
-        ok := false
-        for e in PathEdges(g, target) {
-            if (st.tried.Has(e.key) || wallCover.Has(e.key))
-                continue
-            st.tried[e.key] := true
-            WallLog("way in " target.ex "," target.ey ": side " e.key " at " e.x "," e.y (e.vertical ? " (vertical)" : " (horizontal)")
-                . ", mouse " e.hx "," e.hy (e.HasOwnProp("why") ? " (" e.why ")" : ""))
-            if PlaceWallOn(g, e, st, WALL_SETTLE_MS) {
-                ok := true
-                ; the arrows move around the new wall: a way in that could not
-                ; be closed may now go through another side (obstacles are
-                ; random, user 14/12: nothing is known before the screen)
-                stuck := []
-                break
-            }
-            if WallsDone(st)
-                break
-        }
-        if !ok {
-            WallLog("way in " target.ex "," target.ey ": can't be closed")
-            stuck.Push([target.ex, target.ey])
-        }
-    }
-    WallLog(paths.Length <= 1 ? (paths.Length ? "one way in left" : "no arrow seen") : paths.Length " ways in left")
-}
-
 ; Macro log + Debug\StadiumWalls.txt (every choice, to check the walls later)
 WallLog(text) {
     AddToLog("Stadium walls: " text)
     if DirExist(A_ScriptDir "\Debug")
         try FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") "  " text "`n", A_ScriptDir "\Debug\StadiumWalls.txt", "UTF-8-RAW")
-}
-
-NearEntry(list, p) {
-    for q in list {
-        if (Abs(q[1] - p.ex) <= WALL_SAME_ENTRY && Abs(q[2] - p.ey) <= WALL_SAME_ENTRY)
-            return true
-    }
-    return false
 }
 
 ; One wall: key 7, mouse in the square near the side, click, q (as PlaceUnit).
@@ -4698,24 +4576,6 @@ WallCountedPlaced(e, count, card := "") {
     return true
 }
 
-; After the walls: every side clicked with bricks on it is a wall, even one
-; not seen at the time (14/12 13:15: 7 walls placed, 4 followed): all are
-; followed during the match.
-FollowSeenWalls(g, st) {
-    ft := FindText()
-    ft.ScreenShot(SCREEN_TO_CLIENT_X, SCREEN_TO_CLIENT_Y, 799 + SCREEN_TO_CLIENT_X, 599 + SCREEN_TO_CLIENT_Y)
-    for k, e in st.edges {
-        followed := false
-        for w in stadiumWalls
-            followed := followed || w.key = e.key
-        if (followed || WallThere(g, e, false) != 1)
-            continue
-        e.broken := 0, e.fails := 0, e.nextTry := 0
-        stadiumWalls.Push(e)
-        WallLog("wall seen at " e.x "," e.y " (life line " e.line "): followed too")
-    }
-}
-
 ; ==============================================================================
 ; Few walls in hand: the walls of the map, away from the base
 ; ==============================================================================
@@ -4903,7 +4763,7 @@ FillNewWay() {
 ; "A wall has fallen!" and the walls not behind the panel are looked at; it is
 ; closed only to place a wall. Returns true when it closed the panel.
 StadiumWallTick(inPanel := false) {
-    global wallNextCheck, wallBusy, wallNoticeNext, wallNoticeShots, wallFixShots, wallLastLook, wallFixedAt, wallAlertAt, wallPanelNext, wallNewWay
+    global wallNextCheck, wallBusy, wallNoticeNext, wallFixShots, wallLastLook, wallFixedAt, wallAlertAt, wallPanelNext, wallNewWay
     if ((!WallsWatched() && !wallLater.Length && !wallToBuy.Length) || wallBusy)
         return false
     if (bufferBusy || bufferPaused || rukiaBusy) {
@@ -5427,13 +5287,6 @@ IsRedLine(c) {
     return ((c >> 16) & 0xFF) >= 190 && ((c >> 8) & 0xFF) <= 80 && (c & 0xFF) <= 80
 }
 
-; Yellow-brown bricks of a wall (the floor is blue, the red glow has no green)
-IsWallBrick(c) {
-    r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
-    return b <= 40 && r >= 50 && g >= 30 && r > g && r - b >= 45 && g - b >= 20
-        && r <= 185 && g <= 140              ; not the bright yellow texts (money, vote: R 255; bricks R <= 170, 14/12 13:15)
-}
-
 ; Buttons of the match never clicked by a wall, a defense or a unit (user
 ; 22/12/2026). Always kept clear, also while they are not on screen: 22/12 01:49
 ; a mine was clicked at 531,87 as the vote ended, "Auto Hordes" came up under
@@ -5818,113 +5671,6 @@ ArrowPaths(g, shot := true) {
     return paths
 }
 
-IsRedCell(i, j) => (i = -1 || i = 0) && (j = -1 || j = 0)
-
-AddCrossing(acc, key, v) {
-    if !acc.Has(key)
-        acc[key] := [v, v, 0]
-    a := acc[key]
-    a[1] := Min(a[1], v), a[2] := Max(a[2], v), a[3]++
-}
-
-; Sides of squares a path crosses, farthest from the core first. A side is
-; crossed when the path has pixels on its line (WALL_LINE_NEAR px); a path
-; running along the line (pixels on more than WALL_ALONG_MAX of the side) does
-; not cross it. Not the sides of the red squares.
-PathEdges(g, p) {
-    acc := Map()                     ; "V|k|j" / "H|k|i" -> [min, max, n] along the side
-    for pt in p.pts {
-        k := Round((pt[1] - g.cx) / g.cw)
-        if (Abs(pt[1] - (g.cx + k * g.cw)) <= WALL_LINE_NEAR)
-            AddCrossing(acc, "V|" k "|" Floor((pt[2] - g.cy) / g.ch), pt[2])
-        k := Round((pt[2] - g.cy) / g.ch)
-        if (Abs(pt[2] - (g.cy + k * g.ch)) <= WALL_LINE_NEAR)
-            AddCrossing(acc, "H|" k "|" Floor((pt[1] - g.cx) / g.cw), pt[1])
-    }
-    edges := []
-    for key, a in acc {
-        f := StrSplit(key, "|"), k := Integer(f[2]), m := Integer(f[3])
-        if (a[3] < WALL_CROSS_MIN || a[2] - a[1] > WALL_ALONG_MAX * (f[1] = "V" ? g.ch : g.cw))
-            continue
-        if (f[1] = "V")
-            i := k - 1, j := m, i2 := k, j2 := m
-        else
-            i := m, j := k - 1, i2 := m, j2 := k
-        if (IsRedCell(i, j) || IsRedCell(i2, j2) || !CrossesSide(g, p, f[1] = "V", k, m))
-            continue
-        if (e := WallEdge(g, i, j, i2, j2))
-            e.why := "crossed", edges.Push(e)
-    }
-    loop edges.Length {
-        i := A_Index
-        while (i > 1 && edges[i].dist > edges[i - 1].dist) {
-            t := edges[i], edges[i] := edges[i - 1], edges[i - 1] := t
-            i--
-        }
-    }
-    if edges.Length
-        return edges
-    ; No side seen crossed (the path goes on under the UI or around the end of
-    ; a wall): the square of its farthest pixel; the way the arrow goes there
-    ; (from its pixels just behind) gives the sides it crosses: across it,
-    ; never along it (user, 14/12: a wall along the arrow cuts nothing). The
-    ; outer side first (the edge of the arena), then the inner one.
-    far := p.pts[1], farD := -1
-    for pt in p.pts {
-        if ((d := (pt[1] - g.cx) ** 2 + (pt[2] - g.cy) ** 2) > farD)
-            far := pt, farD := d
-    }
-    bx := 0, by := 0, n := 0
-    for pt in p.pts {
-        if ((pt[1] - far[1]) ** 2 + (pt[2] - far[2]) ** 2 <= 50 ** 2)
-            bx += pt[1], by += pt[2], n++
-    }
-    dx := far[1] - bx / n, dy := far[2] - by / n          ; outward way of the arrow
-    if (Abs(dx) < 3 && Abs(dy) < 3)
-        dx := far[1] - g.cx, dy := far[2] - g.cy
-    i := Floor((far[1] - g.cx) / g.cw), j := Floor((far[2] - g.cy) / g.ch)
-    sides := []
-    if (Abs(dx) >= Abs(dy))          ; goes left / right: vertical sides
-        sides.Push(dx > 0 ? [i, j, i + 1, j] : [i - 1, j, i, j], dx > 0 ? [i - 1, j, i, j] : [i, j, i + 1, j])
-    else                             ; goes up / down: horizontal sides
-        sides.Push(dy > 0 ? [i, j, i, j + 1] : [i, j - 1, i, j], dy > 0 ? [i, j - 1, i, j] : [i, j, i, j + 1])
-    for s in sides {
-        if !(IsRedCell(s[1], s[2]) || IsRedCell(s[3], s[4])) && (e := WallEdge(g, s*))
-            e.why := "end of the arrow seen", edges.Push(e)
-    }
-    return edges
-}
-
-; The path has pixels on both sides of the side (8-35 px away, in its row /
-; column): it goes through it, it does not only touch it or run along it
-CrossesSide(g, p, vertical, k, m) {
-    a := 0, b := 0
-    if vertical {
-        x := g.cx + k * g.cw, y1 := g.cy + m * g.ch, y2 := y1 + g.ch
-        for pt in p.pts {
-            if (pt[2] < y1 || pt[2] > y2)
-                continue
-            d := pt[1] - x
-            if (d <= -8 && d >= -35)
-                a++
-            else if (d >= 8 && d <= 35)
-                b++
-        }
-    } else {
-        y := g.cy + k * g.ch, x1 := g.cx + m * g.cw, x2 := x1 + g.cw
-        for pt in p.pts {
-            if (pt[1] < x1 || pt[1] > x2)
-                continue
-            d := pt[2] - y
-            if (d <= -8 && d >= -35)
-                a++
-            else if (d >= 8 && d <= 35)
-                b++
-        }
-    }
-    return a >= 2 && b >= 2
-}
-
 ; Side between squares (i, j) and (i2, j2) (right or bottom neighbour); the
 ; mouse goes in the one closer to the core. 0 when the spot is under the UI.
 WallEdge(g, i, j, i2, j2) {
@@ -5953,43 +5699,6 @@ WallEdge(g, i, j, i2, j2) {
     }
     return { key: i "," j "," i2 "," j2, x: ex, y: ey, hx: hx, hy: hy, vertical: vertical, hidden: hidden,
              dist: Round(Sqrt((ex - g.cx) ** 2 + (ey - g.cy) ** 2)) }
-}
-
-; Brick pixels of the wall on a side. A wall is tall and the camera looks
-; down from above the player (middle of the screen): its picture leans
-; outwards, away from the middle (14/12 13:15: left walls 8 to 36 px left of
-; their line, right ones up to 28 px right, bottom ones 12 to 44 px down,
-; under the unit bar). The box goes 10 px in, 42 px out, and is stretched
-; outwards along the side too. Not read: the vote texts, the money text and
-; the unit bar (yellow texts, cards over the walls).
-BrickCount(g, e, shot := true) {
-    ft := FindText(), sx := SCREEN_TO_CLIENT_X, sy := SCREEN_TO_CLIENT_Y
-    m := WALL_VIEW_MID
-    if e.vertical {
-        d := e.x >= m[1] ? 1 : -1, lean := Round((e.y - m[2]) * 0.25)
-        x1 := Min(e.x - d * 10, e.x + d * 42), x2 := Max(e.x - d * 10, e.x + d * 42)
-        y1 := e.y - g.ch // 2 + 4 + Min(0, lean), y2 := e.y + g.ch // 2 - 4 + Max(0, lean)
-    } else {
-        d := e.y >= m[2] ? 1 : -1, lean := Round((e.x - m[1]) * 0.25)
-        y1 := Min(e.y - d * 10, e.y + d * 42), y2 := Max(e.y - d * 10, e.y + d * 42)
-        x1 := e.x - g.cw // 2 + 4 + Min(0, lean), x2 := e.x + g.cw // 2 - 4 + Max(0, lean)
-    }
-    x1 := Max(x1, 0), y1 := Max(y1, 0), x2 := Min(x2, 799), y2 := Min(y2, 599)
-    Critical("On")
-    if shot
-        ft.ScreenShot(x1 + sx, y1 + sy, x2 + sx, y2 + sy)
-    n := 0, y := y1
-    while (y <= y2) {
-        x := x1
-        while (x <= x2) {
-            if (!InZones(WALL_BRICK_SKIP, x, y) && IsWallBrick(ft.GetColor(x + sx, y + sy, 0)))
-                n++
-            x += 2
-        }
-        y += 2
-    }
-    Critical("Off")
-    return n
 }
 
 ; The life line of a wall: the game draws a thin line along each wall,

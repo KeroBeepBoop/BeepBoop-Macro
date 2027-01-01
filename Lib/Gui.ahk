@@ -22,9 +22,10 @@ global DISCORD_INVITE := "https://discord.gg/9Qub28VHY3"   ; invite link opened 
 global GUI_MESSAGES := [
     [0x0006, OnGuiActivate],    ; WM_ACTIVATE
     [0x0200, OnGuiMouseMove],   ; WM_MOUSEMOVE (close / minimize hover)
-    [0x0201, OnCardListDown],   ; WM_LBUTTONDOWN (drag a card in the Cards tab)
+    [0x0201, OnSortDown],       ; WM_LBUTTONDOWN (a line of a list to sort: cards, rooms of the dungeon)
+    [0x0203, OnSortDown],       ; WM_LBUTTONDBLCLK
     [0x0201, OnRoleListDown],   ; (the roles of the Units tab: a menu)
-    [0x0203, OnRoleListDown],   ; WM_LBUTTONDBLCLK
+    [0x0203, OnRoleListDown],
     [0x00A3, BlockTitleDrag],   ; WM_NCLBUTTONDBLCLK (no maximize)
     [0x0112, BlockSysMove],     ; WM_SYSCOMMAND
     [0x0231, OnGuiEnterMove],   ; WM_ENTERSIZEMOVE (title bar drag starts: Roblox moves with it)
@@ -34,14 +35,15 @@ global GUI_MESSAGES := [
 ]
 
 global ui := {
-    win: 0, tab: 0, status: 0, log: 0, cardList: 0, btnMin: 0, btnClose: 0,
-    cardDrag: 0, cardDragMoved: false,   ; Cards tab: card being dragged (index)
+    win: 0, tab: 0, status: 0, log: 0, btnMin: 0, btnClose: 0,
+    sorters: Map(), sortDrag: 0,   ; lists to sort with the mouse (NewSorter), by their window; the line dragged
+    tips: Map(),               ; tooltips by control (WithTip)
     winDrag: 0,                ; macro window dragged by its title bar: where it and Roblox started
     buttons: Map(),            ; "Align" / "Start" / "Stop" / "Pause" -> button
     hotkeys: Map(),            ; same keys -> Hotkey control
     syncers: [],               ; functions refreshing a control from AppConfig
     pickers: [],               ; activity pickers (category / activity / stage)
-    dungeonViews: Map("General", [], "Shop", [], "Shrine", []    ; Activity tab: the Dungeon views,
+    dungeonViews: Map("General", [], "Rooms", [], "Curses", [], "Treasures", []   ; Activity tab: the Dungeon views,
         , "Buttons", [], "Stadium", [], "Survival", [], "Climb", [], "Portal", [], "Other", []),   ; their buttons, the Stadium, the other activities
     dungeonView: "General",    ; view shown in the Activity tab
     dungeonPage: "General",    ; last Dungeon view opened
@@ -60,8 +62,10 @@ global ui := {
     playLeave: [],             ; and the wave to leave an infinite at
     border: 0,                 ; the left edge (ChangeTheme)
     portalTitle: 0, portalUsual: 0, portalOther: 0, skyTiers: [],   ; Activity tab, portals
-    roleLists: [],             ; Units tab: the Role box of each slot
-    farmsApart: 0, megumiBox: [], bufferTitle: 0, bufferRows: [], unitHint: 0   ; Units tab: shown with their unit only
+    roleLists: [],             ; Units tab: the Role box of each slot, then the ones of the dungeon's table
+    farmsApart: 0, megumiBox: [], bufferTitle: 0, bufferRows: [], unitHint: 0,  ; Units tab: shown with their unit only
+    unitViews: Map("Buttons", [], "Fallback", [], "Order", [], "Team", [], "Table", []),   ; Units tab: its parts (DungeonTeamPage.ahk)
+    unitView: "Team", unitShown: "", teamTable: [], teamLine: 1, teamMore: 0
 }
 
 ; ==============================================================================
@@ -96,7 +100,7 @@ BuildGui() {
     ; as many presets as wanted, with names (21/12/2026): the "•••" button opens
     ; the preset menu (New, Duplicate, Rename, Delete, Export, Import). The box
     ; keeps its old size (user); its open list is wider: whole names there
-    ui.presetList := g.Add("DropDownList", THEME_LIST_STYLE "x1120 y40 w96")
+    ui.presetList := NewList(g, "x1120 y40 w96", [])
     SendMessage(0x0160, PRESET_LIST_DROP_W, 0, ui.presetList.Hwnd)   ; CB_SETDROPPEDWIDTH
     ui.presetList.OnEvent("Change", (c, *) => SwitchPreset(ui.presetNumbers[c.Value]))
     ui.presetList.OnCommand(7, (c, *) => UiLater(() => PresetListOpened(c)))       ; CBN_DROPDOWN
@@ -281,8 +285,9 @@ BuildMainTab(g) {
 }
 
 BuildUnitsTab(g) {
-    SectionTitle(g, "x832 y106 w260 h18", "Team Slots (Auto-Saved on Change)")
+    ui.slotsTitle := SectionTitle(g, "x832 y106 w260 h18", "Team Slots (Auto-Saved on Change)")
     ui.farmsApart := BindCheck(g, "x1100 y104 w142 h20", "Farms far away", "FarmsApart")
+    NewControls(g)
     SetFont(g, "s8 Bold c" TINT.dim)
     for header in [["x832 w32", "On"], ["x864 w36", "Slot"], ["x902 w86", "Role"],
                    ["x994 w48", "Qty"], ["x1048 w68", "Max Upg"], ["x1122 w118", "Target"]]
@@ -300,6 +305,7 @@ BuildUnitsTab(g) {
         BindList(g, "x1046 y" y " w70",  UNIT_MAX_UPGRADES, ["Units", slot, "MaxUpgrade"])
         BindList(g, "x1120 y" y " w122", UNIT_TARGETS,      ["Units", slot, "Target"])
     }
+    ui.unitViews["Fallback"] := NewControls(g)
 
     SectionTitle(g, "x832 y352 w210 h18", "Upgrade Priority Order")
     BindCheck(g, "x832 y374 w160 h22",  "Use Priority Order",       "PriorityUpgrade")
@@ -310,6 +316,7 @@ BuildUnitsTab(g) {
         g.Add("Text", "x" x " y" (y + 3) " w42 h20", A_Index ". Slot:")
         BindOrder(g, "x" (x + 44) " y" y " w75", A_Index)
     }
+    ui.unitViews["Order"] := NewControls(g)
 
     ui.chrolloBox := [g.Add("Text", "x1048 y352 w118 h18", "Chrollo steals slot:"),
         BindList(g, "x1168 y348 w74", STEAL_SLOTS, "ChrolloSlot")]        ; Chrollo.ahk
@@ -329,8 +336,11 @@ BuildUnitsTab(g) {
     ui.bufferTitle := SectionTitle(g, "x832 y476 w410 h18", "Buffer (4 units, infinite buff)"), ui.bufferRows := []
     for path in ["BuffCurse", "BuffCurse2"]
         ui.bufferRows.Push(BuildBufferRow(g, path))
-    ui.unitHint := g.Add("Text", "x832 y478 w410 h34 c" TINT.help,
-        "Megumi and Buffer add their options here.")
+    ui.unitHint := g.Add("Text", "x832 y478 w410 h34 c" TINT.help, "")
+    BuildTeamPage(g)                                                      ; the dungeon: its units by element (DungeonTeamPage.ahk)
+    for list in [ui.unitViews["Order"], ui.chrolloBox, ui.megumiBox]
+        for ctrl in list
+            ctrl.GetPos(, &y), ctrl.homeY := y
     AddSync(ShowUnitOptions)
 }
 
@@ -379,18 +389,23 @@ ShowRoleMenu(slot, asked := 0) {
         open := false
 }
 
+; The role of a box: the slots, then the lines of the dungeon's table (DungeonTeamPage.ahk)
+RolePath(slot) => slot <= 6 ? ["Units", slot, "Option"] : ["DungeonUnits", TEAM_TABLES[ui.unitView] "." (slot - 6), "Option"]
+
 OpenRoleMenu(slot) {
+    if (slot > 6)
+        TeamLineChosen(slot - 6)
     m := RoleMenu(slot), ui.roleLists[slot].GetPos(, &y, , &h)
     tall := DllCall("GetMenuItemCount", "Ptr", m.Handle) * 22 + 6          ; a little more than its real height
     ShowMenuLeftOf(m, 1256, Min(y + h, GUI_H - 4 - tall))                  ; the last slots: higher, whole in the window
 }
 
 RoleMenu(slot) {
-    m := Menu(), listed := Map(), rest := []
+    m := Menu(), listed := Map()
     AddRole(role, text) {
         listed[role] := true, name := role (text = "" ? "" : "`t" text)
         m.Add(name, (*) => SetRole(slot, role))
-        if (AppConfig.Units[slot]["Option"] = role)
+        if (ConfigGet(RolePath(slot)) = role)
             m.Check(name)
     }
     for i, group in ROLE_GROUPS {
@@ -407,7 +422,7 @@ RoleMenu(slot) {
 }
 
 SetRole(slot, role) {
-    ConfigSet(["Units", slot, "Option"], role), QueueSave()
+    ConfigSet(RolePath(slot), role), QueueSave()
     ChooseText(ui.roleLists[slot], UNIT_OPTIONS, role)
     ShowUnitOptions()
 }
@@ -422,15 +437,41 @@ BuildBufferRow(g, path) {
     return row
 }
 
-; Units tab: the options of the units that are in a slot, the others hidden. Only
-; when the tab is on screen (as ShowActivityOptions)
+; Units tab: its view (the 6 slots, or one of the dungeon), and the options of the units that
+; are in a slot, the others hidden. Only when the tab is on screen (as ShowActivityOptions)
 ShowUnitOptions(*) {
     if (ui.tab && ui.tab.Text != "Units")
         return
-    megumi := SlotsOf("Megumi").Length > 0, buffers := SlotsOf("Buffer"), y := megumi ? 558 : 476
-    SetVisible(ui.farmsApart, SlotsOf("Farm").Length > 0)
+    dungeon := AppConfig.Mode = "Dungeon", view := dungeon ? ui.unitView : "Fallback"
+    if (ui.unitShown = view dungeon)
+        return SetUnitView(view, dungeon)
+    ui.unitShown := view dungeon
+    DrawOnce(SetUnitView.Bind(view, dungeon))                  ; another view: some 60 controls hidden and 60 shown
+}
+
+SetUnitView(view, dungeon) {
+    slots := view = "Fallback", table := TEAM_TABLES.Has(view), role := table ? TeamLine(ui.teamLine)["Option"] : "", more := ui.teamMore
+    if table
+        FillTeamTable()
+    SetVisible(ui.slotsTitle, !dungeon)
+    for part, shown in Map("Buttons", dungeon, "Fallback", slots, "Order", slots || view = "Team", "Team", view = "Team", "Table", table, "Damage", table && view != "Slows", "Effect", view = "Slows")
+        for ctrl in ui.unitViews[part]
+            SetVisible(ctrl, shown)
+    SetVisible(more.summons, table && role != "Buffer")
+    if !more.always.HasOwnProp("homeY")
+        more.always.homeY := more.helps.homeY := 476, more.helpsText.homeY := 479
+    MoveFromHome([more.always, more.helpsText, more.helps], role = "Buffer" ? 26 : 0, role = "Buffer" ? -144 : 0)
+    SetVisible(more.always, view = "DPS"), SetVisible(more.helpsText, table && view != "DPS"), SetVisible(more.helps, table && view != "DPS")
+    for ctrl in [more.curseText, more.curse, more.timing]
+        SetVisible(ctrl, table && role = "Buffer")
+    MoveFromHome(ui.unitViews["Order"], view = "Team" ? 68 : 0)
+    farms := slots ? !dungeon && SlotsSetTo("Farm").Length > 0 : view = "Team"
+    ui.farmsApart.Move(, slots ? 104 : 310), SetVisible(ui.farmsApart, farms)
+    megumi := slots ? SlotsSetTo("Megumi").Length > 0 : role = "Megumi", buffers := slots ? SlotsSetTo("Buffer") : [], y := megumi ? 558 : 476
+    MoveFromHome(ui.chrolloBox, table ? 154 : 0, table ? -216 : 0), MoveFromHome(ui.megumiBox, table ? 30 : 0)
+    SetVisible(more.help, table && !megumi)
     for ctrl in ui.chrolloBox
-        SetVisible(ctrl, SlotsOf("Chrollo").Length > 0)
+        SetVisible(ctrl, slots ? SlotsSetTo("Chrollo").Length > 0 : role = "Chrollo")
     for ctrl in ui.megumiBox
         SetVisible(ctrl, megumi)
     ui.bufferTitle.Move(, y), SetVisible(ui.bufferTitle, buffers.Length > 0)
@@ -442,70 +483,90 @@ ShowUnitOptions(*) {
         for ctrl in [row.label, row.curse, row.timing]
             SetVisible(ctrl, shown)
     }
-    SetVisible(ui.unitHint, !megumi && !buffers.Length)
+    hint := dungeon ? "For the activities played in place of the dungeon (no key, 3 losses)." : "Megumi and Buffer add their options here."
+    if (ui.unitHint.Text != hint)
+        ui.unitHint.Text := hint
+    SetVisible(ui.unitHint, slots && !megumi && !buffers.Length)
+}
+
+; Controls moved from where they were built
+MoveFromHome(ctrls, dy, dx := 0) {
+    for ctrl in ctrls {
+        if !ctrl.HasOwnProp("homeX")
+            ctrl.GetPos(&x), ctrl.homeX := x
+        ctrl.GetPos(&x, &y)
+        if (x != ctrl.homeX + dx || y != ctrl.homeY + dy)
+            ctrl.Move(ctrl.homeX + dx, ctrl.homeY + dy)
+    }
 }
 
 ; Activity tab ("Dungeon" before 20/12/2026, user): the options of the main
-; activity (Main tab). Dungeon: its 3 views; Heaven's Stadium (+ Survival); the others have
+; activity (Main tab). Dungeon: its 4 views (31/12/2026: General, Rooms, Curses; 01/01/2027: Treasures); Heaven's Stadium (+ Survival); the others have
 ; none. Auto-Buy Keys: Dungeon only.
 BuildDungeonTab(g) {
-    for view in [["General", "x832", "General && Weights"], ["Shop", "x970", "Shop Auto-Buy"], ["Shrine", "x1108", "Shrine Scores"]] {
+    for view in [["General", "x832"], ["Rooms", "x936"], ["Curses", "x1040"], ["Treasures", "x1144"]] {
         name := view[1]
-        btn := g.Add("Button", view[2] " y106 w132 h26", view[3])
+        btn := g.Add("Button", view[2] " y106 w98 h26", name)
         btn.OnEvent("Click", ShowDungeonView.Bind(name))
         ui.dungeonViews["Buttons"].Push(btn), ThemeButton(btn, "view", ThemeIsPage.Bind(name))
     }
 
-    ; --- General & weights ---
+    ; --- General ---
     general := ui.dungeonViews["General"]
     general.Push(
-        BindCheck(g, "x832 y142 w130 h22",  "Replay Dungeon", "ReplayDungeon"),
-        BindCheck(g, "x968 y142 w130 h22",  "Auto-Buy Keys",  "BuyKeys"),
-        BindCheck(g, "x1104 y142 w135 h22", "Stop at 2 HP",   "StopAt2HP"),
-        g.Add("Text", "x832 y172 w115 h20", "No-Keys Fallback:"))
-    AddActivityPicker(g, 168, 951, 108, 1063, 124, "NoKeysMap", "General")   ; shown with the General view
-    general.Push(g.Add("Text", "x832 y202 w115 h20", "2-HP Fallback:"))
-    AddActivityPicker(g, 198, 951, 108, 1063, 124, "StopAt2HPMap", "General")
-    general.Push(SectionTitle(g, "x832 y234 w410 h18", "Room Bonuses && Debuff Weights"))
-    for i, key in DUNGEON_SCORE_KEYS {
-        x := 832 + Mod(i - 1, 2) * 208
-        y := 258 + Floor((i - 1) / 2) * 28
-        general.Push(
-            g.Add("Text", "x" x " y" (y + 3) " w115 h20", key ":"),
-            BindNumber(g, "x" (x + 120) " y" y " w65 h22", ["DungeonScores", key]))
-    }
+        BindCheck(g, "x832 y144 w124 h22",  "Replay Dungeon", "ReplayDungeon"),
+        BindCheck(g, "x962 y144 w120 h22",  "Auto-Buy Keys",  "BuyKeys"),
+        BindCheck(g, "x1088 y144 w154 h22", "Stop after 3 losses", "StopAt2HP"),
+        g.Add("Text", "x832 y180 w115 h20", "No-Keys Fallback:"))
+    AddActivityPicker(g, 176, 951, 108, 1063, 124, "NoKeysMap", "General")   ; shown with the General view
+    general.Push(g.Add("Text", "x832 y212 w115 h20", "3-Losses Fallback:"))
+    AddActivityPicker(g, 208, 951, 108, 1063, 124, "StopAt2HPMap", "General")
     general.Push(
-        BindCheck(g, "x832 y464 w410 h22", "Send the dungeon pictures to Discord", "DungeonCaptures"),
-        g.Add("Text", "x850 y488 w392 h34 c" TINT.help,
-            "Also kept in the Debug folder (15 MB an hour)."))
+        BindCheck(g, "x832 y244 w410 h22", "Send the dungeon pictures to Discord", "DungeonCaptures"),
+        g.Add("Text", "x850 y268 w392 h20 c" TINT.help, "An unknown curse or treasure is always sent, to be added."),
+        SectionTitle(g, "x832 y304 w410 h18", "How it plays"),
+        g.Add("Text", "x832 y330 w410 h110 c" TINT.help,
+            "Keys, treasures and coins first, then the shop.`n"
+            . "Then what the keys open. The curses just before the boss.`n"
+            . "Two rooms alike: the one that boosts your units, then the easier.`n"
+            . "Chests are kept for the end of the run: more luck."))
 
-    ; --- Shop auto-buy (same items / order as SHOP_ITEMS in Dungeon.ahk) ---
-    shop := ui.dungeonViews["Shop"]
-    btnAll := g.Add("Button", "x832 y140 w95 h24", "Select All")
-    btnNone := g.Add("Button", "x934 y140 w95 h24", "Clear All")
-    btnAll.OnEvent("Click", (*) => SetAllShopItems(true))
-    btnNone.OnEvent("Click", (*) => SetAllShopItems(false))
-    shop.Push(btnAll, btnNone)
-    for i, item in SHOP_ITEMS {
-        x := 832 + Mod(i - 1, 3) * 138
-        y := 172 + Floor((i - 1) / 3) * 28
-        shop.Push(BindCheck(g, "x" x " y" y " w134 h22", item.key, ["ShopBuy", item.key]))
-    }
+    ; --- Rooms to play (DUNGEON_ROOMS, Dungeon.ahk) ---
+    rooms := ui.dungeonViews["Rooms"]
+    sorter := NewSorter(g, "x832 y170 w196 h268", "DungeonOrder", (i, key) => DUNGEON_ROOM_TEXTS[key][1], (key) => DUNGEON_ROOM_TEXTS[key][2], "DungeonRooms")
+    rooms.Push(SectionTitle(g, "x832 y144 w410 h18", "Rooms to play (drag to sort, top = wanted first)"), sorter.list,
+        g.Add("Text", "x1040 y172 w204 h190 c" TINT.help,
+            "Ticked: played whenever it can`nbe reached.`n`n"
+            . "The order counts when you can't`nhave them all: the two paths of a`ncrossroads, what your keys open.`n`n"
+            . "Cursed Rooms and Shrines wait`nuntil just before the boss."),
+        btn := g.Add("Button", "x1040 y406 w115 h32", "Reset Default"))
+    btn.OnEvent("Click", (*) => ResetRooms(sorter))
+    ; --- Curses accepted (DUNGEON_CURSES, Dungeon.ahk) ---
+    curses := ui.dungeonViews["Curses"], y := 182 + Ceil((SUPER_CURSES_FROM - 1) / 3) * 28
+    curses.Push(SectionTitle(g, "x832 y144 w410 h18", "Cursed Rooms: rare chest, +20% luck"))
+    loop SUPER_CURSES_FROM - 1
+        curses.Push(WithTip(BindCheck(g, Format("x{} y{} w134 h22", 832 + Mod(A_Index - 1, 3) * 138, 170 + (A_Index - 1) // 3 * 28), DUNGEON_CURSE_TEXTS[A_Index][1], ["DungeonCurses", DUNGEON_CURSES[A_Index]]), DUNGEON_CURSE_TEXTS[A_Index][2]))
+    curses.Push(
+        g.Add("Text", "x832 y" (y + 7) " w160 h20", "Curses per run, at most:"),
+        BindNumber(g, "x1000 y" (y + 4) " w46 h22 Number Limit2 Center", "DungeonMaxCurses"),
+        g.Add("Text", "x832 y" (y + 40) " w410 h36 c" TINT.help, "Ticked: accepted. Mouse over a curse: what it does.`nShrines: their curses are in Treasures."))
 
-    ; --- Shrine scores (items then curses, as in Dungeon.ahk) ---
-    shrine := ui.dungeonViews["Shrine"]
-    shrineKeys := []
-    for entry in SHRINE_ITEMS
-        shrineKeys.Push(entry[1])
-    for entry in SHRINE_CURSES
-        shrineKeys.Push(entry[1])
-    for i, key in shrineKeys {
-        x := 832 + Mod(i - 1, 2) * 208
-        y := 142 + Floor((i - 1) / 2) * 26
-        shrine.Push(
-            g.Add("Text", "x" x " y" (y + 3) " w132 h20", key ":"),
-            BindNumber(g, "x" (x + 135) " y" y " w52 h22", ["ShrineScores", key]))
+    ; --- Treasures: their order, and the curses of the Shrines that they are worth (SHRINE_DEALS, user 01/01/2027) ---
+    treasures := ui.dungeonViews["Treasures"]
+    wanted := NewSorter(g, "x832 y170 w196 h268", "DungeonTreasures", (i, name) => i ". " name, (name) => TREASURE_TEXTS.Get(name, ""))
+    treasures.Push(SectionTitle(g, "x832 y144 w196 h18", "Drag to sort, top = best"), wanted.list,
+        SectionTitle(g, "x1040 y144 w202 h18", "Shrines: take the curse for"))
+    loop DUNGEON_CURSES.Length - SUPER_CURSES_FROM + 1 {
+        i := SUPER_CURSES_FROM + A_Index - 1, y := 170 + (A_Index - 1) * 28
+        treasures.Push(WithTip(g.Add("Text", "x1040 y" (y + 3) " w92 h20", DUNGEON_CURSE_TEXTS[i][1]), DUNGEON_CURSE_TEXTS[i][2]),
+            WithTip(BindList(g, "x1134 y" y " w108", SHRINE_DEALS, ["DungeonShrines", DUNGEON_CURSES[i]]), DUNGEON_CURSE_TEXTS[i][2]))
     }
+    treasures.Push(
+        g.Add("Text", "x1040 y344 w204 h58 c" TINT.help,
+            "Top 5: only when the Shrine gives`none of the first 5 of your list.`nElse the deal is rejected."),
+        btn := g.Add("Button", "x1040 y406 w115 h32", "Reset Default"),
+        g.Add("Text", "x832 y452 w410 h20 c" TINT.help, "The list also counts in the Shop, the Vaults and the Star Rooms."))
+    btn.OnEvent("Click", (*) => (AppConfig.DungeonTreasures := TREASURE_ORDER.Clone(), RefreshSorter(wanted), QueueSave()))
 
     ; --- Heaven's Stadium (the 3 Stadium modes, user 21/12/2026) ---
     ui.dungeonViews["Stadium"].Push(
@@ -582,8 +643,12 @@ BuildDungeonTab(g) {
     AddActivityPicker(g, 192, 951, 108, 1063, 124, "PortalNoneMap", "Portal")
     ui.dungeonViews["Portal"].Push(ui.portalTitle,
         g.Add("Text", "x832 y138 w410 h20", "When there is no portal left:"), ui.portalUsual,
-        g.Add("Text", "x832 y230 w410 h90 c" TINT.help,
+        g.Add("Text", "x832 y260 w410 h30 c" TINT.help,
             "Then looks for the portal again."))
+    ; the infinite played then: the wave to leave at (user 30/12/2026), like the row of the infinites
+    ui.portalLeave := [BindCheck(g, "x832 y228 w186 h22", "Leave the infinite at wave:", "PortalLeave"),
+        BindNumber(g, "x1020 y228 w46 h22 Number Limit3 Center", "PortalLeaveWave", , 0),
+        g.Add("Text", "x1076 y231 w166 h20 c" TINT.help, "Unchecked: never")]
     ui.skyTiers.Push(g.Add("Text", "x832 y300 w410 h20", "Tiers to open (none ticked = all):"))
     for i, tier in SKY_TIERS
         ui.skyTiers.Push(BindCheck(g, "x" (832 + Mod(i - 1, 5) * 80) " y" (324 + (i - 1) // 5 * 28) " w74 h22", "Tier " tier, ["SkyTiers", "T" tier]))
@@ -599,10 +664,9 @@ BuildDungeonTab(g) {
 
 BuildCardsTab(g) {
     SectionTitle(g, "x832 y108 w410 h20", "Card Priority (drag to sort, top = first pick)")
-    ui.cardList := g.Add("ListBox", THEME_LINE_STYLE " x832 y134 w285 h470 Background" COLOR_INPUT)
-    AddSync(() => RefreshCardList())
-    g.Add("Button", "x1126 y134 w115 h32", "Move to Top").OnEvent("Click", MoveCard.Bind("top"))
-    g.Add("Button", "x1126 y174 w115 h32", "Reset Default").OnEvent("Click", (*) => ResetCards())
+    sorter := NewSorter(g, "x832 y134 w285 h470", "CardPriority", (i, name) => Format("{:02d}. {}", i, CardTitle(name)), CardTooltip)
+    g.Add("Button", "x1126 y134 w115 h32", "Move to Top").OnEvent("Click", (*) => SortToTop(sorter))
+    g.Add("Button", "x1126 y174 w115 h32", "Reset Default").OnEvent("Click", (*) => ResetCards(sorter))
 }
 
 ; Spawn setup of each map (Lib/MapSetups.ahk), saved with the preset: in
@@ -621,10 +685,10 @@ BuildMapsTab(g) {
     SendMessage(0x1501, 1, StrPtr("Search a map..."), searchBox)          ; EM_SETCUEBANNER
     mapList := g.Add("ListBox", THEME_LINE_STYLE " x832 y156 w150 h190 Background" COLOR_INPUT, names)
     mapList.GetPos(, , , &tall)
-    sortList := g.Add("DropDownList", THEME_LIST_STYLE "x832 y322 w150 Hidden")
+    sortList := NewList(g, "x832 y322 w150 Hidden", [])
     status := g.Add("Text", "x992 y132 w250 h20 c" TINT.help, "")
     g.Add("Text", "x992 y158 w55 h20", "Camera:")
-    modeList := g.Add("DropDownList", THEME_LIST_STYLE "x1050 y154 w192", CAMERA_MODES)
+    modeList := NewList(g, "x1050 y154 w192", CAMERA_MODES)
 
     ; "Color in a zone"
     colorCtrls := []
@@ -739,6 +803,7 @@ BuildMapsTab(g) {
         shown := FieldsText(Fields())
         status.Value := drafts.Has(key) ? "Not saved yet (see below)"
                       : custom ? "Changed in this tab (saved)"
+                      : IsRiftKey(key) && !SPAWN_SETUPS.Has(key) ? "By itself: goes after the portal"
                       : SKY_SORTS.Has(key) ? "Same as Sky Island - All"
                       : SPAWN_SETUPS.Has(key) ? "Default setup" : "No setup (normal spawn setup)"
         ModeChanged()
@@ -805,6 +870,7 @@ BuildMapsTab(g) {
             ? "Turns left until the color is in the zone (x1,y1,x2,y2). Pick: click a color seen only at the right angle."
             : (mode = "arrow")
             ? "Turns the camera until the white arrow points to the top."
+            : IsRiftKey(SelectedKey()) && !IsCustomSetup(SelectedKey()) ? "Enemies come out halfway. The normal setup, then a walk along the path, after the portal. Record Keys to use yours."
             : "Camera not turned: only the keys are played."
         help.SetFont("c" TINT.help)
     }
@@ -964,7 +1030,7 @@ BuildSystemTab(g) {
     ; Bot: same messages by a Discord bot + commands (Lib/Remote.ahk). Saved in
     ; discord.ini, not in the preset.
     general := ui.systemViews["General"]
-    sendWith := g.Add("DropDownList", THEME_LIST_STYLE "x921 y172 w116", ["Webhook", "Bot"])
+    sendWith := NewList(g, "x921 y172 w116", ["Webhook", "Bot"])
     sendWith.Choose(BotMode() ? 2 : 1)
     sendWith.OnEvent("Change", (c, *) => (remote.mode := c.Text, ShowSystemView("General"),
                                           SaveRemoteSettings(), ApplyRemoteSettings(),
@@ -1004,7 +1070,7 @@ BuildSystemTab(g) {
     general.Push(SectionTitle(g, "x832 y476 w410 h20", "More Desktops"), second, several)
     fpsBox := g.Add("CheckBox", "x832 y566 w195 h22", "30 FPS, less CPU (beta)")               ; FpsLimit.ahk
     fpsBox.Value := fpsLimit.on, fpsBox.OnEvent("Click", OnFpsBox)
-    tintList := g.Add("DropDownList", THEME_LIST_STYLE "x1041 y566 w201", ["Random (at each opening)", "Sky (blue)", "Lavender (purple)", "Peach (orange)", "Mint (green)"])
+    tintList := NewList(g, "x1041 y566 w201", ["Random (at each opening)", "Sky (blue)", "Lavender (purple)", "Peach (orange)", "Mint (green)"])
     tintList.Choose(TintLine(ChosenTint())), tintList.OnEvent("Change", OnThemeBox)
     general.Push(SectionTitle(g, "x832 y542 w195 h20", "Roblox"), fpsBox,
         g.Add("Text", "x832 y592 w195 h20 c" TINT.help, "Clicks missed? Turn it off."),
@@ -1170,7 +1236,7 @@ BindCheck(g, options, label, path) {
 }
 
 BindList(g, options, items, path, asInteger := false) {
-    ctrl := g.Add("DropDownList", THEME_LIST_STYLE options, items)
+    ctrl := NewList(g, options, items)
     ctrl.OnEvent("Change", (c, *) => (ConfigSet(path, asInteger ? Integer(c.Text) : c.Text), QueueSave()))
     AddSync(() => ChooseText(ctrl, items, ConfigGet(path)))
     return ctrl
@@ -1255,9 +1321,9 @@ FormatNumber(value) {
 ; dungeonView: "" = always shown, "General" = only in that Activity tab view
 AddActivityPicker(g, y, catX, catW, subX, subW, path, dungeonView := "") {
     picker := {
-        category: g.Add("DropDownList", THEME_LIST_STYLE "x" catX " y" y " w" catW, ACTIVITY_CATEGORIES),
-        activity: g.Add("DropDownList", THEME_LIST_STYLE "x" subX " y" y " w" subW, ["Dungeon"]),
-        stage: g.Add("DropDownList", THEME_LIST_STYLE "x1191 y" y " w50", ["All"]),
+        category: NewList(g, "x" catX " y" y " w" catW, ACTIVITY_CATEGORIES),
+        activity: NewList(g, "x" subX " y" y " w" subW, ["Dungeon"]),
+        stage: NewList(g, "x1191 y" y " w50", ["All"]),
         subX: subX, narrowW: subW, wideW: subW + 54,
         items: [], hasActivity: false, hasStage: false,
         path: path, dungeonView: dungeonView
@@ -1283,7 +1349,7 @@ FillActivityPicker(picker, activity := "", stage := "") {
     category := picker.category.Text
     picker.items := ActivitiesOf(category)
     picker.activity.Delete()
-    picker.activity.Add(picker.items)
+    FillList(picker.activity, picker.items)
     if !ChooseText(picker.activity, picker.items, activity)
         picker.activity.Choose(1)
 
@@ -1299,7 +1365,7 @@ FillStagePicker(picker, stage := "") {
         picker.activity.Move(picker.subX, , picker.hasStage ? picker.narrowW : picker.wideW)
     if picker.hasStage {
         picker.stage.Delete()
-        picker.stage.Add(stages)
+        FillList(picker.stage, stages)
         picker.stage.Move(picker.hasActivity ? picker.subX + picker.narrowW + 4 : picker.subX)
         if !ChooseText(picker.stage, stages, stage)
             picker.stage.Choose(1)
@@ -1328,6 +1394,8 @@ SetVisible(ctrl, visible) {
 SaveActivityPicker(picker) {
     ConfigSet(picker.path, BuildActivityName(picker.category.Text, picker.activity.Text, picker.stage.Text))
     QueueSave()
+    if (picker.path = "PortalNoneMap")
+        ShowPortalLeave()
 }
 
 ; After a tab switch: no refill (that made the dropdowns vanish until hovered),
@@ -1445,24 +1513,38 @@ SetDungeonView(name) {
         ui.portalUsual.Text := (AppConfig.Mode = "Deception Portal") ? "Play " usual " (no infinite gives this portal)" : "Play the " (InStr(usual, " Infinite") ? "infinite" : "activity") " that gives it (" RegExReplace(usual, " Infinite$") ")"
     }
     SetVisible(ui.portalOther, name = "Portal" && !AppConfig.PortalUsual)
+    ShowPortalLeave()
     for ctrl in ui.skyTiers
         SetVisible(ctrl, name = "Portal" && AppConfig.Mode = "Sky Portal")
     for picker in ui.pickers
         ApplyPickerVisibility(picker)
 }
 
-SetAllShopItems(state) {
-    for item in SHOP_ITEMS
-        AppConfig.ShopBuy[item.key] := state
-    QueueSave()
-    SyncGui()
+; Portal view: the wave to leave at, only when an infinite is played with no portal left
+ShowPortalLeave() {
+    shown := ui.dungeonView = "Portal" && PORTALS.Has(AppConfig.Mode) && RegExMatch(PortalInstead(AppConfig.Mode), " Infinite$")
+    for ctrl in ui.portalLeave
+        SetVisible(ctrl, shown ? true : false)
 }
 
-RefreshCardList(selected := 0) {
-    list := ui.cardList
-    lines := []
-    for i, name in AppConfig.CardPriority
-        lines.Push(Format("{:02d}. {}", i, CardTitle(name)))
+; ==============================================================================
+; Lists to sort with the mouse (Cards tab, rooms of the dungeon)
+; ==============================================================================
+; order: the list of names in AppConfig, first = wanted first; text(i, name): its line, tip(name): its tooltip; ticks: the names that are on
+; (AppConfig too): a box is drawn in front of each line (ThemeLines)
+NewSorter(g, options, order, text, tip, ticks := "") {
+    list := g.Add("ListBox", THEME_LINE_STYLE " " options " Background" COLOR_INPUT (ticks = "" ? "" : " +0x100"))      ; LBS_NOINTEGRALHEIGHT: its lines are higher
+    ui.sorters[list.Hwnd] := sorter := { list: list, order: order, text: text, tip: tip, ticks: ticks }
+    if (ticks != "")
+        list.ticks := (line) => ConfigGet([ticks, ConfigGet(order)[line]]), list.tall := 22
+    AddSync(() => RefreshSorter(sorter))
+    return sorter
+}
+
+RefreshSorter(sorter, selected := 0) {
+    list := sorter.list, lines := []
+    for i, name in ConfigGet(sorter.order)
+        lines.Push(sorter.text.Call(i, name))
     top := SendMessage(0x018E, 0, 0, list.Hwnd)      ; LB_GETTOPINDEX: keep the scroll
     ; Redraw only when the list is on screen (IsShown): Redraw() repaints the
     ; list's rectangle in the parent, even when its tab is not shown, and that
@@ -1481,39 +1563,49 @@ RefreshCardList(selected := 0) {
         list.Redraw()
 }
 
-; Cards tab: press a card and slide it up or down. The card moves with the
-; mouse; above / below the list, the list scrolls. Saved when the button is
-; released. (The list's own click handling is skipped: it would capture the
-; mouse and scroll by itself.)
-OnCardListDown(wParam, lParam, msg, hwnd) {
-    if !ui.win || !IsObject(ui.cardList) || hwnd != ui.cardList.Hwnd
+; The line at this place of the list, 0 = none
+SorterLine(sorter, x, y) {
+    r := SendMessage(0x01A9, 0, (y << 16) | (x & 0xFFFF), sorter.list.Hwnd)      ; LB_ITEMFROMPOINT
+    return (r >> 16) || (r & 0xFFFF) >= ConfigGet(sorter.order).Length ? 0 : (r & 0xFFFF) + 1
+}
+
+; Press a line and slide it up or down. It moves with the mouse; above / below
+; the list, the list scrolls. Saved when the button is released. On its box: on
+; or off. (The list's own click handling is skipped: it would capture the mouse
+; and scroll by itself.)
+OnSortDown(wParam, lParam, msg, hwnd) {
+    if (!ui.win || !(sorter := ui.sorters.Get(hwnd, 0)))
         return
-    x := lParam & 0xFFFF, y := (lParam >> 16) & 0xFFFF
-    r := SendMessage(0x01A9, 0, (y << 16) | x, hwnd)  ; LB_ITEMFROMPOINT
-    if (r >> 16) || (r & 0xFFFF) >= AppConfig.CardPriority.Length
+    if !(at := SorterLine(sorter, x := lParam & 0xFFFF, (lParam >> 16) & 0xFFFF))
         return 0
-    ui.cardDrag := (r & 0xFFFF) + 1, ui.cardDragMoved := false
-    ui.cardList.Focus()
-    ui.cardList.Choose(ui.cardDrag)
-    SetTimer(CardDragTick, 40)
+    sorter.list.Focus()
+    sorter.list.Choose(at)
+    if (sorter.ticks != "" && x < 26) {
+        path := [sorter.ticks, ConfigGet(sorter.order)[at]]
+        ConfigSet(path, !ConfigGet(path)), QueueSave(), sorter.list.Redraw()
+        return 0
+    }
+    ui.sortDrag := { sorter: sorter, at: at, moved: false }
+    SetTimer(SortDragTick, 40)
     if A_IsPaused
-        UiLater(CardDragTick, 40)
+        UiLater(SortDragTick, 40)
     return 0
 }
 
-CardDragTick() {
-    list := ui.cardList, cards := AppConfig.CardPriority
-    if !ui.win || !ui.cardDrag || !IsObject(list) || ui.cardDrag > cards.Length {
-        SetTimer(CardDragTick, 0), ui.cardDrag := 0
+SortDragTick() {
+    drag := ui.sortDrag, names := drag ? ConfigGet(drag.sorter.order) : []
+    if !ui.win || !drag || drag.at > names.Length {
+        SetTimer(SortDragTick, 0), ui.sortDrag := 0
         return
     }
-    if !GetKeyState("LButton", "P") {                       ; released: the card stays where it is
-        SetTimer(CardDragTick, 0)
-        if ui.cardDragMoved
+    if !GetKeyState("LButton", "P") {                       ; released: the line stays where it is
+        SetTimer(SortDragTick, 0)
+        if drag.moved
             QueueSave()
-        ui.cardDrag := 0, ui.cardDragMoved := false
+        ui.sortDrag := 0
         return
     }
+    list := drag.sorter.list
     pt := Buffer(8)
     DllCall("GetCursorPos", "Ptr", pt)
     DllCall("ScreenToClient", "Ptr", list.Hwnd, "Ptr", pt)
@@ -1529,41 +1621,40 @@ CardDragTick() {
         SendMessage(0x0197, top, 0, list.Hwnd)
         target := top + 1
     } else if (y >= h) {                                    ; below the list: scroll down
-        top := Min(top + 1, Max(cards.Length - visible, 0))
+        top := Min(top + 1, Max(names.Length - visible, 0))
         SendMessage(0x0197, top, 0, list.Hwnd)
         target := top + visible
     } else {
-        target := top + Max(y, 0) // itemH + 1
+        target := top + y // itemH + 1
     }
-    target := Min(Max(target, 1), cards.Length)
-    if (target != ui.cardDrag) {
-        cards.InsertAt(target, cards.RemoveAt(ui.cardDrag))
-        ui.cardDrag := target, ui.cardDragMoved := true
-        RefreshCardList(target)
+    target := Min(Max(target, 1), names.Length)
+    if (target != drag.at) {
+        names.InsertAt(target, names.RemoveAt(drag.at))
+        drag.at := target, drag.moved := true
+        RefreshSorter(drag.sorter, target)
     }
     if A_IsPaused
-        UiLater(CardDragTick, 40)
+        UiLater(SortDragTick, 40)
 }
 
-MoveCard(direction, *) {
-    cards := AppConfig.CardPriority
-    sel := ui.cardList.Value
-    if (sel <= 0 || sel > cards.Length)
+SortToTop(sorter) {
+    names := ConfigGet(sorter.order), at := sorter.list.Value
+    if (at <= 0 || at > names.Length)
         return
-    switch direction {
-        case "top":  target := 1
-        case "up":   target := Max(sel - 1, 1)
-        case "down": target := Min(sel + 1, cards.Length)
-    }
-    if (target != sel)
-        cards.InsertAt(target, cards.RemoveAt(sel))
-    RefreshCardList(target)
+    names.InsertAt(1, names.RemoveAt(at))
+    RefreshSorter(sorter, 1)
     QueueSave()
 }
 
-ResetCards() {
+ResetCards(sorter) {
     AppConfig.CardPriority := KnownCards([])
-    RefreshCardList()
+    RefreshSorter(sorter)
+    QueueSave()
+}
+
+ResetRooms(sorter) {
+    usual := DefaultConfig(), AppConfig.DungeonOrder := usual.DungeonOrder, AppConfig.DungeonRooms := usual.DungeonRooms
+    RefreshSorter(sorter)
     QueueSave()
 }
 
@@ -1593,7 +1684,7 @@ RefreshPresetList() {
     for n in ui.presetNumbers
         names.Push(PresetLabel(n))
     ui.presetList.Delete()
-    ui.presetList.Add(names)
+    FillList(ui.presetList, names)
     for i, n in ui.presetNumbers {
         if (n = AppConfig.ActivePreset)
             ui.presetList.Choose(i)
@@ -1676,11 +1767,15 @@ NewPresetFromGui(copy) {
     if (name = "")
         return
     FlushPresetSaves()
-    from := PresetLabel()
+    from := PresetLabel(), discord := Map()
+    for key in ["WebhookURL", "WebhookEnabled", "WebhookDisconnect"]       ; a new preset keeps sending to Discord (user 30/12/2026)
+        discord[key] := AppConfig.%key%
     n := AddPreset(copy)
     SwitchPreset(n, false)
     AppConfig.PresetName := name
-    SavePreset()
+    for key, value in discord
+        AppConfig.%key% := value
+    SavePreset(), SyncGui()
     RefreshPresetList()
     SetStatus("Ready (" name ")")
     AddToLog("Preset " Chr(34) name Chr(34) " added" (copy ? " (copy of " from ")." : "."))
@@ -1975,39 +2070,79 @@ OnGuiMouseMove(*) {
     MouseGetPos(, , , &ctrlHwnd, 2)
     ui.hoverClose := SetHover(ui.btnClose, ctrlHwnd, ui.hoverClose, "0xD32F2F")
     ui.hoverMin := SetHover(ui.btnMin, ctrlHwnd, ui.hoverMin, "0x" TINT.barHover)
-    CardListHover()
+    ShowTip()
 }
 
-; Cards tab: tooltip with the effect of the card under the mouse (CARD_INFO,
-; Lib/Cards.ahk). Hidden when the mouse leaves the list (checked by a timer:
-; no mouse message comes once the mouse is outside the macro window).
-CardListHover() {
-    static shown := 0
-    item := 0
+; A control that says more when the mouse is on it
+WithTip(ctrl, text) {
+    ui.tips[ctrl.Hwnd] := text
+    return ctrl
+}
+
+; The tooltip of what is under the mouse: a line of a list to sort (the effect
+; of a card, what a room is), or a control with one (WithTip). Hidden when the mouse
+; leaves it (checked by a timer: no mouse message comes once the mouse is
+; outside the macro window).
+ShowTip() {
+    static last := ""
+    pt := Buffer(8), DllCall("GetCursorPos", "Ptr", pt), found := { on: "", text: "" }
     try {
-        list := ui.cardList
-        if IsObject(list) && ui.win && !ui.cardDrag && DllCall("IsWindowVisible", "Ptr", list.Hwnd) {
-            pt := Buffer(8)
-            DllCall("GetCursorPos", "Ptr", pt)
-            if (DllCall("WindowFromPoint", "Int64", NumGet(pt, 0, "Int64"), "Ptr") = list.Hwnd) {
-                DllCall("ScreenToClient", "Ptr", list.Hwnd, "Ptr", pt)
-                x := NumGet(pt, 0, "Int"), y := NumGet(pt, 4, "Int")
-                r := SendMessage(0x01A9, 0, (y << 16) | (x & 0xFFFF), list.Hwnd)  ; LB_ITEMFROMPOINT
-                if !(r >> 16) && (r & 0xFFFF) < AppConfig.CardPriority.Length
-                    item := (r & 0xFFFF) + 1
-            }
-        }
+        MouseGetPos(, , , &ctrlHwnd, 2)
+        found := TipOf(DllCall("WindowFromPoint", "Int64", NumGet(pt, 0, "Int64"), "Ptr"), ctrlHwnd, pt)
     }
-    if (item = shown)
-        return
-    shown := item
-    if item {
-        ToolTip(CardTooltip(AppConfig.CardPriority[item]), , , 2)
-        SetTimer(CardListHover, 200)
-    } else {
-        ToolTip(, , , 2)
-        SetTimer(CardListHover, 0)
+    if (found.on != last)
+        last := found.on, TipInside(found.text, NumGet(pt, 0, "Int"), NumGet(pt, 4, "Int")), SetTimer(ShowTip, last = "" ? 0 : 200)
+    if (A_IsPaused && last != "")
+        UiLater(ShowTip, 200)
+}
+; A tooltip that stays whole in the macro window (user 01/01/2027: over Remote Desktop, nothing else of the desktop is seen). x, y: the mouse,
+; screen. Its size is known after it was shown once, and measured the first time
+TipInside(text, x, y, which := 2) {
+    static sizes := Map()
+    if (text = "")
+        return ToolTip(, , , which)
+    size := sizes.Get(text, 0) || TextSize(text)
+    if (!ui.win || !SafeWinGetPos(&wx, &wy, &ww, &wh, ui.win.Hwnd))
+        return ToolTip(text, , , which)
+    A_CoordModeToolTip := "Screen", at := TipPlace(x, y, size, [wx, wy, wx + ww, wy + wh])
+    tip := ToolTip(text, at[1], at[2], which)
+    if (tip && SafeWinGetPos(, , &w, &h, tip) && w && (w != size[1] || h != size[2])) {
+        if (sizes.Count > 300)                                 ; (the colour under the mouse, MapSetups.ahk)
+            sizes.Clear()
+        sizes[text] := [w, h], now := TipPlace(x, y, [w, h], [wx, wy, wx + ww, wy + wh])
+        if (now[1] != at[1] || now[2] != at[2])
+            ToolTip(text, now[1], now[2], which)
     }
+}
+; Under the mouse, to its right; further left, or above the mouse, near the edges of the window [left, top, right, bottom]
+TipPlace(x, y, size, box) {
+    left := Max(box[1] + 6, Min(x + 16, box[3] - 6 - size[1]))
+    top := y + 18 + size[2] <= box[4] - 6 ? y + 18 : y - 10 - size[2]
+    return [left, Max(box[2] + 6, top)]
+}
+; About the size of a tooltip with that text: its letters, its margins
+TextSize(text) {
+    static font := 0
+    if !font {
+        info := Buffer(92, 0), DllCall("uxtheme\GetThemeSysFont", "Ptr", 0, "Int", 803, "Ptr", info)      ; TMT_STATUSFONT, also of the tooltips
+        font := DllCall("CreateFontIndirectW", "Ptr", info, "Ptr")
+    }
+    dc := DllCall("GetDC", "Ptr", 0, "Ptr"), old := DllCall("SelectObject", "Ptr", dc, "Ptr", font, "Ptr"), rc := Buffer(16, 0)
+    DllCall("DrawTextW", "Ptr", dc, "Str", text, "Int", -1, "Ptr", rc, "UInt", 0x440)               ; DT_CALCRECT | DT_EXPANDTABS
+    DllCall("SelectObject", "Ptr", dc, "Ptr", old, "Ptr"), DllCall("ReleaseDC", "Ptr", 0, "Ptr", dc)
+    return [NumGet(rc, 8, "Int") + 12, NumGet(rc, 12, "Int") + 8]
+}
+
+; { on: what it is ("" = nothing), text }. ctrlHwnd: the control there, a text too (hwnd is its window then); pt: the mouse, screen
+TipOf(hwnd, ctrlHwnd, pt) {
+    if (!ui.win || ui.sortDrag)
+        return { on: "", text: "" }
+    if (sorter := ui.sorters.Get(hwnd, 0)) {
+        DllCall("ScreenToClient", "Ptr", hwnd, "Ptr", pt)
+        at := SorterLine(sorter, NumGet(pt, 0, "Int"), NumGet(pt, 4, "Int"))
+        return at ? { on: hwnd " " at, text: sorter.tip.Call(ConfigGet(sorter.order)[at]) } : { on: "", text: "" }
+    }
+    return ui.tips.Has(ctrlHwnd) ? { on: ctrlHwnd, text: ui.tips[ctrlHwnd] } : { on: "", text: "" }
 }
 
 SetHover(btn, ctrlHwnd, wasHovered, hoverColor) {
@@ -2177,7 +2312,7 @@ TestDiscordFromGui(*) {
         return
     }
     if SendTestWebhook()
-        Popup("Test webhook sent successfully!", "BeepBoop Macro", owner "64")
+        off := DiscordOffNote(), Popup("Test webhook sent successfully!" (off != "" ? "`n`n" off : ""), "BeepBoop Macro", owner (off != "" ? "48" : "64"))
     else
         Popup("Invalid Webhook URL or network error.", "BeepBoop Macro", owner "48")
 }

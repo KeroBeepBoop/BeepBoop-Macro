@@ -55,7 +55,17 @@ DiscordPrefs() {
 
 DiscordSetUp(prefs) => BotMode() ? (prefs.results || prefs.disconnect) : prefs.url != ""
 
+; Messages can be sent, but the box of this preset is off ("" = nothing to say). 30/12/2026: a preset
+; added with the box off, no victory on Discord, and the test of the bot worked (user)
+DiscordOffNote() {
+    if (DiscordPrefs().results || !(BotMode() ? BotReady() : Trim(AppConfig.WebhookURL) != ""))
+        return ""
+    return "Discord: 'Results & Alerts' is OFF in " PresetLabel() " (System tab): no victory or defeat message."
+}
+
 SendStartWebhook() {
+    if ((off := DiscordOffNote()) != "")
+        AddToLog(off)
     fields := [Field("Activity", CurrentMode()), Field("Preset", PresetLabel())]
     if PlaylistPlaying()
         fields.Push(Field("Playlist", PlaylistText()))
@@ -97,8 +107,8 @@ SendReconnectWebhook() {
     ]), false, true)
 }
 
-; Last room of a dungeon: picture of the chest menu right before the chests are
-; opened (Lib/Dungeon.ahk, ChestMenuSelect)
+; Last boss of a dungeon: picture of the chests right before they are all opened
+; (DungeonChests, Dungeon.ahk)
 SendChestMenuWebhook() {
     AddToLog("Last room: chest menu screenshot")
     SendEmbed(MakeEmbed("🎁 Last room - chests", "Chest menu before opening the chests.", COLOR_INFO, [

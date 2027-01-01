@@ -54,6 +54,7 @@ global BUFFER_ENEL_STEPS    := [6, 12] ; click opened Enel: try this far (px) fr
 global BUFFER_RING_OFFSETS  := [[0, -10], [0, 8], [-10, 0], [10, 0], [-8, -8], [8, -8], [-7, 7], [7, 7],
                                [0, -14], [0, 13], [-14, 0], [14, 0], [-10, -10], [10, -10], [-10, 10], [10, 10]]   ; then around the unit
 global BUFFER_MISSES        := 4       ; clicks with nothing opened: given up (twice its spot, then 2 other points)
+global KEYS_WAIT            := 100     ; ms before an ability: Stop / Pause wait for the click. The whole wait (up to 7 s) held F3 back before 30/12/2026
 global UNIT_WRONG_TRIES     := 6       ; points of a unit tried when they open its neighbour
 global UNIT_BODY_R          := 10.5    ; px from its spot: a click there is on the unit itself
 global UNIT_HOVER_RETRY     := 150     ; ms on the park point before clicking again: the neighbour must not stay hovered
@@ -62,7 +63,6 @@ global unitsPacked          := false   ; a click on a unit opened its neighbour 
 global BUFFER_NOCAST_WAIT   := 3000    ; ms: the chain starts again this soon when none of its units was cast yet
 global BUFFER_MISS_MAX      := 5       ; a unit not cast: tried again at its time of the next rounds, this many times at most
 global BUFFER_MAX_RESTARTS  := 3       ; missed chain: restarted at most this many times in a row (then stopped)
-global BUFFER_UNLOCK_UPGRADES := 0    ; no "Off" seen: upgrade at most this many times (0 = never: the switch is clicked anyway)
 
 global BUFFER_CHECK_WAIT    := 1500    ; ms after the last cast: every unit opened again, is its switch really ON?
 global BUFFER_CHECK_ROOM    := 9000    ; ms: no other timed click due this soon (4 units to open)
@@ -102,6 +102,8 @@ SlotUnits(slot) {
 ; SPA curse (%) of a Buffer slot: the second Buffer slot has its own (one physical and
 ; one magic buffer, user 25/12/2026; before, one curse for both)
 BufferCurse(slot) {
+    if TeamReady()                                             ; written with the unit (DungeonTeam.ahk)
+        return TeamUnits()[slot]["Curse"]
     slots := SlotsOf("Buffer")
     return slots.Length >= 2 && slots[1] != slot ? AppConfig.BuffCurse2 : AppConfig.BuffCurse
 }
@@ -261,8 +263,8 @@ BufferCheckTick() {
     bufferBusy := true, off := "", unread := "", ons := 0
     try {
         for index, unit in chain.units {
-            why := "", state := ""
-            if (!UnitClickDueWithin(2500) && OpenUnitPanel(unit, "", &why)) {
+            state := ""
+            if (!UnitClickDueWithin(2500) && OpenUnitPanel(unit)) {
                 Sleep(120)                          ; the panel just opened
                 state := SwitchStateWithin(500)
             }
@@ -391,15 +393,17 @@ ActivateBufferUnit(chain, turn, index, turnOffAgain) {
     MouseMove(pt[1], pt[2], 0)
     Sleep(10)
     MouseMove(1, 0, 0, "R")           ; Roblox needs a hover move before a click
-    ; Critical: no timer (webhooks, preset save) or GUI event may run
-    ; between the wait and the click and delay it.
-    Critical("On")
+    ; No timer (webhooks, preset save) may run between the wait and the click and
+    ; delay it. The keys and the buttons still answer (Stop: F3), but in the last 0.1 s.
+    Thread("NoTimers")
     try {
+        WaitUntilTick(turn - KEYS_WAIT)
+        Critical("On")
         WaitUntilTick(turn)
         clickTick := A_TickCount
         MouseClick("Left", -1, 0, , 0, , "R")   ; auto ability ON -> the ability is used
     } finally {
-        Critical("Off")
+        Critical("Off"), Thread("NoTimers", false)
     }
     late := clickTick - turn
     Sleep(150)
@@ -428,29 +432,16 @@ ActivateBufferUnit(chain, turn, index, turnOffAgain) {
     return ok ? clickTick : 0
 }
 
-; Opens the unit panel. No "Off" switch: upgrade at most BUFFER_UNLOCK_UPGRADES
-; times (0 since 05/12/2026: the "Off" is often only hidden: never upgrade).
-; Before, it upgraded until
-; "Off" was seen: when the position arrow hid the switch (or the panel opened
-; late), the unit was upgraded to the max. Then the switch is clicked anyway.
+; Opens the unit panel. No "Off" switch seen: often only hidden (position arrow,
+; panel opened late), it is clicked anyway. Never upgraded to look for it (until
+; 05/12/2026 the unit went to the max that way).
 ; The panel is left open (ability not clicked).
 OpenAbilityPanel(chain, index, turn) {
     if !OpenCastUnit(chain, index, turn)
         return false
-    upgrades := 0
-    loop {
-        if AbilityOffSeenWithin(BUFFER_OFF_WAIT)
-            return true
-        if (upgrades >= BUFFER_UNLOCK_UPGRADES || IsMaxUpgrade()) {
-            AddToLog("Buffer unit: 'Off' switch not seen (hidden by the position arrow?), clicking it anyway")
-            return true
-        }
-        upgrades++
-        AddToLog("Buffer unit: no ability switch, upgrade " upgrades "/" BUFFER_UNLOCK_UPGRADES)
-        SendGameKey("r")
-        KeyWait("r")
-        Sleep(200)
-    }
+    if !AbilityOffSeenWithin(BUFFER_OFF_WAIT)
+        AddToLog("Buffer unit: 'Off' switch not seen (hidden by the position arrow?), clicking it anyway")
+    return true
 }
 
 ; Opens the unit to cast, its switch on "Off". When only its neighbours open
@@ -552,7 +543,7 @@ OpenUnitPanel(unit, want := "", &why := "") {
                     bad := "", state := ""
                     if defense
                         bad := "a defense (decoy, wall...) opened"
-                    else if WrongUnitOpened(unit, !wrong)
+                    else if WrongUnitOpened(unit, !wrong && unit != griffin.unit)        ; (Griffin is alone: his name is looked at by GriffinNamedAgain)
                         bad := panelOtherSlot ? "the unit of slot " panelOtherSlot " opened" : "another unit opened", names++
                     else if (want != "" && (state := SwitchStateWithin(BUFFER_OFF_WAIT)) != "" && state != want)
                         bad := "its switch is already " state " (its neighbour?)"

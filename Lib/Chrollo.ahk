@@ -35,12 +35,13 @@ global CHROLLO_BACK_MAX  := 8          ; tries to place the eaten unit again...
 global CHROLLO_ROOM      := 7000       ; ms: not with a Buffer / Rukia click due this soon
 global CHROLLO_NEAR      := 60         ; px around the click: another unit may have been eaten instead (x UnitGap)
 global CHROLLO_PANEL     := { x: 360, y1: 150, y2: 420 }      ; client: a unit there may be under his open panel
+global CHROLLO_PAGE      := 50         ; orange points of a "Bookmark" button at least (31/12/2026: 96, "Phantom Tome" 6 at most)
 
-; This match. from: slot to steal, turn: the time has come, owed: the eaten unit to place again
-; (0 = none), done: nothing left to do
+; This match. from: slot to steal, turn: the time has come, asked: the unit clicked, not known yet if it was
+; eaten, owed: the eaten unit to place again (0 = none), done: nothing left to do
 global chrollo := NoChrollo()
 
-NoChrollo() => { from: 0, turn: false, owed: 0, wasDone: false, back: 0, tries: 0, fails: 0, next: 0, done: false, shots: 0, told: false, placing: false, late: false, open: 0, two: false }
+NoChrollo() => { from: 0, turn: false, asked: 0, owed: 0, wasDone: false, back: 0, tries: 0, fails: 0, next: 0, done: false, shots: 0, told: false, placing: false, late: false, open: 0, two: false }
 
 ResetChrollo() {
     global chrollo := NoChrollo()
@@ -48,7 +49,7 @@ ResetChrollo() {
         chrollo.done := true
         return
     }
-    from := chrollo.from := IsInteger(AppConfig.ChrolloSlot) ? Integer(AppConfig.ChrolloSlot) : 0
+    from := chrollo.from := IsInteger(AppConfig.ChrolloSlot) ? PlacingOrder()[Integer(AppConfig.ChrolloSlot)] : 0
     if !from
         ChrolloStop("no slot to steal is chosen (Units tab), played as a normal unit")
     else if !SlotSettings(from).enabled
@@ -147,6 +148,8 @@ NextChrollo() {
 
 ; Returns ms to wait when it can't be done now, 0 = go on
 ChrolloSteals(unit) {
+    if IsObject(chrollo.asked)
+        return ChrolloAte(unit)
     if !IsObject(ChrolloPrey(unit, &why)) {
         if (why = "")
             return CHROLLO_LATER
@@ -202,22 +205,36 @@ ChrolloSteals(unit) {
     }
     ChrolloShot("Pick")
     ClickUnit(pt[1], pt[2])
+    chrollo.asked := prey
     ; the game opens his panel again, without the button ("Lucil stole ...!", 26/12/2026 00:53)
     sure := WaitUntil(() => ChrolloFed(unit), CHROLLO_EAT_WAIT, 50)
-    ChrolloShot("After")
-    if sure {
+    ChrolloShot(sure ? "After" : "NotSure")
+    if !sure
+        SendGameKey("q"), Sleep(100)                 ; "Cancel": the next click must not give him another unit
+    CloseOpenPanel()
+    return ChrolloAte(unit, sure)
+}
+
+; What the click on chrollo.asked did. sure: his panel came back without the button. Else he is opened: the
+; button is gone = he has eaten, whatever still opens where the eaten one was (31/12/2026: its neighbour,
+; 14 px away: 6 thefts of 8 taken for a failure, he was upgraded to the max for nothing and the unit was
+; not placed again)
+ChrolloAte(unit, sure := false) {
+    prey := chrollo.asked
+    if !sure {
+        PlacementChecks()
+        WaitClearPicture()
+        if !OpenUnitPanel(unit)
+            return ChrolloFailed("he can't be opened after his click")
+        left := WaitUntil(StealLeft, 1500, 50), open := UpgradeTabOpened()
         CloseOpenPanel()
-        eaten := prey
-        if OneClickOpens(prey)                       ; still there: one beside it (0: not found, this one)
-            eaten := EatenInstead(unit, prey) || prey
-    } else {
-        SendGameKey("q")                             ; "Cancel": the next click must not give him another unit
-        Sleep(100)
-        CloseOpenPanel()
-        ChrolloShot("NotSure")
-        eaten := StillThere(prey) ? EatenInstead(unit, prey) : prey
+        if (!left && !open)
+            return ChrolloFailed("his panel was closed after his click")
+        sure := !left
     }
-    if IsObject(eaten) {
+    chrollo.asked := 0
+    if sure {
+        eaten := OneClickOpens(prey) ? EatenBeside(unit, prey) : prey
         unit.stole := true
         AddToLog("Chrollo: the unit of slot " eaten.slot " at X" eaten.x " Y" eaten.y " is eaten" (eaten = prey ? "" : " (not the one clicked)") ", he has its passive. It is placed again")
         chrollo.owed := eaten, chrollo.wasDone := IsMaxed(eaten), chrollo.back := 0
@@ -282,7 +299,18 @@ InBufferChain(unit) => unit.HasOwnProp("chained")          ; (StartBufferChain: 
 StealButton() {
     if TwoAbilityKeys()
         return [SkyArkPt()[1], SkyArkPt()[2] + ABILITY_TWO_DY[1]]
-    return AbilityKeySeen() || AbilityKeySmall() ? SkyArkPt() : 0
+    return (AbilityKeySeen() || AbilityKeySmall()) && !OnlyBookmark() ? SkyArkPt() : 0
+}
+
+; The only button is "Bookmark" (an orange page): he has stolen. It copies a unit of another player, never
+; ours (31/12/2026 20:35: pressed, refused by the game)
+OnlyBookmark(dx := 0, dy := 0, shot := true) {
+    pt := SkyArkPt(), n := 0
+    for c in GridColors(pt[1] - 22, pt[2] - 22, 23, 23, 2, dx, dy, shot) {
+        r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
+        n += r >= 170 && g >= 70 && g <= 185 && b <= 90 && r - b >= 100
+    }
+    return n >= CHROLLO_PAGE
 }
 StealButtonSeen() => IsObject(StealButton())
 
@@ -358,13 +386,9 @@ ReachBookmark(unit, upTo := 0) {
         unitInHand := before
 }
 
-; The unit clicked is still there. His button is gone: he ate one beside it (returned), 0 = nothing eaten
-EatenInstead(unit, prey) {
-    if (!OpenUnitPanel(unit) || WaitUntil(StealLeft, 1500, 50) || !UpgradeTabOpened()) {
-        CloseOpenPanel()
-        return 0
-    }
-    CloseOpenPanel()
+; He has eaten, and a unit opens where he clicked: the one beside it that is not there any more, none = the
+; one clicked
+EatenBeside(unit, prey) {
     near := []
     for u in successfulCoordinates {
         if (u = unit || u = prey || (d := (u.x - prey.x) ** 2 + (u.y - prey.y) ** 2) > (CHROLLO_NEAR * UnitGap()) ** 2 || IsHidden(u))
@@ -377,7 +401,7 @@ EatenInstead(unit, prey) {
     for u in near
         if (A_Index <= 4 && !StillThere(u[1]))
             return u[1]
-    return 0
+    return prey
 }
 
 IsHidden(unit) {

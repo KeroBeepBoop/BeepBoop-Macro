@@ -46,6 +46,7 @@ global ARROW_NEAR_PX       := 15       ; once seen, searched again this close to
 global ARROW_LEARN_MIN_DEG := 8        ; a move smaller than this does not teach the speed
 global ARROW_FINE_RANGE    := 25       ; degrees searched around the angle of the pictures
 global ARROW_FINE_CLIP     := 120      ; gray above this = part of the arrow (fine angle)
+global ARROW_READ_TRIES := 6        ; arrow not seen: looked for again, 200 ms apart
 global ARROW_CONFIRM_MS    := 400      ; at the top: wait this long and look again before stopping
 
 ; Last fine turn with the mouse (FineTurnWithMouse): a key turns the camera
@@ -268,12 +269,12 @@ MinimapArrowHeading(&zone, shot := 1) {
             return HeartArrowHeadingNear(first.x, first.y)
         ; nearby pictures match too: the arrow is between them (mean angle).
         ; Only the matches at the place of the first one.
-        sx := 0, sy := 0, n := 0
+        sx := 0, sy := 0
         for r in ok {
             if (Abs(r.x - first.x) > 8 || Abs(r.y - first.y) > 8)
                 continue
             a := Integer(r.id) * 0.01745329252
-            sx += Sin(a), sy += Cos(a), n++
+            sx += Sin(a), sy += Cos(a)
         }
         coarse := DllCall("msvcrt\atan2", "double", sx, "double", sy, "double") / 0.01745329252
         return FineArrowHeading(first.x, first.y, coarse)
@@ -775,14 +776,24 @@ AlignCameraToTop(turn := "", shot := 1, drag := "") {
     trail := ""                     ; angles read, for the log: "+85 > +12 > -1"
     Read() {
         local a
-        a := MinimapArrowHeading(&zone, shot)
-        trail .= (trail = "" ? "" : " > ") (a = "" ? "?" : Format("{:+d}", Round(a)))
+        ; not seen: everywhere on the minimap again, the zone is only around its last place (Nightmare Train, 01/01/2027: the character had moved
+        ; since, just after the teleport, and the whole setup was dropped)
+        loop ARROW_READ_TRIES {
+            a := MinimapArrowHeading(&zone, shot)
+            trail .= (trail = "" ? "" : " > ") (a = "" ? "?" : Format("{:+d}", Round(a)))
+            if (a != "")
+                break
+            zone := R_MINIMAP.Clone(), arrowOnHeart := ""
+            if (A_Index < ARROW_READ_TRIES)
+                Sleep(200)
+        }
         return a
     }
     loop ARROW_MAX_MOVES + 1 {
         h := Read()
         if (h = "") {
-            AddToLog("Minimap arrow not found (angles read: " trail ")")
+            path := SaveDebugCapture("ArrowNotFound", , true)
+            AddToLog("Minimap arrow not found (angles read: " trail ")" (path != "" ? " (capture: " path ")" : ""))
             return false
         }
         if (prev != "") {
@@ -825,10 +836,8 @@ AlignCameraToTop(turn := "", shot := 1, drag := "") {
         if (crossed || Abs(h) <= tol) {
             ; the camera may still slide a little after the key: look again
             Sleep(ARROW_CONFIRM_MS)
-            if ((h2 := Read()) = "") {
-                AddToLog("Minimap arrow not found (angles read: " trail ")")
-                return false
-            }
+            if ((h2 := Read()) = "")
+                h2 := h                     ; not seen any more: it was at the top a moment ago
             if (Abs(h2) <= Max(Abs(h), tol) + 2) {
                 AddToLog("Correct Angle (minimap arrow at the top, " (A_Index - 1) " moves, angles read: " trail ")")
                 if (drag && ARROW_DRAG_ON && Abs(h2) > ARROW_DRAG_TOLERANCE)
@@ -866,7 +875,7 @@ HoldCameraKey(key, ms) {
 ; readFn: function () returning the angle read now
 FineTurnWithMouse(h, dragFn, readFn) {
     global arrowDragRate
-    start := h, probe := ARROW_DRAG_PROBE_PX, drags := 0
+    probe := ARROW_DRAG_PROBE_PX, drags := 0
     trail := Format("{:+.1f}", h)
     loop ARROW_DRAG_MOVES {
         if (Abs(h) <= ARROW_DRAG_TOLERANCE)

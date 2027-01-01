@@ -388,7 +388,7 @@ MayPlaceMegumiAgain(unit) {
 ; to be upgraded again
 MoveUnitTo(unit, x, y) {
     ForgetUnit(unit, maxedCoordinates), ForgetUnit(unit, hiddenUnits)
-    for name in ["clickX", "clickY", "badPts", "fromTry", "blind", "autoOn", "still", "failed"]
+    for name in ["clickX", "clickY", "badPts", "fromTry", "blind", "still", "failed"]
         if unit.HasOwnProp(name)
             unit.DeleteProp(name)
     unit.x := x, unit.y := y, unit.placedAt := A_TickCount

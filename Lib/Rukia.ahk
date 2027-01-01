@@ -378,13 +378,15 @@ RukiaAutoOn(entry, due) {
     MouseMove(pt[1], pt[2], 0)
     Sleep(10)
     MouseMove(1, 0, 0, "R")                      ; Roblox needs a hover move before a click
-    Critical("On")                               ; no timer / GUI event between the wait and the click
+    Thread("NoTimers")                           ; no timer between the wait and the click, no key either in the last 0.1 s
     try {
+        WaitUntilTick(due - KEYS_WAIT)
+        Critical("On")
         WaitUntilTick(due)
         clickTick := A_TickCount
         MouseClick("Left", -1, 0, , 0, , "R")    ; auto ability ON -> the ability is used
     } finally {
-        Critical("Off")
+        Critical("Off"), Thread("NoTimers", false)
     }
     late := clickTick - due
     Sleep(150)

@@ -16,8 +16,8 @@
 ; whole character, and the usual choice takes less room than the others (the
 ; whole preset is one big number, "arithmetic coding"). It is written in base
 ; 58 (no 0 O I l, nothing Discord changes), after "BB". A check value finds a
-; missing or changed character. About 14 to 18 characters; a Dungeon with many
-; scores changed about 30, a Summer Event with its own card order up to 60.
+; missing or changed character. About 14 to 18 characters; a Summer Event with
+; its own card order up to 60.
 ;
 ; Codes already shared must stay readable:
 ; - CODE_ tables: new names at the END only, never moved nor removed (CODE_CARDS
@@ -73,16 +73,16 @@ global CODE_UNITS_AT   := ["Path entry", "Middle circle", "Deep in the path"]
 global CODE_HOST_KEYS  := ["Use first", "Never"]
 global CODE_NO_KEYS    := ["Join Players", "Stadium Fight"]
 global CODE_BOOSTS     := ["Best wave", "Never"]
-global CODE_SCORES     := ["Shop", "Shrine", "Chest", "RareChest", "Hoard", "Explosive", "Flying", "Speed", "Shield", "Regen",
-                           "ShopPrice", "Health", "HoardDrop", "Random"]
-global CODE_SHOP       := ["MaskOfRiches", "GoldenMushroom", "GoldenBranch", "PhilosopherStone", "GenieLamp", "GoldenFishhook",
-                           "Fishhook", "Scimitar", "Sword", "Dagger", "Sylvanthorn", "ElfBow", "LongBow", "Bow", "StormBringer",
-                           "SpeedyBoots", "NinjaBelt", "NimbleCloak", "GlacialAxe", "IceDagger", "ReaperScythe", "ShimmeringMoon",
-                           "ArchmageHat", "MagicTome", "MageCoat", "SolarCleaver", "Axe", "HeadSplitter"]
-global CODE_SHRINE     := ["ArchMageHat", "MagicTome", "AureusMaul", "SolarCleaver", "HeadSplitter", "MaskOfRiches", "GoldenMushroom",
-                           "GenieLamp", "GoldenFishhook", "PhilosopherStone", "ShimmeringMoon", "StormBringer", "SpeedyBoots",
-                           "Sylvanthorn", "ElfBow", "Scimitar", "CelestialBlade", "GlacialAxe", "CurseOfArmor", "CurseOfBurst",
-                           "CurseOfFrenzy", "CurseOfVampirism", "CurseOfVitality", "CurseOfRandom", "CurseOfEruption"]
+; the dungeon of 31/12/2026
+global CODE_ROOMS      := ["Battle", "Treasure", "Key", "Shop", "Vault", "RareChest", "Cursed", "Shrine", "Secret", "Star", "Lotus", "Forge"]     ; 16 at most
+global CODE_CURSES     := ["Mage", "Undeath", "Resolve", "Blindness", "Adaptation", "Pallidification", "Eruption", "Banishment", "Exhaustion", "Isolation", "Rift", "Regen", "Flying", "Wind", "Vitality", "Poverty"]     ; 16 at most: full
+; 01/01/2027: the treasures in the order of a code (new ones at the end only), for which ones a Shrine is accepted (8 at most)
+global CODE_TREASURES  := ["Philosopher's Stone", "Jackpot Token", "Pop Slingshot", "Heaven's Disc", "Lucky Cat", "Inverted Spear", "Wish Plush", "Omamori",
+    "Warlord's Wheel", "Engine Boots", "Bloodcurdling Katana", "Great Tomb Ring", "Mist Katana", "Wisteria Stinger", "Mana Staff", "Golden Fruit", "Hidden Treasure",
+    "Mage Coat", "Kusarigama", "Ninja Headband", "Spirit Bow", "Elf Staff", "Gas Canister", "Burning Horn", "Yumi", "Haori", "Kunai", "Shuriken", "Stolen Page", "Dragonslayer",
+    "Operating Room", "Kanabo", "Power Scouter", "Ignition Gloves", "Devil Chainsaw", "Katana", "Grimoire", "Ice Lily", "Freezing Rapier"]
+global CODE_SHRINES    := ["Pallidification", "Eruption", "Banishment", "Exhaustion", "Rift", "Vitality"]
+global CODE_DEALS      := ["Any treasure", "Top 3", "Top 5", "Top 10", "Top 15"]
 global CODE_CARDS      := StrSplit("random_curses2 shield3 speed3 health3 regen3 explosive3 resistant3 spellproof3 plated3 doomsday whiteout "
     . "phoenix cyclone arcane_storm tsunami torrent supercell haboob random_curses1 shield2 speed2 health2 "
     . "regen2 explosive2 resistant2 spellproof2 plated2 starforged cosmic_rays scorch heatwave hailstorm "
@@ -206,10 +206,7 @@ PresetCodeWalk(c, cfg) {
             if (usual != played[played.Length])
                 played.Push(usual)
         }
-        same := changed := 0
-        CodeChanges(c, cfg.DungeonScores, CODE_SCORES, "DungeonScores", &same, &changed)
-        CodeChanges(c, cfg.ShrineScores, CODE_SHRINE, "ShrineScores", &same, &changed)
-        CodeChanges(c, cfg.ShopBuy, CODE_SHOP, "ShopBuy", &same, &changed)
+        CodeOldDungeon(c)
     }
     for mode in played {
         if IsStadiumMode(mode)
@@ -234,16 +231,8 @@ PresetCodeWalk(c, cfg) {
             cfg.StadiumTimeStop := !c.Flag(!cfg.StadiumTimeStop, 7)
             break
         }
-    if RegExMatch(cfg.Mode, " Infinite$") {      ; the same: 0 (an older code) = left at wave 40
-        at := cfg.InfiniteLeave ? Min(Max(cfg.InfiniteLeaveWave, 0), 999) : 0
-        switch c.Num(at = 40 ? 0 : !at ? 1 : (at <= 200 && !Mod(at, 10)) ? 2 : 3, 4, 7) {
-            case 0: at := 40
-            case 1: at := 0                      ; never
-            case 2: at := c.Num(at // 10 - 1, 20) * 10 + 10
-            case 3: at := c.Num(at, 1000)
-        }
-        cfg.InfiniteLeave := at > 0, cfg.InfiniteLeaveWave := at ? at : 40
-    }
+    if RegExMatch(cfg.Mode, " Infinite$")        ; the same: 0 (an older code) = left at wave 40
+        CodeLeaveWave(c, cfg, "InfiniteLeave")
     for mode in played                           ; the same: 0 (an older code) = on
         if (mode = STADIUM_SURVIVAL) {
             cfg.SurvivalBuyCandy := !c.Flag(!cfg.SurvivalBuyCandy, 7)
@@ -274,6 +263,93 @@ PresetCodeWalk(c, cfg) {
         for i, tier in SKY_TIERS
             cfg.SkyTiers["T" tier] := !(out >> (i - 1) & 1)
     }
+    if PORTALS.Has(cfg.Mode)                     ; the same: 0 (an older code) = its infinite left at wave 40
+        CodeLeaveWave(c, cfg, "PortalLeave")
+    if (cfg.Mode = "Dungeon") {                  ; the same: 0 (an older code) = the defaults of the new dungeon
+        static asNew := DefaultConfig()
+        CodeBoxes(c, cfg.DungeonRooms, asNew.DungeonRooms, CODE_ROOMS)
+        CodeBoxes(c, boxes := CurseBoxes(cfg), CurseBoxes(asNew), CODE_CURSES)
+        CodeUsual(c, 100, 100, 1000), CodeUsual(c, 2, 2, 7)          ; before 01/01/2027: the hardest difficulty, the banned units
+        most := Min(cfg.DungeonMaxCurses, 99), cfg.DungeonMaxCurses := CodeUsual(c, most, 3, 10)     ; 9 at most here, the rest at the end
+        CodeRoomOrder(c, cfg)
+        for curse, on in boxes                   ; the same: 0 (an older code) = its box was ticked: whatever the treasure is
+            if !AlreadyInArray(CODE_SHRINES, curse)
+                cfg.DungeonCurses[curse] := on
+        for curse in CODE_SHRINES
+            cfg.DungeonShrines[curse] := boxes[curse] ? c.Pick(cfg.DungeonShrines[curse] = "Never" ? CODE_DEALS[1] : cfg.DungeonShrines[curse], CODE_DEALS, 8) : "Never"
+        CodeTreasures(c, cfg)
+        if c.Flag(most > 9, 15)                  ; the same: 0 (an older code) = 9 curses at most, the box had one digit
+            cfg.DungeonMaxCurses := 10 + c.Num(most - 10, 90)
+        cfg.DungeonCurses["Locks"] := !c.Flag(!cfg.DungeonCurses["Locks"], 7)       ; the same: 0 (an older code) = accepted
+    }
+}
+
+; The curses accepted, each one with its box: a code knows them like that since 31/12/2026. In a Shrine: accepted for some treasures at least
+CurseBoxes(cfg) {
+    boxes := cfg.DungeonCurses.Clone()
+    for curse, deal in cfg.DungeonShrines
+        boxes[curse] := deal != "Never"
+    return boxes
+}
+
+; Tick boxes: the ones that are not as by default
+CodeBoxes(c, boxes, usual, keys) {
+    changed := 0
+    for i, key in keys
+        changed += (boxes[key] ? 1 : 0) != (usual[key] ? 1 : 0) ? 1 << (i - 1) : 0
+    changed := c.Num(changed, 65536, 458752)
+    if (changed >> keys.Length)
+        throw Error(CODE_NEWER)
+    for i, key in keys
+        boxes[key] := (changed >> (i - 1) & 1) ? !usual[key] : usual[key]
+}
+
+; The order of the treasures: 0 = as by default, else how many the code knows, then the place of each one among those left
+CodeTreasures(c, cfg) {
+    changed := false, order := []
+    for i, name in cfg.DungeonTreasures
+        changed := changed || name != TREASURE_ORDER[i]
+    if c.Flag(changed, 7) {
+        if ((count := c.Num(CODE_TREASURES.Length, 64)) > CODE_TREASURES.Length)
+            throw Error(CODE_NEWER)
+        left := CODE_TREASURES.Clone()
+        left.Length := count
+        while (left.Length > 1)
+            order.Push(left.RemoveAt(c.Num(CodeIndexOf(left, cfg.DungeonTreasures[A_Index]) - 1, left.Length) + 1))
+        order.Push(left*)
+    }
+    cfg.DungeonTreasures := KnownOrder(order, TREASURE_ORDER)
+}
+
+; The order of the rooms of the dungeon: 0 = as by default, else the place of each one among those left
+CodeRoomOrder(c, cfg) {
+    left := DUNGEON_ORDER.Clone(), changed := false, order := []
+    for i, key in cfg.DungeonOrder
+        changed := changed || key != left[i]
+    if c.Flag(changed, 7) {
+        while (left.Length > 1)
+            order.Push(left.RemoveAt(c.Num(CodeIndexOf(left, cfg.DungeonOrder[A_Index]) - 1, left.Length) + 1))
+    }
+    order.Push(left*), cfg.DungeonOrder := order
+}
+
+; A number from 0 to count - 1, shorter when it is the usual one
+CodeUsual(c, value, usual, count) {
+    value := Min(Max(value, 0), count - 1)
+    n := c.Num(value = usual ? 0 : value + 1, count + 1, 7 * count)
+    return n ? n - 1 : usual
+}
+
+; The wave to leave an infinite at. name: InfiniteLeave or PortalLeave
+CodeLeaveWave(c, cfg, name) {
+    at := cfg.%name% ? Min(Max(cfg.%name "Wave"%, 0), 999) : 0
+    switch c.Num(at = 40 ? 0 : !at ? 1 : (at <= 200 && !Mod(at, 10)) ? 2 : 3, 4, 7) {
+        case 0: at := 40
+        case 1: at := 0                          ; never
+        case 2: at := c.Num(at // 10 - 1, 20) * 10 + 10
+        case 3: at := c.Num(at, 1000)
+    }
+    cfg.%name% := at > 0, cfg.%name "Wave"% := at ? at : 40
 }
 
 ; A SPA curse (%), the usual ones shorter
@@ -287,27 +363,22 @@ CodeCurse(c, curse) {
     }
 }
 
-; Scores / checkboxes: only the ones changed. same, changed: counted along the
-; way, so a few changes among many cost little.
-CodeChanges(c, values, keys, name, &same, &changed) {
-    static def := DefaultConfig()
-    for key in keys {
-        usual := def.%name%[key]
-        if !c.Flag(values[key] != usual, 6 + 2 * same, 1 + 2 * changed) {
-            values[key] := usual, same++
+; The dungeon before 31/12/2026: 14 weights, 25 scores of the shrine, 28 boxes of the shop. Read in an older code and
+; forgotten; "none changed" in a new one (their place stays: the codes already shared must be read)
+CodeOldDungeon(c) {
+    same := changed := 0
+    loop 14 + 25 + 28 {
+        if !c.Flag(false, 6 + 2 * same, 1 + 2 * changed) {
+            same++
             continue
         }
         changed++
-        if (name = "ShopBuy") {
-            values[key] := !usual
+        if (A_Index > 14 + 25)
             continue
-        }
-        v := Min(Max(Round(values[key]), -1000000), 1000000)
-        switch c.Num(v = 0 ? 1 : Abs(v) > 1000 ? 3 : (Abs(v) > 200 || Mod(v, 5)) ? 2 : 0, 4, 2) {
-            case 0: values[key] := c.Num(v // 5 + 40, 81) * 5 - 200
-            case 1: values[key] := 0
-            case 2: values[key] := c.Num(v + 1000, 2001) - 1000
-            case 3: values[key] := c.Num(v + 1000000, 2000001) - 1000000
+        switch c.Num(0, 4, 2) {
+            case 0: c.Num(0, 81)
+            case 2: c.Num(0, 2001)
+            case 3: c.Num(0, 2000001)
         }
     }
 }
@@ -404,11 +475,11 @@ CodeSettings(from) {
     cfg := {}
     for name in ["Mode", "AutoAbility", "DoQuests", "DoChallenges", "PriorityUpgrade", "UpgradeEqually", "FarmsApart",
                  "MegumiForm", "MegumiAdapt1", "MegumiAdapt2", "MegumiAdapt3", "ChrolloSlot", "BuffCurse", "BuffCurse2", "ReplayDungeon", "BuyKeys",
-                 "StopAt2HP", "StopAt2HPMap", "NoKeysMap", "SurvivalHostKeys", "SurvivalNoKeys", "SurvivalSearchSec",
+                 "StopAt2HP", "StopAt2HPMap", "NoKeysMap", "DungeonMaxCurses", "SurvivalHostKeys", "SurvivalNoKeys", "SurvivalSearchSec",
                  "SurvivalWaitFull", "SurvivalBoosts", "SurvivalBuyCandy", "StadiumUnitsAt", "StadiumTimeStop", "StadiumBuyUpgrades", "InfiniteLeave", "InfiniteLeaveWave",
-                 "PortalUsual", "PortalNoneMap"]
+                 "PortalUsual", "PortalNoneMap", "PortalLeave", "PortalLeaveWave"]
         cfg.%name% := from.%name%
-    for name in ["UpgradeOrder", "CardPriority", "DungeonScores", "ShopBuy", "ShrineScores", "Matchmaking", "Replay", "SkyTiers"]
+    for name in ["UpgradeOrder", "CardPriority", "DungeonOrder", "DungeonRooms", "DungeonCurses", "DungeonShrines", "DungeonTreasures", "Matchmaking", "Replay", "SkyTiers"]
         cfg.%name% := from.%name%.Clone()
     cfg.Units := []
     for u in from.Units

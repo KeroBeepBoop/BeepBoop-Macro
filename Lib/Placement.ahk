@@ -40,10 +40,11 @@ global GAME_UI_RECTS := [
     { x: 0,   y: 0,   width: 800, height: 56 },     ; Roblox and game buttons, life bar
     { x: 685, y: 56,  width: 115, height: 75 },     ; party
     { x: 750, y: 278, width: 50,  height: 45 },     ; "F" arrow
-    { x: 675, y: 318, width: 65,  height: 55 },     ; Dungeon Inventory
     { x: 640, y: 438, width: 160, height: 162 },    ; minimap
     { x: 0,   y: 505, width: 800, height: 95 }      ; units bar, settings, charm
 ]
+; Dungeon: the small map, treasures and curses, "View Dungeon" (31/12/2026)
+global DUNGEON_PANEL_RECT := { x: 0, y: 175, width: 190, height: 315 }
 ; Heaven's Stadium: more buttons (and OnMatchButton, StadiumWalls.ahk)
 global STADIUM_UI_ZONES := [[0, 0, 215, 166], [0, 166, 172, 560]]   ; HP panel; Units, Stadium Shop, Defenses, Charms
 ; Vote Yes / No, then Return to lobby / Replay / Find Match at the end
@@ -99,9 +100,9 @@ global ENEL_NAME_CONTRAST := 60     ; darkest to brightest grey below this: no n
 ; Settings of a unit slot (from the UI)
 ; ==============================================================================
 SlotSettings(slot) {
-    u := AppConfig.Units[slot]
+    u := TeamUnits()[slot]                       ; the Units tab, or what the macro equipped for the dungeon (DungeonTeam.ahk)
     return {
-        enabled: u["Enabled"],
+        enabled: u["Enabled"] && !IsBannedSlot(slot),
         count: Integer(u["Count"]),
         option: u["Option"],
         target: u["Target"],
@@ -111,8 +112,8 @@ SlotSettings(slot) {
 
 ; First enabled slot with this option, 0 when there is none
 SlotWithOption(option) {
-    for slot, u in AppConfig.Units
-        if (u["Enabled"] && u["Option"] = option)
+    for slot, u in TeamUnits()
+        if (u["Enabled"] && u["Option"] = option && !IsBannedSlot(slot))
             return slot
     return 0
 }
@@ -146,7 +147,8 @@ PlaceUnit(x, y, slot, target := "First") {
         AddToLog("Spot " x "," y " is under a game button: not clicked")
         return false
     }
-    if (IsTimedOption(AppConfig.Units[slot]["Option"]) && (!panelNames.Has(slot) || AppConfig.Units[slot]["Option"] = "Enel"))
+    option := TeamUnits()[slot]["Option"]
+    if (IsTimedOption(option) && (!panelNames.Has(slot) || option = "Enel"))
         WaitClearPicture()            ; its name is read just after: not during a time stop (TimeStop.ahk)
     CloseDefensePanel()               ; left open by the try before: it would be read as the answer of this one
     redBefore := RedTextVisible()     ; red text of an older try (see IsPlacementSuccessful)
@@ -174,7 +176,6 @@ PlaceUnit(x, y, slot, target := "First") {
         return false
     }
 
-    option := AppConfig.Units[slot]["Option"]
     if (option = "Enel") {
         if !IsObject(enel.panel)
             CaptureEnelPanel()
@@ -774,6 +775,8 @@ IsOnGameUI(x, y) {
         if IsInsideRect(rect, x, y)
             return true
     }
+    if (PlaysDungeon() && IsInsideRect(DUNGEON_PANEL_RECT, x, y))
+        return true
     return OnMahoragaWheel(x, y) || (InStadiumMatch() && (InZones(STADIUM_UI_ZONES, x, y) || OnMatchButton(x, y)))
 }
 
@@ -894,6 +897,7 @@ TryPlacingUnits() {
 ; ==============================================================================
 SpiralLotusPlacement() {
     global successfulCoordinates, maxedCoordinates, hiddenUnits, unitShots, CoordToTest, TestedCoord, RefusedCoord
+    LookForBannedUnits()      ; dungeon: the units that this room bans, before everything that looks at the slots (Dungeon.ahk)
     ResetEnel()               ; his name too: taken again in each match (13/12/2026: a wrong picture was kept for the whole run)
     panelNames.Clear()        ; names of the units, by slot: taken again in each match
     ResetBufferChains()
@@ -922,7 +926,7 @@ SpiralLotusPlacement() {
     farms := { corners: 0, turn: 1, at: [], bad: [], ring: 1, miss: 0 }          ; PlaceFarmUnits
     later := []                                ; slots placed whose abilities come after the other units (RaiseAbilities)
 
-    for slot in [1, 2, 3, 4, 5, 6] {           ; always in this order (user 23/12/2026: Carrot went before a Vego of a slot above his)
+    for slot in PlacingOrder() {               ; 1 to 6, always in this order (user 23/12/2026: Carrot went before a Vego of a slot above his)
         CheckScheduledTasks()
         s := SlotSettings(slot)
         if !s.enabled
@@ -1461,7 +1465,7 @@ BacktrackPlacements(slot, s, placed, target) {
 ; is the first one of the match. Enel's panel is open.
 BacktrackFoundEnel(x, y) {
     enelSlot := 0
-    for i, u in AppConfig.Units {
+    for i, u in TeamUnits() {
         if (u["Option"] = "Enel") {
             enelSlot := i
             break

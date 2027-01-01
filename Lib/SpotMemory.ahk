@@ -13,6 +13,9 @@
 ;   minimap 1.5 px away at most (some maps have several start places).
 ; - "Normal" (name not read): only from a match to its Replay, not on disk.
 ;
+;   Each start of a map has its own spots (user 01/01/2027: "il faut séparer les spots entre
+;   le spawn de base et les autres spawns. Toutes les variantes de map"): SpotVariant.
+;
 ; What is kept (user 24/12/2026: "once it worked, leave it first", "the ones that worked
 ; before going at random again"). Before, the spots of a match replaced the old ones: one
 ; refusal and a good spot was forgotten (Alien Spaceship 16:36, the Farm's corner).
@@ -33,11 +36,12 @@
 ; ==============================================================================
 global SPOT_MEMORY_ON   := true
 global SPOT_MEMORY_FILE := A_ScriptDir "\Lib\Settings\unit_spots.txt"
-global SPOT_MEMORY_MAX  := 100     ; maps kept, the oldest used goes first
+global SPOT_MEMORY_MAX  := 200     ; maps kept (100 before 01/01/2027: a map has several starts now), the oldest used goes first
 global SPOT_HOME_NEAR   := 12      ; px: same start point
 global SPOT_MISS_MAX    := 3
 global SPOT_ARROW_NEAR  := 1.5     ; px on the minimap...
 global SPOT_ARROW_FAR   := 4       ; ...and with the ground recognised (GROUND_REACH px are 2 to 4 px there)
+global SPOT_RIFT_NEAR   := 8       ; px on the minimap: The Rift comes out at the same place
 global SPOT_BEHIND      := 2
 global SPOT_FORGET      := 4
 global SPOT_LOST        := 2       ; matches in a row where the ground is not recognised: the new one is taken (one only: an effect or a window was over it)
@@ -46,7 +50,7 @@ global SPOT_ROOM        := 23      ; px between two units (x UnitGap()): closer,
 global SPOT_GROUP_FAR   := 70      ; px between two Buffers at most (x UnitGap()): two places known apart are not mixed
 global SPOT_SHOTS       := 8       ; captures of each sort (refused known spot, ground at the start) until the macro is restarted
 global MINIMAP_OTHERS   := 4       ; pixels of the other players' blue on the minimap (alone: 0 on 386 captures; with somebody: 4 at least on 520)
-; [{ key, hx, hy, mx, my, ground, lost, lists: Map("slot|option" -> { slot, opt, pts: [{ x, y, miss }] }) }], last used at the end.
+; [{ key, hx, hy, mx, my, rx, ry (The Rift, 0 = not seen), ground, lost, lists: Map("slot|option" -> { slot, opt, pts: [{ x, y, miss }] }) }], last used at the end.
 ; ground: GroundPrint, lost: matches in a row where it was not recognised, miss: ...where the spot was refused
 global spotRecords := 0
 global spotNow     := 0            ; this match (SpotMemoryStart)
@@ -64,8 +68,16 @@ SpotMapKey() {
     }
     if (lastMapKey = "" || lastMapKey = "HeavensStadium")
         return ""
-    return lastMapKey = "Normal" ? "Normal run " spotRun : "Map2 " MapSortKey(SetupKeyFor(lastMapKey))   ; "Map " before 22/12/2026 12:15: units spread around a Fat, not used any more
+    return lastMapKey = "Normal" ? "Normal run " spotRun SpotStart() : "Map2 " SpotVariant()   ; "Map " before 22/12/2026 12:15: units spread around a Fat, not used any more
 }
+
+; The map and where the units start on it: its normal start, its Rift, or after the entrance of its path (no setup). Sky Island: by the
+; paths open, Misty Village: by its stage, in The Rift too (their setups of The Rift are the same for all, not the spots)
+SpotVariant() {
+    key := SetupKeyFor(lastMapKey)
+    return (key = "SkyIsland" && skySort != "" ? skySort : key) SpotStart()
+}
+SpotStart() => riftMatch ? RIFT_SUFFIX : entranceDone = "yes" ? "Entrance" : ""
 
 SpotKeyOnDisk(key) => SubStr(key, 1, 7) != "Normal "
 
@@ -81,7 +93,7 @@ SpotKind(opt) => opt = "Carrot" ? "Hill" : opt = "Hill" || opt = "Fat" || opt = 
 ; they are tried, pool: all of them, hand: the one given last, over: slots done, done: their spots
 SpotMemoryStart(home) {
     global spotNow
-    spotNow := { key: SPOT_MEMORY_ON ? SpotMapKey() : "", multi: false, ox: 0, oy: 0, hx: 0, hy: 0, mx: 0, my: 0, view: 0
+    spotNow := { key: SPOT_MEMORY_ON ? SpotMapKey() : "", multi: false, ox: 0, oy: 0, hx: 0, hy: 0, mx: 0, my: 0, rx: 0, ry: 0, view: 0
         , sources: [], left: Map(), pool: [], hand: 0, over: Map(), done: Map()
         , known: 0, hits: 0, misses: 0, refused: 0, start: A_TickCount, yen: 0, yenFrom: 0 }
     n := spotNow
@@ -95,6 +107,8 @@ SpotMemoryStart(home) {
         if (MinimapArrowHeading(&zone) != "")
             n.mx := (zone[1] + zone[3]) / 2, n.my := (zone[2] + zone[4]) / 2
         n.view := GroundView()
+        if (riftMatch && riftMatch.sure)
+            n.rx := Round(riftMatch.x), n.ry := Round(riftMatch.y)
     }
     LoadSpotRecords()
     n.hx := home[1] - n.ox, n.hy := home[2] - n.oy
@@ -129,6 +143,8 @@ SpotSource(multi) {
     for r in spotRecords {
         if (r.key != n.key (multi ? " multi" : " solo") || Abs(r.hx - n.hx) > SPOT_HOME_NEAR || Abs(r.hy - n.hy) > SPOT_HOME_NEAR)
             continue
+        if (r.rx && n.rx && Max(Abs(r.rx - n.rx), Abs(r.ry - n.ry)) > SPOT_RIFT_NEAR)
+            continue
         far := r.mx && n.mx ? Max(Abs(r.mx - n.mx), Abs(r.my - n.my)) : 0
         if (far > SPOT_ARROW_FAR)
             continue
@@ -153,7 +169,7 @@ ListKnownSpots() {
                 if (n.multi || !source.multi || list.opt = "Farm corner")
                     n.pool.Push({ x: pt.x + source.ox, y: pt.y + source.oy, pt: pt, source: source, id: id, kind: SpotKind(list.opt), again: false })
             }
-    for slot, u in AppConfig.Units {
+    for slot, u in TeamUnits() {
         if !u["Enabled"]
             continue
         id := SpotListId(slot, SpotOption(u["Option"])), good := [], behind := []
@@ -223,10 +239,10 @@ OtherSlotSpot(slot, option, group) {
         if (spot.kind != kind || !KnownSpotFree(spot, option, group) || SpotKept(slot, spot.x, spot.y, option))
             continue
         d := (spot.source.multi ? 5000 : 0) + (spot.pt.miss < SPOT_BEHIND ? 0 : 2000)
-        if (IsObject(group) && group.Length)
+        if (IsObject(group) && group.Length) {
             for u in group
                 d += Sqrt((u[1] - spot.x) ** 2 + (u[2] - spot.y) ** 2)
-        else if (kind != "Farm corner")
+        } else if (kind != "Farm corner")
             d += Sqrt((n.hx + n.ox - spot.x) ** 2 + (n.hy + n.oy - spot.y) ** 2)
         if (!IsObject(best) || d < least)
             best := spot, at := i, least := d
@@ -243,7 +259,7 @@ SpotKept(slot, x, y, option) {
     for other, left in spotNow.left {
         if (other = slot || spotNow.over.Has(other))
             continue
-        u := AppConfig.Units[other], units := Integer(u["Count"]), big := IsBigUnit(option) || IsBigUnit(u["Option"])
+        u := TeamUnits()[other], units := Integer(u["Count"]), big := IsBigUnit(option) || IsBigUnit(u["Option"])
         gap := Floor((big ? BIG_UNIT_RADIUS : SPOT_ROOM) * UnitGap())
         for spot in left {
             if spot.source.off
@@ -315,7 +331,7 @@ RememberSlotSpots(slot, option) {
     for unit in SlotUnits(slot)
         pts.Push([unit.x, unit.y])
     if pts.Length
-        spotNow.done[slot] := { opt: SpotOption(option), pts: pts, count: Integer(AppConfig.Units[slot]["Count"]) }
+        spotNow.done[slot] := { opt: SpotOption(option), pts: pts, count: Integer(TeamUnits()[slot]["Count"]) }
 }
 
 ; The spots of this match go with the ones kept. The other players are looked for once more:
@@ -331,7 +347,7 @@ KeepSpots() {
         if (n.multi := OthersOnMinimap())
             AddToLog("Other players seen on the minimap: these unit spots are kept for the matches with others")
     }
-    source := { rec: { key: n.key (n.multi ? " multi" : " solo"), ground: "", lists: Map() }, ox: n.ox, oy: n.oy, fit: 0, off: false }     ; new map
+    source := { rec: { key: n.key (n.multi ? " multi" : " solo"), ground: "", rx: 0, ry: 0, lists: Map() }, ox: n.ox, oy: n.oy, fit: 0, off: false }     ; new map
     others := [], used := []
     for known in n.sources
         if (known.multi = n.multi)
@@ -347,6 +363,8 @@ KeepSpots() {
         source.ox := n.ox, source.oy := n.oy
         rec.hx := n.hx, rec.hy := n.hy, rec.mx := n.mx, rec.my := n.my, rec.ground := IsObject(n.view) ? GroundPrint(n.view) : "", rec.lost := 0
     }
+    if n.rx
+        rec.rx := n.rx, rec.ry := n.ry
     for slot, done in n.done
         AddSpots(source, slot, done)
     used.Push(rec)                               ; the maps used now go last: the first ones are dropped
@@ -405,7 +423,7 @@ SaveSpotRecords() {
     for r in spotRecords {
         if !SpotKeyOnDisk(r.key)
             continue
-        text .= r.key "`t" r.hx "," r.hy "," r.mx "," r.my "," r.ground "," r.lost
+        text .= r.key "`t" r.hx "," r.hy "," r.mx "," r.my "," r.ground "," r.lost (r.rx ? "," r.rx "," r.ry : "")
         for id, list in r.lists {
             text .= "`t" list.slot ":" list.opt ":"
             for i, pt in list.pts
@@ -430,7 +448,7 @@ LoadSpotRecords() {
             f := StrSplit(A_LoopField, "`t"), h := StrSplit(f[2], ",")
             if !(f[1] ~= " (solo|multi)$")          ; before 23/12/2026: both together
                 continue
-            r := { key: f[1], hx: Integer(h[1]), hy: Integer(h[2]), mx: Number(h[3]), my: Number(h[4]), ground: h.Length > 4 ? h[5] : "", lost: h.Length > 5 ? Integer(h[6]) : 0, lists: Map() }     ; no ground before 24/12/2026
+            r := { key: f[1], hx: Integer(h[1]), hy: Integer(h[2]), mx: Number(h[3]), my: Number(h[4]), ground: h.Length > 4 ? h[5] : "", lost: h.Length > 5 ? Integer(h[6]) : 0, rx: h.Length > 7 ? Integer(h[7]) : 0, ry: h.Length > 7 ? Integer(h[8]) : 0, lists: Map() }     ; no ground before 24/12/2026
             loop f.Length - 2 {
                 part := StrSplit(f[A_Index + 2], ":"), pts := []
                 loop parse part[3], ";"

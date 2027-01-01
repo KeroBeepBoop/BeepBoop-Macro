@@ -30,8 +30,98 @@ global UNIT_COUNTS       := ["1", "2", "3", "4", "5", "6", "7", "8"]
 global MEGUMI_FORMS       := ["Atk", "Boss", "Def"]
 global MEGUMI_ADAPTATIONS := ["Divine Wings", "Heavenly Force", "AdaptedSlash"]
 
-global DUNGEON_SCORE_KEYS := ["Shop", "Shrine", "Chest", "RareChest", "Hoard", "Explosive", "Flying",
-                              "Speed", "Shield", "Regen", "ShopPrice", "Health", "HoardDrop", "Random"]
+; The units of the dungeon (DungeonTeam.ahk, user 31/12/2026): TEAM_LINES lines for the DPS, the Buffers and the Slows, the first line =
+; wanted first, each with its element, the same one as many times as wanted. "none": a few units have no element, never banned nor boosted.
+; TEAM_PLACES: what goes in a slot (Support = Buffer or Slow). TEAM_FIELDS: what is kept of a unit, in one line of [DungeonUnits]:
+; Element, Type (its damage) = "" until they are chosen, or read on its card in the game; Plain = quantity when a curse removes the traits
+; (0 = the same), Curse = SPA curse of a Buffer, Seen = its name was found in the game,
+; Always = a DPS used whatever the elements, until it is banned, Helps = whom a support makes stronger ("" = by its name or its role, HelpsOf),
+; Effect = what a slow does to the enemies ("" = by its name, EffectOf; a time stop is a freeze: user 01/01/2027)
+global ELEMENTS    := ["fire", "water", "storm", "wind", "rose", "light", "dark", "none"]
+global DAMAGES     := ["physical", "magic", "true"]
+global TEAM_HELPS  := ["everyone", "physical", "magic", "summons"]
+global SLOW_EFFECTS := ["slow", "stun", "knockback", "freeze", "taunt"]
+global TEAM_KINDS  := ["DPS", "Buffer", "Slow"]
+global TEAM_LINES  := 10
+global TEAM_FARMS  := 2
+global TEAM_PLACES := ["DPS", "Support", "Buffer", "Slow", "Farm", "Off"]
+global TEAM_FIELDS := [["Element", "str"], ["Type", "str"], ["Name", "str"], ["Option", "str"], ["Count", "int"], ["Plain", "int"], ["MaxUpgrade", "str"], ["Target", "str"],
+    ["Curse", "float"], ["Summons", "bool"], ["Seen", "bool"], ["Always", "bool"], ["Helps", "str"], ["Effect", "str"]]
+global TEAM_ROWS   := TeamKeys()                    ; "DPS.1"... "Slow.10", "Farm.1", "Farm.2"
+
+TeamKeys() {
+    keys := []
+    for kind in TEAM_KINDS
+        loop TEAM_LINES
+            keys.Push(kind "." A_Index)
+    loop TEAM_FARMS
+        keys.Push("Farm." A_Index)
+    return keys
+}
+
+NewTeamUnits() {
+    units := Map()
+    for key in TEAM_ROWS {
+        kind := StrSplit(key, ".")[1], line := StrSplit(key, ".")[2]
+        units[key] := Map("Element", kind != "Farm" && line <= ELEMENTS.Length ? ELEMENTS[line] : "", "Name", "", "Option", kind = "Farm" || kind = "Buffer" ? kind : "Other", "Count", kind = "Farm" ? 1 : kind = "Buffer" ? 4 : 3,
+            "Plain", 0, "MaxUpgrade", "max", "Target", "First", "Curse", 0.0, "Summons", false, "Type", "", "Seen", false, "Always", false, "Helps", "", "Effect", "")
+    }
+    return units
+}
+
+; One unit <-> its line of the preset
+TeamUnitLine(unit) {
+    line := ""
+    for part in TEAM_FIELDS
+        line .= (A_Index = 1 ? "" : "|") StrReplace(ToIni(unit[part[1]], part[2]), "|")
+    return line
+}
+ReadTeamUnit(unit, line) {
+    said := StrSplit(line, "|")
+    for i, part in TEAM_FIELDS
+        if (i <= said.Length)
+            unit[part[1]] := FromIni(said[i], part[2], unit[part[1]])
+    unit["Name"] := CleanUnitName(unit["Name"]), unit["Element"] := StrLower(unit["Element"]), unit["Type"] := StrLower(unit["Type"])
+    unit["Count"] := Min(Max(unit["Count"], 1), 8), unit["Plain"] := Min(Max(unit["Plain"], 0), 8)
+    for known in [["Element", ELEMENTS, ""], ["Type", DAMAGES, ""], ["Option", UNIT_OPTIONS, "Other"], ["MaxUpgrade", UNIT_MAX_UPGRADES, "max"], ["Target", UNIT_TARGETS, "First"], ["Helps", TEAM_HELPS, ""], ["Effect", SLOW_EFFECTS, ""]]
+        if !AlreadyInArray(known[2], unit[known[1]])
+            unit[known[1]] := known[3]
+}
+CleanUnitName(name) => Trim(RegExReplace(name, "[\r\n\t|]", " "))
+
+; The rooms of the dungeon, the most wanted first (Dungeon.ahk, user 31/12/2026: "peut-être qu'il y a un ordre"). For the two paths of a
+; crossroads and for what the keys open; every other room is played when it can be
+global DUNGEON_ORDER := ["Lotus", "Star", "Vault", "Key", "RareChest", "Cursed", "Shrine", "Treasure", "Shop", "Forge", "Secret", "Battle"]
+
+; The treasures, the most wanted first (user 01/01/2027: "tu compares la value du treasure […] avec la curse"): what is taken when there
+; is a choice (Vault, Star Room, Shop) and which ones are worth the curse of a Shrine. By default the Philosopher's Stone (every normal
+; chest, also the ones kept, becomes a rare one), the luck, that improves every chest, then what makes every unit stronger, then what
+; helps some of them only. Stolen Page: 2 more copies of a treasure to choose, its window was not seen yet. Hidden Treasure: what the
+; Curse of Blindness shows
+global TREASURE_ORDER := ["Philosopher's Stone", "Jackpot Token", "Pop Slingshot", "Heaven's Disc", "Lucky Cat", "Operating Room", "Inverted Spear", "Dragonslayer", "Wish Plush", "Omamori",
+    "Warlord's Wheel", "Engine Boots", "Bloodcurdling Katana", "Great Tomb Ring", "Kanabo", "Ice Lily", "Grimoire", "Mist Katana", "Power Scouter", "Wisteria Stinger", "Mana Staff", "Golden Fruit", "Hidden Treasure",
+    "Mage Coat", "Kusarigama", "Ninja Headband", "Spirit Bow", "Elf Staff", "Freezing Rapier", "Ignition Gloves", "Devil Chainsaw", "Gas Canister", "Burning Horn", "Katana", "Yumi", "Haori", "Kunai", "Shuriken", "Stolen Page"]
+; The curse of a Shrine is accepted for: never, one of the first treasures of that list, whatever the treasure is
+global SHRINE_DEALS := ["Never", "Top 3", "Top 5", "Top 10", "Top 15", "Any treasure"]
+
+; Each one once, in that order; a missing one after the one before it in the usual order
+KnownRooms(names) => KnownOrder(names, DUNGEON_ORDER)
+KnownOrder(names, usual) {
+    order := []
+    for name in names
+        if (AlreadyInArray(usual, name) && !AlreadyInArray(order, name))
+            order.Push(name)
+    for i, name in usual {
+        if AlreadyInArray(order, name)
+            continue
+        at := 1
+        for place, other in order
+            if (i > 1 && other = usual[i - 1])
+                at := place + 1
+        order.InsertAt(at, name)
+    }
+    return order
+}
 
 ; Default card order (names of textCards in imageForCS.ahk). The game offers
 ; either player + enemy cards ("Choose a card...") or 3 weather cards ("The
@@ -167,11 +257,19 @@ global SETTINGS_SCHEMA := [
     ["Dungeon", "StopAt2HP",         "StopAt2HP",         "bool"],
     ["Dungeon", "StopAt2HPMap",      "StopAt2HPMap",      "str"],
     ["Dungeon", "NoKeysMap",         "NoKeysMap",         "str"],
-    ["Dungeon", "SaveCaptures",      "DungeonCaptures",   "bool"],   ; pictures of the paths, shop, shrine, chests to Discord and Debug (DungeonShot, Dungeon.ahk)
+    ["Dungeon", "SaveCaptures",      "DungeonCaptures",   "bool"],   ; pictures of the map, shop, shrine, chests to Discord and Debug (DungeonShot, Dungeon.ahk)
+    ["Dungeon", "MaxCurses",         "DungeonMaxCurses",  "int"],    ; the dungeon of 31/12/2026 (DungeonRefuses, Dungeon.ahk)
+    ["Dungeon", "RoomOrder",         "DungeonOrder",      "list"],   ; DUNGEON_ORDER
+    ["Dungeon", "TreasureOrder",     "DungeonTreasures",  "list"],   ; TREASURE_ORDER
+    ["Dungeon", "EquipUnits",        "DungeonTeam",       "bool"],   ; its units equipped by the macro (DungeonTeam.ahk), else the 6 slots
+    ["Dungeon", "Slots",             "DungeonSlots",      "list"],   ; TEAM_PLACES
+    ["Team",    "DungeonTab",        "DungeonTab",        "str"],    ; the tab of the game's units window with these units
     ["Infinite", "Leave",            "InfiniteLeave",     "bool"],   ; infinite left at a wave (LeaveWave, Match.ahk; user 24/12/2026), off = never
     ["Infinite", "LeaveWave",        "InfiniteLeaveWave", "int"],
     ["Portal",  "PlayWhatGivesIt",   "PortalUsual",       "bool"],   ; no portal left: the Infinite that gives it (PlayWithoutPortal, Navigation.ahk), off = the next one
     ["Portal",  "NoPortalMap",       "PortalNoneMap",     "str"],
+    ["Portal",  "Leave",             "PortalLeave",       "bool"],   ; the wave of the infinite played then (InfiniteWaveSet, Match.ahk; user 30/12/2026), off = never
+    ["Portal",  "LeaveWave",         "PortalLeaveWave",   "int"],
     ["Survival", "HostKeys",         "SurvivalHostKeys",  "str"],    ; SURVIVAL_HOST_KEYS
     ["Survival", "NoKeys",           "SurvivalNoKeys",    "str"],
     ["Survival", "WaitFull",         "SurvivalWaitFull",  "bool"],   ; own lobby started at 4/4 (Stadium.ahk, SurvivalWaitFull)
@@ -202,7 +300,8 @@ global SETTINGS_SCHEMA := [
     ["Buffer",  "Curse2",            "BuffCurse2",        "float"]    ; the second Buffer slot (one physical, one magic; user 25/12/2026)
 ]
 ; Map settings saved as a whole section: [AppConfig property, value type]
-global MAP_SETTINGS := [["DungeonScores", "int"], ["ShopBuy", "bool"], ["ShrineScores", "int"],
+global MAP_SETTINGS := [["DungeonRooms", "bool"], ["DungeonCurses", "bool"],     ; rooms played, curses accepted in the Cursed Rooms (Dungeon.ahk)
+                       ["DungeonShrines", "str"],   ; the curse of a Shrine: for which treasures (SHRINE_DEALS)
                        ["SkyTiers", "bool"],        ; tiers of the Sky Portals to open (SkyPortal.ahk)
                        ["Matchmaking", "bool"], ["Replay", "bool"]]   ; Play options (PlayItems)
 ; Unit slot fields (sections Unit1 .. Unit6)
@@ -223,34 +322,22 @@ DefaultConfig() {
         PriorityUpgrade: true, UpgradeEqually: true, UpgradeOrder: [1, 2, 3, 4, 5, 6],
         FarmsApart: true, InGameTeam: "Don't change",
         MegumiForm: "Atk", MegumiAdapt1: "Divine Wings", MegumiAdapt2: "Heavenly Force", MegumiAdapt3: "AdaptedSlash", ChrolloSlot: "None",
-                ReplayDungeon: true, BuyKeys: false, StopAt2HP: true,
+        ReplayDungeon: true, BuyKeys: false, StopAt2HP: true,
         StopAt2HPMap: "Shibuya Portal", NoKeysMap: "Shibuya Portal", DungeonCaptures: false,
         InfiniteLeave: true, InfiniteLeaveWave: 40,
-        PortalUsual: true, PortalNoneMap: "Shibuya District Infinite",
+        PortalUsual: true, PortalNoneMap: "Shibuya District Infinite", PortalLeave: true, PortalLeaveWave: 40,
         SurvivalHostKeys: "Use first", SurvivalNoKeys: "Join Players", SurvivalSearchSec: 60, SurvivalWaitFull: true, SurvivalBoosts: "Best wave", SurvivalBuyCandy: true,     ; Stadium Survival with no Host Key left (SURVIVAL_NO_KEYS)
         StadiumUnitsAt: "Path entry",                              ; Heaven's Stadium units: octagon point by the way in, or the way in (STADIUM_UNITS_AT)
         StadiumTimeStop: true, StadiumBuyUpgrades: true,
         PartyRole: "Off", PartyPlayers: 2, PartyWaitMin: 10, PartyServerId: "",
-        DungeonScores: Map(
-            "Shop", 50, "Shrine", 80, "Hoard", 30, "Chest", 20, "RareChest", 100,
-            "Explosive", -10, "Flying", -15, "Health", -200, "HoardDrop", -30, "Shield", -22,
-            "ShopPrice", -30, "Speed", -20, "Regen", -25, "Random", -30),
+        DungeonRooms: Map("Battle", true, "Treasure", true, "Key", true, "Shop", true, "Vault", true, "RareChest", true, "Cursed", true,
+            "Shrine", true, "Secret", true, "Star", true, "Lotus", true, "Forge", false),        ; (Forge: its screen was not seen yet)
+        DungeonCurses: Map("Mage", true, "Undeath", true, "Resolve", true, "Blindness", true, "Adaptation", false,
+            "Isolation", false, "Regen", false, "Flying", true, "Wind", true, "Poverty", true, "Locks", true),
+        DungeonShrines: Map("Pallidification", "Any treasure", "Eruption", "Any treasure", "Banishment", "Never", "Exhaustion", "Never", "Rift", "Any treasure", "Vitality", "Never"),
+        DungeonOrder: DUNGEON_ORDER.Clone(), DungeonTreasures: TREASURE_ORDER.Clone(), DungeonMaxCurses: 3,
+        DungeonTeam: true, DungeonTab: "", DungeonSlots: ["DPS", "Support", "Farm", "DPS", "DPS", "Support"], DungeonUnits: NewTeamUnits(),
         SkyTiers: Map("T3", true, "T4", true, "T5", true, "T6", true, "T7", true, "T8", true, "T9", true, "T10", true, "T11", true, "T12", true),
-        ShopBuy: Map(
-            "MaskOfRiches", true, "GoldenMushroom", true, "GoldenBranch", true, "PhilosopherStone", true,
-            "GenieLamp", true, "GoldenFishhook", true, "Fishhook", true, "Scimitar", true, "Sword", true,
-            "Dagger", false, "Sylvanthorn", true, "ElfBow", true, "LongBow", true, "Bow", false,
-            "StormBringer", true, "SpeedyBoots", true, "NinjaBelt", true, "NimbleCloak", false,
-            "GlacialAxe", true, "IceDagger", false, "ReaperScythe", true, "ShimmeringMoon", true,
-            "ArchmageHat", true, "MagicTome", true, "MageCoat", true, "SolarCleaver", false, "Axe", false,
-            "HeadSplitter", false),
-        ShrineScores: Map(
-            "ArchMageHat", 85, "MagicTome", 80, "AureusMaul", 0, "SolarCleaver", 0, "HeadSplitter", 0,
-            "MaskOfRiches", 90, "GoldenMushroom", 80, "GenieLamp", 90, "GoldenFishhook", 50,
-            "PhilosopherStone", 90, "ShimmeringMoon", 90, "StormBringer", 80, "SpeedyBoots", 50,
-            "Sylvanthorn", 80, "ElfBow", 50, "Scimitar", 50, "CelestialBlade", 0, "GlacialAxe", 50,
-            "CurseOfArmor", -40, "CurseOfBurst", -80, "CurseOfFrenzy", -40, "CurseOfVampirism", -60,
-            "CurseOfVitality", -100, "CurseOfRandom", -90, "CurseOfEruption", -10),
         CardPriority: KnownCards([]),
         Units: units,
         WebhookURL: "", WebhookEnabled: false, WebhookDisconnect: false,
@@ -335,7 +422,7 @@ PlayItemsOf(mode) {
 ; Reading / writing a setting by path
 ;   "AutoAbility"               -> AppConfig.AutoAbility
 ;   ["Units", 2, "Option"]      -> AppConfig.Units[2]["Option"]
-;   ["ShopBuy", "Axe"]          -> AppConfig.ShopBuy["Axe"]
+;   ["DungeonRooms", "Vault"]   -> AppConfig.DungeonRooms["Vault"]
 ; ==============================================================================
 ConfigGet(path) {
     if !IsObject(path)
@@ -541,9 +628,12 @@ SavePreset(*) {
         return
     path := PresetPath()
     try DirCreate(SETTINGS_DIR)
-    IniWrite(AppConfig.ActivePreset, ACTIVE_INI, "Meta", "ActivePreset")
+    if (IniRead(ACTIVE_INI, "Meta", "ActivePreset", "") != AppConfig.ActivePreset)
+        IniWrite(AppConfig.ActivePreset, ACTIVE_INI, "Meta", "ActivePreset")
+    ; only the parts that changed: writing all of them took 0.3 s of each Stop (30/12/2026)
     for section, lines in PresetSections()
-        IniWrite(lines, path, section)
+        if (IniRead(path, section, , "") !== lines)
+            IniWrite(lines, path, section)
 }
 
 ; The current settings as .ini sections: section name -> "key=value`n..."
@@ -563,13 +653,23 @@ PresetSections() {
         for field in UNIT_FIELDS
             AddLine("Unit" slot, field[1], ToIni(unit[field[1]], field[2]))
     }
+    for key in TEAM_ROWS
+        AddLine("DungeonUnits", key, TeamUnitLine(AppConfig.DungeonUnits[key]))
     AddLine("Meta", "Version", CONFIG_VERSION)
     AddLine("Meta", "MapsInside", 1)    ; map setups in [Map.*] sections (MoveMapsIntoPreset)
     return sections
 }
 
-; The slots switched on with that role, in slot order
+; The slots with that role in the match, in slot order, without the ones that this room of the dungeon bans (Dungeon.ahk)
 SlotsOf(option) {
+    slots := []
+    for slot, unit in TeamUnits()                       ; DungeonTeam.ahk
+        if (unit["Enabled"] && unit["Option"] = option && !IsBannedSlot(slot))
+            slots.Push(slot)
+    return slots
+}
+; The same in the 6 slots of the Units tab
+SlotsSetTo(option) {
     slots := []
     for slot, unit in AppConfig.Units
         if (unit["Enabled"] && unit["Option"] = option)
@@ -610,10 +710,25 @@ LoadPreset(presetNum) {
         for key, defValue in values.Clone()
             values[key] := FromIni(IniRead(path, name, key, ToIni(defValue, entry[2])), entry[2], defValue)
     }
+    for curse, deal in AppConfig.DungeonShrines.Clone() {
+        if (IniRead(path, "DungeonShrines", curse, "") = "" && (raw := IniRead(path, "DungeonCurses", curse, "")) != "")      ; before 01/01/2027: a box
+            deal := raw = "1" ? "Any treasure" : "Never"
+        AppConfig.DungeonShrines[curse] := AlreadyInArray(SHRINE_DEALS, deal) ? deal : DefaultConfig().DungeonShrines[curse]
+    }
     for slot, unit in AppConfig.Units {
         for field in UNIT_FIELDS
             unit[field[1]] := FromIni(IniRead(path, "Unit" slot, field[1], ToIni(unit[field[1]], field[2])), field[2], unit[field[1]])
     }
+    lines := IniRead(path, "DungeonUnits", , "")
+    loop parse lines, "`n"
+        if ((at := InStr(A_LoopField, "=")) && AppConfig.DungeonUnits.Has(key := SubStr(A_LoopField, 1, at - 1)))
+            ReadTeamUnit(AppConfig.DungeonUnits[key], SubStr(A_LoopField, at + 1))
+    known := AppConfig.DungeonSlots.Length = 6
+    for place in AppConfig.DungeonSlots
+        known := known && AlreadyInArray(TEAM_PLACES, place)
+    if !known
+        AppConfig.DungeonSlots := DefaultConfig().DungeonSlots
+    AppConfig.DungeonOrder := KnownRooms(AppConfig.DungeonOrder), AppConfig.DungeonTreasures := KnownOrder(AppConfig.DungeonTreasures, TREASURE_ORDER)
 
     ; Presets saved by the first v2 rewrite used a 0.08 tolerance -> exact again
     version := Integer(IniRead(path, "Meta", "Version", 1))
@@ -685,11 +800,11 @@ FromIni(raw, kind, defValue) {
 ; Preset file (Export / Import buttons, 09/12/2026): a preset shared as a
 ; file, the same .ini as presetN.ini (settings + [Map.*] setups), UTF-16.
 ; The Discord webhook URL is never written in an exported file (anyone with it
-; can post in the channel), nor the in-game team (a row of this account's own
-; list), nor the party (the ID of somebody's own server); an import ignores those of the file and keeps the ones of the preset
+; can post in the channel), nor the in-game team and the tab of the dungeon units
+; (of this account's own lists), nor the party (the ID of somebody's own server); an import ignores those of the file and keeps the ones of the preset
 ; it replaces.
 ; ==============================================================================
-global PRESET_SECRETS := Map("System", ["WebhookURL"], "Team", ["InGame"], "Party", ["Role", "Players", "WaitMin", "ServerID"])
+global PRESET_SECRETS := Map("System", ["WebhookURL"], "Team", ["InGame", "DungeonTab"], "Party", ["Role", "Players", "WaitMin", "ServerID"])
 
 ; .ini file -> Map(section -> "key=value`n...") (empty map: no file / no section)
 ReadIniSections(path) {
@@ -858,20 +973,6 @@ ImportLegacyConfig(txtPath) {
     loop 3 {
         if (value := Pick("MahoragaPrio" A_Index, MEGUMI_ADAPTATIONS))
             ConfigSet("MegumiAdapt" A_Index, value)
-    }
-
-    ; Dungeon scores / shop / shrine
-    for key in DUNGEON_SCORE_KEYS {
-        if HasKey(key) && IsInteger(kv[key])
-            AppConfig.DungeonScores[key] := Integer(kv[key])
-    }
-    for key in AppConfig.ShopBuy.Clone() {
-        if HasKey(key)
-            AppConfig.ShopBuy[key] := Flag(key)
-    }
-    for key in AppConfig.ShrineScores.Clone() {
-        if HasKey(key "Shrine") && IsInteger(kv[key "Shrine"])
-            AppConfig.ShrineScores[key] := Integer(kv[key "Shrine"])
     }
     return true
 }

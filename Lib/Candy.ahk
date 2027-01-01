@@ -18,7 +18,7 @@
 global CANDY_TICKETS      := 50000        ; bought above that many tickets
 global CANDY_PACKS_MAX    := 3            ; packs at most in one vote (a few seconds each)
 global CANDY_PAUSE        := 5            ; nothing bought (1000 in hand?): the shop is left alone for that many matches
-global PT_SHOP_IN_VOTE    := [136, 253]   ; "Stadium Shop" during the vote ("Units" is where it is later)
+global PT_SHOP_IN_VOTE    := [50, 265]    ; "Stadium Shop" during the vote (moved on 31/12/2026: over "Defenses", as in the match)
 global PT_SHOP_BOOSTS     := [204, 267]   ; "Boosts" category
 global PT_SHOP_CANDY      := [333, 290]   ; "Candy Bucket"
 global PT_SHOP_BESIDE_CANDY := [330, 430]   ; empty part of the shop, not under that panel

@@ -73,13 +73,33 @@ ThemeButton(ctrl, kind, on := 0) {
     themed[ctrl.Hwnd].parent := parent, themeParents[parent] := 1
 }
 
-ThemeList(ctrl) {
+; A drop-down box and its lines
+NewList(g, options, items) {
+    ctrl := g.Add("DropDownList", THEME_LIST_STYLE options)
+    FillList(ctrl, items)
+    return ctrl
+}
+
+; Lines added with the list frozen: Windows measures it again at each line, 5 times slower
+; (0.3 s less when the macro opens, 30/12/2026)
+FillList(ctrl, items) {
+    list := ListOfBox(ctrl)
+    DllCall("SendMessageW", "Ptr", list, "UInt", 0xB, "Ptr", 0, "Ptr", 0)      ; WM_SETREDRAW
+    ctrl.Add(items)
+    DllCall("SendMessageW", "Ptr", list, "UInt", 0xB, "Ptr", 1, "Ptr", 0)
+}
+
+; The window of its open list, 0 = none
+ListOfBox(ctrl) {
     info := Buffer(40 + 3 * A_PtrSize, 0), NumPut("UInt", info.Size, info)
+    return DllCall("GetComboBoxInfo", "Ptr", ctrl.Hwnd, "Ptr", info) ? NumGet(info, 40 + 2 * A_PtrSize, "Ptr") : 0
+}
+
+ThemeList(ctrl) {
     DllCall("uxtheme\SetWindowTheme", "Ptr", ctrl.Hwnd, "Str", "DarkMode_CFD", "Ptr", 0)       ; what Windows still paints
     ThemeWatch(ctrl, "list")
-    if !DllCall("GetComboBoxInfo", "Ptr", ctrl.Hwnd, "Ptr", info)
+    if !(list := ListOfBox(ctrl))
         return
-    list := NumGet(info, 40 + 2 * A_PtrSize, "Ptr")
     DllCall("uxtheme\SetWindowTheme", "Ptr", list, "Str", "DarkMode_Explorer", "Ptr", 0)
     SendMessage(0x153, -1, 17, ctrl.Hwnd), SendMessage(0x153, 0, 15, ctrl.Hwnd)             ; CB_SETITEMHEIGHT: the box, its lines, as they were
     themed[list] := { ctrl: ctrl, kind: "drop", on: 0, behind: THEME.input, seen: "" }
@@ -90,10 +110,11 @@ ThemeBox(ctrl) {
     DllCall("uxtheme\SetWindowTheme", "Ptr", ctrl.Hwnd, "Str", "DarkMode_Explorer", "Ptr", 0)      ; its scroll bar
     ThemeWatch(ctrl, ctrl.Type = "ListBox" ? "lines" : "box")
     if (ctrl.Type = "ListBox")
-        SendMessage(0x1A0, 0, 15, ctrl.Hwnd)              ; LB_SETITEMHEIGHT, as it was
+        SendMessage(0x1A0, 0, ctrl.HasOwnProp("tall") ? ctrl.tall : 15, ctrl.Hwnd)      ; LB_SETITEMHEIGHT: 15 as it was
 }
 
-; A list, its lines too: Windows' bright blue on the chosen one goes with no theme
+; A list, its lines too: Windows' bright blue on the chosen one goes with no theme. With a box in front of each line when its control has
+; "ticks" (line -> on or off, NewSorter)
 ThemeLines(hwnd, dc, x := 2) {
     rc := Buffer(16), DllCall("GetClientRect", "Ptr", hwnd, "Ptr", rc), w := NumGet(rc, 8, "Int"), h := NumGet(rc, 12, "Int")
     mem := DllCall("CreateCompatibleDC", "Ptr", dc, "Ptr"), bmp := DllCall("CreateCompatibleBitmap", "Ptr", dc, "Int", w, "Int", h, "Ptr")
@@ -102,14 +123,24 @@ ThemeLines(hwnd, dc, x := 2) {
     oldFont := DllCall("SelectObject", "Ptr", mem, "Ptr", SendMessage(0x31, 0, 0, hwnd), "Ptr")
     count := SendMessage(0x18B, 0, 0, hwnd), top := SendMessage(0x18E, 0, 0, hwnd)              ; LB_GETCOUNT, LB_GETTOPINDEX
     tall := Max(1, SendMessage(0x1A1, 0, 0, hwnd)), chosen := SendMessage(0x188, 0, 0, hwnd)     ; LB_GETITEMHEIGHT, LB_GETCURSEL
+    ticks := (t := themed.Get(hwnd, 0)) && t.ctrl.HasOwnProp("ticks") ? t.ctrl.ticks : 0
     loop Min(count - top, h // tall + 1) {
         line := top + A_Index - 1, y := (A_Index - 1) * tall
         if ((n := SendMessage(0x18A, line, 0, hwnd)) < 0 || n > 0xFFFF)                           ; LB_GETTEXTLEN
             continue
         text := Buffer(2 * n + 2, 0), SendMessage(0x189, line, text, hwnd)                         ; LB_GETTEXT
+        ink := line = chosen ? THEME.onAccent : THEME.text
         if (line = chosen)
             ThemeFill(mem, 0, y, w, tall, THEME.accent)
-        ThemeText(mem, StrGet(text), x, y, w, y + tall, line = chosen ? THEME.onAccent : THEME.text, 0x824)
+        if ticks {
+            on := ticks.Call(line + 1), side := y + (tall - 15) // 2, ink := on || line = chosen ? ink : THEME.off
+            ThemeRound(mem, 5, side, 15, 15, 4, line = chosen ? THEME.onAccent : on ? THEME.accent : THEME.off)
+            if on
+                ThemeTick(mem, side, line = chosen ? THEME.accent : THEME.onAccent, 5)
+            else
+                ThemeRound(mem, 6, side + 1, 13, 13, 3, line = chosen ? THEME.accent : THEME.input)
+        }
+        ThemeText(mem, StrGet(text), ticks ? 27 : x, y, w, y + tall, ink, 0x824)
     }
     DllCall("BitBlt", "Ptr", dc, "Int", 0, "Int", 0, "Int", w, "Int", h, "Ptr", mem, "Int", 0, "Int", 0, "UInt", 0xCC0020)
     DllCall("SelectObject", "Ptr", mem, "Ptr", oldFont), DllCall("SelectObject", "Ptr", mem, "Ptr", oldBmp)
@@ -168,7 +199,22 @@ ThemeMessage(hwnd, msg, wParam, lParam, id, data) {
         return 1
     if (t.kind = "drop")
         return ThemeDrop(t, hwnd, msg, wParam, lParam)
+    ; its frame: not by Windows at all, it was white for an instant (user 01/01/2027: a white flash when another
+    ; page is shown). With a scroll bar (WS_VSCROLL, WS_HSCROLL) Windows still has to draw that one
+    if (msg = 0x85 && t.kind != "list" && !(DllCall("GetWindowLongW", "Ptr", hwnd, "Int", -16, "Int") & 0x300000)) {
+        try ThemeFrame(hwnd)
+        return 0
+    }
+    ; a drop-down box: the line it already has is not chosen again, and Windows does not paint it by itself, in its own look, when a line
+    ; is chosen or the focus changes (user 01/01/2027: a click on a line of the DPS table painted its 50 boxes that way for an instant)
+    if (t.kind = "list" && msg = 0x14E && wParam = DllCall("SendMessageW", "Ptr", hwnd, "UInt", 0x147, "Ptr", 0, "Ptr", 0, "Ptr"))      ; CB_SETCURSEL, CB_GETCURSEL
+        return wParam
+    quiet := t.kind = "list" && (msg = 0x14E || msg = 0x7 || msg = 0x8) && DllCall("IsWindowVisible", "Ptr", hwnd)
+    if quiet
+        DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", 0xB, "Ptr", 0, "Ptr", 0, "Ptr")      ; WM_SETREDRAW
     r := DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "Ptr", wParam, "Ptr", lParam, "Ptr")
+    if quiet
+        DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", 0xB, "Ptr", 1, "Ptr", 0, "Ptr")
     if (t.kind != "list" && (msg = 0x85 || msg = 0x7 || msg = 0x8))      ; WM_NCPAINT, focus
         try ThemeFrame(hwnd)
     if (t.kind != "box" && (again.Has(msg) || (msg = 0x200 && wParam & 1)))             ; Windows may have painted it by itself
@@ -352,11 +398,11 @@ ThemeRound(dc, x, y, w, h, r, color) {
     DllCall("gdiplus\GdipDeleteBrush", "Ptr", brush), DllCall("gdiplus\GdipDeletePath", "Ptr", path), DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
 }
 
-ThemeTick(dc, y, color) {
+ThemeTick(dc, y, color, x := 0) {
     DllCall("gdiplus\GdipCreateFromHDC", "Ptr", dc, "Ptr*", &gr := 0), DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", gr, "Int", 4)
     DllCall("gdiplus\GdipCreatePen1", "UInt", 0xFF000000 | color, "Float", 1.8, "Int", 2, "Ptr*", &pen := 0)
-    DllCall("gdiplus\GdipDrawLine", "Ptr", gr, "Ptr", pen, "Float", 3.5, "Float", y + 7.5, "Float", 6.2, "Float", y + 10.3)
-    DllCall("gdiplus\GdipDrawLine", "Ptr", gr, "Ptr", pen, "Float", 6.2, "Float", y + 10.3, "Float", 11.2, "Float", y + 4.6)
+    DllCall("gdiplus\GdipDrawLine", "Ptr", gr, "Ptr", pen, "Float", x + 3.5, "Float", y + 7.5, "Float", x + 6.2, "Float", y + 10.3)
+    DllCall("gdiplus\GdipDrawLine", "Ptr", gr, "Ptr", pen, "Float", x + 6.2, "Float", y + 10.3, "Float", x + 11.2, "Float", y + 4.6)
     DllCall("gdiplus\GdipDeletePen", "Ptr", pen), DllCall("gdiplus\GdipDeleteGraphics", "Ptr", gr)
 }
 

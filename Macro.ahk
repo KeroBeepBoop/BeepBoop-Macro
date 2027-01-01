@@ -16,7 +16,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Off        ; only one all the same: OnlyThisMacro(), below
 
-global MACRO_VERSION := "v2.8b" ; shown in the title bar of the macro
+global MACRO_VERSION := "v2.9" ; shown in the title bar of the macro
 
 SendMode("Event")
 SetWorkingDir(A_ScriptDir)
@@ -66,6 +66,7 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\StadiumUpgrades.ahk ; Stadium Climb: defense upgrades bought with the tickets
 #Include %A_ScriptDir%\Lib\MinimapArrow.ahk
 #Include %A_ScriptDir%\Lib\MapSetups.ahk
+#Include %A_ScriptDir%\Lib\DungeonRift.ahk
 #Include %A_ScriptDir%\Lib\Cards.ahk
 #Include %A_ScriptDir%\Lib\Placement.ahk
 #Include %A_ScriptDir%\Lib\GroundShift.ahk   ; how far the view moved since another match on the same map
@@ -80,7 +81,10 @@ CoordMode("Pixel", "Client")
 #Include %A_ScriptDir%\Lib\TimeStop.ahk      ; Heaven's Stadium: the time stop charm
 #Include %A_ScriptDir%\Lib\Buffer.ahk
 #Include %A_ScriptDir%\Lib\Rukia.ahk
+#Include %A_ScriptDir%\Lib\DungeonRead.ahk   ; reads the map, the panel and the shop of the dungeon
 #Include %A_ScriptDir%\Lib\Dungeon.ahk
+#Include %A_ScriptDir%\Lib\DungeonTeam.ahk   ; its units: chosen by element for each room, equipped by the macro
+#Include %A_ScriptDir%\Lib\DungeonTeamPage.ahk   ; and the Units tab for them
 #Include %A_ScriptDir%\Lib\PictureFile.ahk   ; the pictures of imageForCS.ahk, and those of the user
 #Include %A_ScriptDir%\Lib\Recapture.ahk
 #Include %A_ScriptDir%\Lib\Update.ahk        ; a newer version, from the GitHub page

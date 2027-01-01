@@ -76,7 +76,7 @@ PartyIdOf(text) {
 BuildPartyTab(g) {
     SectionTitle(g, "x832 y108 w410 h20", "Party")
     g.Add("Text", "x832 y138 w110 h20", "This account is:")
-    role := g.Add("DropDownList", THEME_LIST_STYLE "x946 y134 w90", PARTY_ROLES)
+    role := NewList(g, "x946 y134 w90", PARTY_ROLES)
     AddSync(() => ChooseText(role, PARTY_ROLES, AppConfig.PartyRole))
     role.OnEvent("Change", (c, *) => PartyRoleChosen(c.Text))
     g.Add("Text", "x832 y166 w410 h20 c" TINT.help, "Play the same matches together. Saved in this preset.")
@@ -111,10 +111,9 @@ PartyRoleChosen(role) {
 }
 
 ; ==============================================================================
-; The Servers window (same place in both lobbies, not its button)
+; The Servers window (same place in both lobbies, its button too)
 ; ==============================================================================
-global PT_SERVERS         := [86, 404]     ; main lobby ("Dungeon" is where the Stadium has it)
-global PT_SERVERS_STADIUM := [35, 404]     ; Stadium lobby ("Stadium Shop" is where the main lobby has it)
+global PT_SERVERS         := [86, 404]     ; both lobbies since 31/12/2026 ("Dungeon" is beside it, where the Stadium had it)
 global PT_SERVERS_JOIN    := [142, 285]    ; its tabs, on the left
 global PT_SERVERS_MANAGE  := [142, 352]
 global PT_SERVERS_X       := [623, 178]
@@ -131,9 +130,9 @@ OpenServers() {
     if ServersSeen()
         return true
     loop 2 {
-        if !(main := IsInMainLobby()) && !IsInStadiumLobby()
+        if !IsInLobby()
             return false
-        ClickPoint(main ? PT_SERVERS : PT_SERVERS_STADIUM)
+        ClickPoint(PT_SERVERS)
         if WaitUntil(ServersSeen, 2500, 200) {
             Sleep(300)
             return true
@@ -182,18 +181,29 @@ ServerIsPublic() {
     return least <= 60             ; of 672
 }
 
+; Two points of a button of the Manage tab, beside its text (they are narrower since 31/12/2026), 0 = no button there
+ServerButton(y) {
+    left := right := 0
+    for c in GridColors(436, y, 166, 1)
+        if (Max((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF) >= 120)
+            left := left ? left : 435 + A_Index, right := 435 + A_Index
+    return right - left > 110 ? [left + 6, right - 6] : 0
+}
+
 ; Manage tab: "none" (no server yet: Lock is grey, "No Server"), "mine", "here" (in it already: the grey
 ; "You're here!" instead of Join, 27/12/2026 14:38), "" (tab not shown)
 OwnServerState() {
+    if !(ends := ServerButton(272))
+        return ""
     here := true
-    for x in [455, 590] {
+    for x in ends {
         c := SafePixelGetColor(x, 272), r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
         here := here && c >= 0 && Min(r, g, b) >= 120 && Max(r, g, b) <= 215 && Max(r, g, b) - Min(r, g, b) <= 14
     }
-    if !(here || ShowsColour("green", 455, 272) && ShowsColour("green", 590, 272)) || ShowsColour("blue", 455, 335)      ; blue: Leave, the Join tab
+    if !(here || ShowsColour("green", ends[1], 272) && ShowsColour("green", ends[2], 272)) || ShowsColour("blue", 455, 335)      ; blue: Leave, the Join tab
         return ""
     grey := 0, lit := 0
-    for x in [455, 590] {
+    for x in ends {
         c := SafePixelGetColor(x, 335), r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
         lit += Max(r, g, b) >= 120, grey += Max(r, g, b) >= 120 && Max(r, g, b) - Min(r, g, b) <= 14
     }
@@ -627,8 +637,8 @@ PartyAtVote() {
         return
     start := A_TickCount, n := 0
     loop {
-        n := Max(n, VotePlayersLook())
-        if (n >= want) {
+        n := Max(n, VotePlayersLook()), box := PartyBoxLess(want)      ; its own squares: strangers do not count
+        if (n >= want && !box) {
             partyMiss := 0
             return
         }
@@ -636,6 +646,7 @@ PartyAtVote() {
             break
         Sleep(400)
     }
+    n := box || n
     if !n
         return
     if PartyHost() {
@@ -861,27 +872,48 @@ PartyPicture(hex) {
     return grey
 }
 
-; Nobody else in the host's party any more: its box (top right of a match) holds one player, then "+".
-; The "+" has always the same colours there; with two players another picture is on the left of it
-global PARTY_BOX_PLUS := [[758, 97, 0xBFFF00], [758, 106, 0xA3FF00], [758, 115, 0x82FF00], [749, 106, 0x98FF00], [767, 106, 0xAEFF00],
-                          [749, 97, 0x141414], [767, 97, 0x141414], [749, 115, 0x141414], [767, 115, 0x141414]]
-PartyAloneSeen() {
-    for spot in PARTY_BOX_PLUS {
-        c := SafePixelGetColor(spot[1], spot[2])
-        if (Abs((c >> 16 & 0xFF) - (spot[3] >> 16)) > 16 || Abs((c >> 8 & 0xFF) - (spot[3] >> 8 & 0xFF)) > 16 || Abs((c & 0xFF) - (spot[3] & 0xFF)) > 16)
-            return false
+; How many players the party's box shows (top right of a match, user 30/12/2026): one square each, 0 = not
+; read. With Find Match the numbers of the match count the strangers too, this box never does. The squares
+; are lined up on the right; free = the last one is the "+" (always the same colours). The list of players
+; can lie over it: the same colours, darker. No "+" and one square: something hides the others, not read.
+global PARTY_BOX_PLUS  := [[758, 97, 0xBFFF00], [758, 106, 0xA3FF00], [758, 115, 0x82FF00], [749, 106, 0x98FF00], [767, 106, 0xAEFF00],
+                           [749, 97, 0x141414], [767, 97, 0x141414], [749, 115, 0x141414], [767, 115, 0x141414]]
+global PARTY_BOX_EDGES := [[740, 775], [698, 733], [656, 690]]       ; left and right edge of a square, from the right
+PartyBoxPlayers(&free := false) {
+    px := GridColors(650, 92, 136, 25), at := (x, y) => px[(y - 92) * 136 + x - 649]
+    free := PartyPlusShown(at, 1, 0) || PartyPlusShown(at, 0.3, 13)
+    n := 0
+    loop PARTY_BOX_EDGES.Length - free {
+        e := PARTY_BOX_EDGES[A_Index + free]
+        if !(PartySquareEdge(at, e[1], 1) && PartySquareEdge(at, e[2], -2))
+            break
+        n++
     }
-    return !PlayerPictureEdge(646, 92)
+    return (n = 1 && !free) ? 0 : n
+}
+; Somebody of the party has left: fewer squares than want. Only with the "+" after them (seen so in every
+; picture; three squares or more in one row: not seen yet)
+PartyBoxLess(want) => (n := PartyBoxPlayers(&free)) && free && n < want ? n : 0
+
+PartyPlusShown(at, scale, add) {
+    for spot in PARTY_BOX_PLUS {
+        c := at(spot[1], spot[2])
+        for shift in [16, 8, 0]
+            if (Abs((c >> shift & 0xFF) - (spot[3] >> shift & 0xFF) * scale - add) > 16)
+                return false
+    }
+    return true
 }
 
-; The coloured edge of a player's picture: one of 22 columns with a bright colour all along 29 px
-PlayerPictureEdge(x1, y1) {
-    cols := 22, rows := 8, colors := GridColors(x1, y1, cols, rows * 4 - 3)
-    loop cols {
-        x := A_Index, line := true, last := -1
-        loop rows {
-            c := colors[(A_Index - 1) * 4 * cols + x], r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF
-            if (Max(r, g, b) - Min(r, g, b) < 60 || (last >= 0 && Max(Abs(r - (last >> 16 & 0xFF)), Abs(g - (last >> 8 & 0xFF)), Abs(b - (last & 0xFF))) > 40)) {
+; The coloured edge of a square, 25 px of its height: a bright line whose colour changes slowly, darker
+; inside (side: 1 = the inside is on the right of it, -2 = on the left, 2 px away) and outside
+PartySquareEdge(at, x0, side) {
+    loop 5 {
+        x := x0 + [0, -1, 1, -2, 2][A_Index], last := at(x, 92), line := true
+        loop 7 {
+            y := 88 + A_Index * 4, c := at(x, y), r := c >> 16 & 0xFF, g := c >> 8 & 0xFF, b := c & 0xFF, most := Max(r, g, b)
+            if (most - Min(r, g, b) < 22 || Max(Abs(r - (last >> 16 & 0xFF)), Abs(g - (last >> 8 & 0xFF)), Abs(b - (last & 0xFF))) > 24
+                || most - Brightest(at(x + side, y)) < 24 || most - Brightest(at(x + (side > 0 ? -3 : 3), y)) < 24) {
                 line := false
                 break
             }
@@ -892,6 +924,7 @@ PlayerPictureEdge(x1, y1) {
     }
     return false
 }
+Brightest(c) => Max(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF)
 
 ; "Waiting for Players: 0/N" of the end screen: 1 = nobody else in this server, 2 = two or more, 0 = not
 ; read (damage texts pass over it). Its end only, always at the same place: a digit, "/", then the last
@@ -938,12 +971,12 @@ PartyGoneAtEnd() {
     if (shots < 3)                                       ; the number of players on Replay: its look is not known yet
         shots++, SaveDebugCapture("PartyEnd", , true)
     loop 3 {
-        if (EndPlayers() != 1 && !PartyAloneSeen())
+        if !(n := EndPlayers() = 1 ? 1 : PartyBoxLess(partyNow))
             return false
         Sleep(250)
     }
-    AddToLog("Party: 1 of " partyNow " players at the end screen, somebody left")
-    return PartyMissed(1, partyNow)
+    AddToLog("Party: " n " of " partyNow " players at the end screen, somebody left")
+    return PartyMissed(n, partyNow)
 }
 
 ; The host can go to the next floor in 4 s, while the guest is still placing its units: the end screen is
@@ -1000,8 +1033,8 @@ LeavePartySeen() {
 global PARTY_LEAVE_EVERY := 1500         ; ms
 LeavePartyTick() {
     static next := 0
-    if (A_TickCount < next)
-        return
+    if (leavingMatch || A_TickCount < next)      ; asked by the game itself on the way to the lobby: "Going back to the lobby
+        return                                   ; alone takes you out of your party!" (30/12/2026 00:45: cancelled, stuck in the match)
     next := A_TickCount + PARTY_LEAVE_EVERY
     CloseLeaveParty()
 }
@@ -1050,8 +1083,12 @@ GuestMapFound(mapKey) {
     currentActivity := stadium ? "StadiumFight" : "Party", stadiumJoins := stadium      ; the host's walls first
 }
 
-; The wave a guest leaves at, 0 = never: the host leaves its infinites, the others end by themselves
-GuestLeaveWave() => (InStadiumMatch() || lastMapKey = "HauntedAcademySummer" || !AppConfig.InfiniteLeave) ? 0 : Max(0, AppConfig.InfiniteLeaveWave)
+; The wave a guest leaves at, 0 = never: the host leaves its infinites, the others end by themselves.
+; The Summer Event is known by its cards: its map changes (30/12/2026 00:45: left at wave 40 on Haunted Mansion)
+; A portal chosen: its infinite or the portal itself, not known here: never before the usual wave 40
+GuestLeaveWave() => (InStadiumMatch() || GuestInSummer() || !(at := InfiniteWaveSet())) ? 0
+    : PORTALS.Has(AppConfig.Mode) ? Max(at, WAVE_LEAVE_USUAL) : at
+GuestInSummer() => matchCards || lastMapKey = "HauntedAcademySummer" || AppConfig.Mode = "Summer Event"
 
 ; In a match of the Stadium, whoever started it
 PlaysStadium() => IsStadiumMode(CurrentMode()) || (PartyGuest() && InStadiumMatch())
@@ -1059,8 +1096,9 @@ PlaysStadium() => IsStadiumMode(CurrentMode()) || (PartyGuest() && InStadiumMatc
 ; Find Match: other players are here too, and the host goes back to its lobby at the end. Replay would
 ; start again with them, without the host. Known by the queue seen, else by more players than the
 ; party (Players of the Party tab) on a stage whose Find Match box is ticked
-GuestWithStrangers() => guestQueued || (votePlayersMost > AppConfig.PartyPlayers && !InStadiumMatch()
-    && PlayMatchmaking(lastMapKey = "HauntedAcademySummer" ? "Summer Event" : AppConfig.Mode))
+; (Summer Event: the number of players was not read on 30/12/2026, the box alone tells then)
+GuestWithStrangers() => guestQueued || (!InStadiumMatch() && (votePlayersMost ? votePlayersMost > AppConfig.PartyPlayers : GuestInSummer())
+    && PlayMatchmaking(GuestInSummer() ? "Summer Event" : AppConfig.Mode))
 
 ; The end screen of a guest: the host's click restarts the match; else its own one is needed (a
 ; vote). Never the Survival's "Replay (n/56 keys)": it takes a key of the guest.
@@ -1084,10 +1122,11 @@ GuestPlayAgain() {
             if (gone >= 4)
                 break
             ; "0/1": the host has left (user 29/12/2026: its Roblox had closed, 2 min here for nothing)
-            if (players := EndPlayers())
+            ; The party's box first: a match of Find Match counts the strangers too
+            if (players := PartyBoxLess(2) || EndPlayers())
                 alone := players > 1 ? 0 : alone || A_TickCount
             if (alone && A_TickCount - alone >= GUEST_ALONE_WAIT) {
-                AddToLog("Party: nobody else here any more (0/1 players), back to the lobby to join the host again")
+                AddToLog("Party: nobody else of the party here any more, back to the lobby to join the host again")
                 ClickLobbyButton()
                 throw MatchOver("lobby")
             }

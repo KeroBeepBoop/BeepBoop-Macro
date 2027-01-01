@@ -72,9 +72,7 @@ global SETTINGS_BUTTON_X   := 523          ; x (client) of the toggles / buttons
 global SETTINGS_ROW_HEIGHT := 50           ; px between two settings rows
 global SETTINGS_SCROLL_WAIT := 600         ; ms for the list to stop moving after a scroll
 global SETTINGS_FIND_TRIES := 3
-global R_AUTO_OPEN_UPGRADE := [500, 400, 580, 420]
 global R_MAP_NAME          := [50, 40, 500, 200]
-global R_CANNOT_PLACE      := [296, 495, 574, 529]   ; red "Cannot place unit here!" (client 266-534, 454-478), old FindText picture (Recapture only)
 global R_CANNOT_PLACE_LEFT  := [262, 448, 282, 484]  ; CLIENT: start of "Cannot place unit here!" (red from x 267; "Not enough money!" only from x 290)
 global R_CANNOT_PLACE_RIGHT := [520, 448, 538, 484]  ; CLIENT: end of it (red up to x 532; "Not enough money!" only up to x 509)
 global R_WAVE_COUNTER      := [155, 86, 365, 141]   ; "Wave NN" counter at the top left (client 120-330, 40-95; "Wave 50" found centred at 198, 66)
@@ -93,7 +91,6 @@ global PT_PARK_MOUSE     := [620, 590]   ; move the mouse out of the way
 global PT_PARK_MOUSE_2   := [60, 450]
 global PT_REWARDS_NEXT   := [607, 555]   ; the "x6" icon right of the units: passes the rewards after Next (user 18/12/2026, fixed click)
 global PT_BACK_TO_LOBBY  := [376, 117]   ; fallback only (dungeon): since "Find Match" was added, this is the Replay button
-global PT_CLOSE_MENU     := [670, 145]   ; close dungeon menu
 global PT_SETTINGS       := [27, 574]
 global PT_EXIT_SETTINGS  := [580, 150]
 global PT_SKIP_DIALOGUE  := [400, 400]
@@ -420,11 +417,6 @@ SeenAnyExact(patterns, region := "", &x := 0, &y := 0) {
     return SeenAny(patterns, region, &x, &y, true)
 }
 
-; Region helper: [x1, y1, x2, y2] around a found point
-Around(x, y, left, top, right, bottom) {
-    return [x - left, y - top, x + right, y + bottom]
-}
-
 ; Everything look() looks for with Seen... / PixelSeen is looked for on one picture of
 ; Roblox: a picture of the screen costs far more than a search in it (26/12/2026, the
 ; paths of the dungeon: some 40 searches for each room). look() must not wait or click.
@@ -440,13 +432,6 @@ OnePicture(look) {
         lookOnPicture := false
         Critical(before)
     }
-}
-
-; The color of a point (client) on that picture, -1 = outside
-PictureColor(x, y) {
-    bits := FindText().GetBitsFromScreen(, , , , 0, &zx, &zy, &zw, &zh)
-    x += SCREEN_TO_CLIENT_X - zx, y += SCREEN_TO_CLIENT_Y - zy
-    return bits.Scan0 && x >= 0 && y >= 0 && x < zw && y < zh ? NumGet(bits.Scan0 + y * bits.Stride + x * 4, "UInt") & 0xFFFFFF : -1
 }
 
 ; PixelSeen (exact color) on that picture
@@ -954,7 +939,7 @@ SaveDebugCapture(label, subDir := "", force := false, under := "") {
 ; Snapshots and the other pictures are never touched.
 global STADIUM_CAPTURES_KEPT := 300
 global CAPTURES_TRIM_MAX     := 15
-global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey|DungeonNotEntered|Portal(?:NotOpened|End|Pick)|SkyPaths)_(\d{8}_\d{6}_\d{3})\.png$"
+global STADIUM_CAPTURE_NAME  := "^(?:Stadium\w*|Hill(?:Pale|NotFound)|Fusion\w+|Gum\w+|Griffin\w+|Chrollo\w+|SkyArk|UnitNotOpened|PlacementLimit|RukiaNoSwitch|SettingsRowMissing|WallNotPlacedAgain|KnownSpotRefused|Ground\w+|SurvivalPortal_\w+|SurvivalNoKey|Dungeon(?:NotEntered|Stopped|Team|Curse|UnitMissing|Tab|Equip)|Portal(?:NotOpened|End|Pick)|SkyPaths|Rift|RiftWalk|EntranceWalk)_(\d{8}_\d{6}_\d{3})\.png$"
 
 OldStadiumCaptures(dir, kept, most) {
     list := "", count := 0, old := []

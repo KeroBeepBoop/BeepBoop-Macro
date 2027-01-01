@@ -58,6 +58,15 @@ MapKeys() {
     return keys
 }
 
+; The second setup of each map, for the Curse of the Rift (DungeonRift.ahk)
+RiftKeys() {
+    keys := []
+    for key in MapKeys()
+        if !AlreadyInArray(keys, RiftKey(key))
+            keys.Push(RiftKey(key))
+    return keys
+}
+
 ; Lines of the Maps tab, sorted by name: { key, name, words, sorts }. sorts: the setups of a map that
 ; has several ({ key, name }), words: their names, found by the search too
 MapLines() {
@@ -80,14 +89,20 @@ MapLines() {
                 AddSort(line, skyKey, SKY_PATHS_TEXT[skyKey])
         }
     }
-    for , line in byName                 ; a Map gives its keys sorted
+    for , line in byName {               ; a Map gives its keys sorted
+        if !line.sorts.Length
+            line.sorts.Push({ key: line.key, name: "Normal" })
+        line.sorts.Push({ key: RiftKey(line.key), name: "The Rift" })
         lines.Push(line)
+    }
     return lines
     AddSort(line, key, name) => (line.sorts.Push({ key: key, name: name }), line.words .= "|" name)
 }
 
 ; "AntKingdom" -> "Ant Kingdom"
 MapDisplayName(key) {
+    if IsRiftKey(key)
+        return MapDisplayName(SubStr(key, 1, -StrLen(RIFT_SUFFIX))) " (The Rift)"
     if SKY_SORTS.Has(key)
         return SKY_SORTS[key]
     return RegExReplace(key, "(?<=[a-z])(?=[A-Z])", " ")
@@ -104,7 +119,9 @@ CameraMode(camera) {
 ; variation } or { arrow: "top" }), or 0 = normal spawn setup
 MapSetup(key) {
     setups := CustomSetups()
-    if MIRRORED_MAPS.Has(key)
+    if (IsRiftKey(key) && MIRRORED_MAPS.Has(base := SubStr(key, 1, -StrLen(RIFT_SUFFIX))))
+        setup := (own := MapSetup(RiftKey(MIRRORED_MAPS[base]))) ? MirroredSetup(own) : 0
+    else if MIRRORED_MAPS.Has(key)
         setup := (base := MapSetup(MIRRORED_MAPS[key])) ? MirroredSetup(base) : 0
     else if setups.Has(key)
         setup := setups[key]
@@ -145,7 +162,8 @@ CustomSetups() {
     ini := PresetPath()                ; [Map.<key>] sections of the preset file (Settings.ahk)
     if !FileExist(ini)
         return customSetupList
-    for key in MapKeys() {
+    keys := MapKeys(), keys.Push(RiftKeys()*)
+    for key in keys {
         if (IniRead(ini, MAP_SECTION key, "Keys", "`n") = "`n")      ; no section for this map
             continue
         try {
@@ -292,7 +310,6 @@ PickRobloxPoint() {
     }
     CoordMode("Mouse", "Screen")
     CoordMode("Pixel", "Screen")
-    ToolTip("Click the reference color in Roblox (seen only at the right camera angle).   Esc = cancel")
     try {
         loop {
             if GetKeyState("Escape", "P")
@@ -300,8 +317,8 @@ PickRobloxPoint() {
             if GetKeyState("LButton", "P")
                 break
             MouseGetPos(&mx, &my)
-            ToolTip("Click the reference color in Roblox (seen only at the right camera angle).   Esc = cancel`n"
-                . Format("{}, {}   color 0x{:06X}", mx - cx, my - cy, PixelGetColor(mx, my)))
+            TipInside("Click the reference color in Roblox (seen only at the right camera angle).   Esc = cancel`n"
+                . Format("{}, {}   color 0x{:06X}", mx - cx, my - cy, PixelGetColor(mx, my)), mx, my, 1)
             Sleep(30)
         }
         MouseGetPos(&mx, &my)
